@@ -1,6 +1,6 @@
 //! DeepSeek API 驱动的桌宠桌面自由活动模块。
 //!
-//! 本模块严格限定仅用于桌宠的自主活动决策（漫步、巡逻、跳跃、招手、休息、张望及短句自言自语），
+//! 本模块严格限定仅用于桌宠的自主活动决策（移动、原地动作和短句自言自语），
 //! 不接触也不向外部发送任何会话内容、代码、项目名或系统通知详情。
 
 use crate::{
@@ -89,6 +89,10 @@ pub enum ActivityAction {
     Wave,
     Rest,
     LookAround,
+    Stretch,
+    Doze,
+    Hum,
+    Spin,
 }
 
 impl ActivityAction {
@@ -100,6 +104,10 @@ impl ActivityAction {
             Self::Wave => "招手致意",
             Self::Rest => "安静小憩",
             Self::LookAround => "东张西望",
+            Self::Stretch => "伸个懒腰",
+            Self::Doze => "打个小盹",
+            Self::Hum => "哼歌摇摆",
+            Self::Spin => "转圈巡视",
         }
     }
 
@@ -111,6 +119,22 @@ impl ActivityAction {
             Self::Wave => "wave",
             Self::Rest => "rest",
             Self::LookAround => "look_around",
+            Self::Stretch => "stretch",
+            Self::Doze => "doze",
+            Self::Hum => "hum",
+            Self::Spin => "spin",
+        }
+    }
+
+    fn idle_action(self) -> Option<&'static str> {
+        match self {
+            Self::Rest => Some("daydream"),
+            Self::LookAround => Some("glance-around"),
+            Self::Stretch => Some("stretch"),
+            Self::Doze => Some("doze"),
+            Self::Hum => Some("hum-sway"),
+            Self::Spin => Some("spin-peek"),
+            Self::Walk | Self::Patrol | Self::Hop | Self::Wave => None,
         }
     }
 }
@@ -145,6 +169,10 @@ pub struct PetActivityEvent {
     pub phase: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_action: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_action_duration_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActivityEffectPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -428,14 +456,14 @@ impl DeepSeekClient {
 }
 
 pub fn build_system_prompt() -> &'static str {
-    "你是桌面宠物的自主行为控制器，仅负责决定桌宠在电脑桌面上的自由活动（走动、巡逻、蹦跳、招手、小憩、张望）和简短自言自语。\n\
+    "你是桌面宠物的自主行为控制器，仅负责决定桌宠在电脑桌面上的自由活动和简短自言自语。\n\
 请严格只输出一个 JSON 对象，不要包含额外解释，字段如下：\n\
-- action: 字符串，必须是 \"walk\" | \"patrol\" | \"hop\" | \"wave\" | \"rest\" | \"look_around\" 之一；优先在允许活动范围内多自由走动（walk/patrol/hop）并穿插原地动作。\n\
+- action: 字符串，必须是 \"walk\" | \"patrol\" | \"hop\" | \"wave\" | \"rest\" | \"look_around\" | \"stretch\" | \"doze\" | \"hum\" | \"spin\" 之一。优先在允许活动范围内自由走动，并穿插招手、发呆、张望、伸懒腰、打盹、哼歌或转圈等原地动作。\n\
 - targetX: 0.00 到 1.00 之间的小数，表示目标横向位置比例（0 在桌面最左，1 在最右），请保持在用户给出的允许活动范围 x 区间内。\n\
 - targetY: 0.00 到 1.00 之间的小数，表示目标纵向位置比例（0 在桌面最上，1 在最下），请保持在用户给出的允许活动范围 y 区间内。\n\
 - durationMs: 动作持续毫秒数（1500 到 5000）。\n\
 - pauseMs: 本次活动结束后休息毫秒数（12000 到 30000）。\n\
-- effect: \"sparkle\" | \"heart\" | \"note\" | \"star\" | \"none\" 之一。\n\
+- effect: \"sparkle\" | \"heart\" | \"note\" | \"star\" | \"zzz\" | \"question\" | \"bubble\" | \"none\" 之一。原地动作已自带粒子，可选 none。\n\
 - thought: 可选的简短中文自言自语（不超过24字，语气可爱自然；偶尔可填空字符串 \"\" 保持安静不打扰）。"
 }
 
@@ -535,10 +563,9 @@ fn normalize_effect(raw: Option<String>) -> Option<String> {
         .map(|s| s.trim().to_ascii_lowercase())
         .as_deref()
     {
-        Some("heart") => Some("heart".into()),
-        Some("sparkle") => Some("sparkle".into()),
-        Some("note") => Some("note".into()),
-        Some("star") => Some("star".into()),
+        Some(kind @ ("heart" | "sparkle" | "note" | "star" | "zzz" | "question" | "bubble")) => {
+            Some(kind.into())
+        }
         _ => None,
     }
 }
@@ -569,6 +596,10 @@ pub fn parse_activity_plan(
         Some("wave" | "greet") => ActivityAction::Wave,
         Some("rest" | "wait" | "idle") => ActivityAction::Rest,
         Some("look_around" | "look" | "review" | "explore") => ActivityAction::LookAround,
+        Some("stretch" | "yawn") => ActivityAction::Stretch,
+        Some("doze" | "nap" | "sleep") => ActivityAction::Doze,
+        Some("hum" | "sing" | "dance") => ActivityAction::Hum,
+        Some("spin" | "twirl" | "turn") => ActivityAction::Spin,
         _ => ActivityAction::Walk,
     };
     let target_x = parsed
@@ -581,7 +612,16 @@ pub fn parse_activity_plan(
         .filter(|v| v.is_finite())
         .unwrap_or(fallback_y)
         .clamp(0.05, 0.96);
-    let duration_ms = parsed.duration_ms.unwrap_or(2_800).clamp(1_200, 6_000);
+    let default_duration_ms = match action {
+        ActivityAction::Stretch | ActivityAction::Spin => 2_400,
+        ActivityAction::Doze => 4_400,
+        ActivityAction::Hum => 3_400,
+        _ => 2_800,
+    };
+    let duration_ms = parsed
+        .duration_ms
+        .unwrap_or(default_duration_ms)
+        .clamp(1_200, 6_000);
     let pause_ms = parsed
         .pause_ms
         .unwrap_or(DEFAULT_PAUSE_MS)
@@ -791,12 +831,15 @@ fn thought_duration_ms(thought: Option<&str>, base_ms: u64) -> Option<u64> {
 }
 
 fn effect_payload(kind: Option<&str>, bounce: f64) -> Option<ActivityEffectPayload> {
-    kind.map(|kind| ActivityEffectPayload {
-        x: 0.5,
-        y: 0.62,
-        kind: kind.to_owned(),
-        bounce: Some(bounce),
-        count: Some(5),
+    kind.map(|kind| {
+        let ambient = matches!(kind, "zzz" | "question" | "bubble");
+        ActivityEffectPayload {
+            x: 0.5,
+            y: 0.62,
+            kind: kind.to_owned(),
+            bounce: Some(if ambient { 0.0 } else { bounce }),
+            count: Some(if ambient || bounce == 0.0 { 2 } else { 5 }),
+        }
     })
 }
 
@@ -926,6 +969,8 @@ async fn execute_plan(
                     id: activity_id.to_owned(),
                     phase: "start",
                     state: Some(run_state),
+                    idle_action: None,
+                    idle_action_duration_ms: None,
                     effect: None,
                     thought: None,
                     thought_duration_ms: None,
@@ -942,6 +987,8 @@ async fn execute_plan(
                             id: activity_id.to_owned(),
                             phase: "end",
                             state: None,
+                            idle_action: None,
+                            idle_action_duration_ms: None,
                             effect: None,
                             thought: None,
                             thought_duration_ms: None,
@@ -980,6 +1027,8 @@ async fn execute_plan(
                         id: activity_id.to_owned(),
                         phase: "end",
                         state: None,
+                        idle_action: None,
+                        idle_action_duration_ms: None,
                         effect: None,
                         thought: None,
                         thought_duration_ms: None,
@@ -999,6 +1048,8 @@ async fn execute_plan(
                     id: activity_id.to_owned(),
                     phase: "update",
                     state: arrival_state,
+                    idle_action: None,
+                    idle_action_duration_ms: None,
                     effect: effect_payload(plan.effect.as_deref(), 0.85),
                     thought: plan.thought.clone(),
                     thought_duration_ms: thought_duration_ms(plan.thought.as_deref(), 3_800),
@@ -1017,6 +1068,8 @@ async fn execute_plan(
                     id: activity_id.to_owned(),
                     phase: "end",
                     state: None,
+                    idle_action: None,
+                    idle_action_duration_ms: None,
                     effect: None,
                     thought: None,
                     thought_duration_ms: None,
@@ -1035,6 +1088,8 @@ async fn execute_plan(
                     id: activity_id.to_owned(),
                     phase: "start",
                     state: Some("jumping"),
+                    idle_action: None,
+                    idle_action_duration_ms: None,
                     effect: effect_payload(plan.effect.as_deref().or(Some("star")), 1.05),
                     thought: plan.thought.clone(),
                     thought_duration_ms: thought_duration_ms(plan.thought.as_deref(), 3_400),
@@ -1072,13 +1127,21 @@ async fn execute_plan(
                     id: activity_id.to_owned(),
                     phase: "end",
                     state: None,
+                    idle_action: None,
+                    idle_action_duration_ms: None,
                     effect: None,
                     thought: None,
                     thought_duration_ms: None,
                 },
             );
         }
-        ActivityAction::Wave | ActivityAction::Rest | ActivityAction::LookAround => {
+        ActivityAction::Wave
+        | ActivityAction::Rest
+        | ActivityAction::LookAround
+        | ActivityAction::Stretch
+        | ActivityAction::Doze
+        | ActivityAction::Hum
+        | ActivityAction::Spin => {
             let (anim_state, default_effect, wait_ms) = match plan.action {
                 ActivityAction::Wave => ("waving", Some("heart"), 1_000u64),
                 ActivityAction::Rest => ("waiting", None, plan.duration_ms.clamp(2_000, 5_000)),
@@ -1087,7 +1150,22 @@ async fn execute_plan(
                     Some("sparkle"),
                     plan.duration_ms.clamp(2_000, 4_500),
                 ),
-                _ => unreachable!(),
+                ActivityAction::Stretch => ("idle", None, plan.duration_ms.clamp(1_800, 4_500)),
+                ActivityAction::Doze => ("waiting", None, plan.duration_ms.clamp(2_800, 5_500)),
+                ActivityAction::Hum => ("waving", None, plan.duration_ms.clamp(2_200, 5_000)),
+                ActivityAction::Spin => ("review", None, plan.duration_ms.clamp(2_000, 4_500)),
+                ActivityAction::Walk | ActivityAction::Patrol | ActivityAction::Hop => {
+                    unreachable!()
+                }
+            };
+            let idle_action = plan.action.idle_action();
+            let bounce = if matches!(
+                plan.action,
+                ActivityAction::Wave | ActivityAction::Rest | ActivityAction::LookAround
+            ) {
+                0.9
+            } else {
+                0.0
             };
             emit_activity(
                 app,
@@ -1095,7 +1173,9 @@ async fn execute_plan(
                     id: activity_id.to_owned(),
                     phase: "start",
                     state: Some(anim_state),
-                    effect: effect_payload(plan.effect.as_deref().or(default_effect), 0.9),
+                    idle_action,
+                    idle_action_duration_ms: idle_action.map(|_| wait_ms),
+                    effect: effect_payload(plan.effect.as_deref().or(default_effect), bounce),
                     thought: plan.thought.clone(),
                     thought_duration_ms: thought_duration_ms(plan.thought.as_deref(), 3_600),
                 },
@@ -1117,6 +1197,8 @@ async fn execute_plan(
                     id: activity_id.to_owned(),
                     phase: "end",
                     state: None,
+                    idle_action: None,
+                    idle_action_duration_ms: None,
                     effect: None,
                     thought: None,
                     thought_duration_ms: None,
@@ -1378,6 +1460,101 @@ mod tests {
         assert_eq!(plan2.pause_ms, 18_000);
         assert_eq!(plan2.effect.as_deref(), Some("sparkle"));
         assert_eq!(plan2.thought.as_deref(), Some("巡逻桌面角落中"));
+    }
+
+    #[test]
+    fn parses_stationary_actions_and_aliases() {
+        for (action, aliases, idle_action, label) in [
+            (
+                ActivityAction::Stretch,
+                &["stretch", "yawn"][..],
+                "stretch",
+                "伸个懒腰",
+            ),
+            (
+                ActivityAction::Doze,
+                &["doze", "nap", " SLEEP "][..],
+                "doze",
+                "打个小盹",
+            ),
+            (
+                ActivityAction::Hum,
+                &["hum", "sing", "dance"][..],
+                "hum-sway",
+                "哼歌摇摆",
+            ),
+            (
+                ActivityAction::Spin,
+                &["spin", "twirl", "turn"][..],
+                "spin-peek",
+                "转圈巡视",
+            ),
+        ] {
+            for alias in aliases {
+                let raw = serde_json::json!({ "action": alias }).to_string();
+                assert_eq!(parse_activity_plan(&raw, 0.5, 0.5).unwrap().action, action);
+            }
+            assert_eq!(action.api_name(), aliases[0]);
+            assert_eq!(action.label_zh(), label);
+            assert_eq!(action.idle_action(), Some(idle_action));
+        }
+        assert_eq!(ActivityAction::Rest.idle_action(), Some("daydream"));
+        assert_eq!(
+            ActivityAction::LookAround.idle_action(),
+            Some("glance-around")
+        );
+        assert_eq!(ActivityAction::Wave.idle_action(), None);
+    }
+
+    #[test]
+    fn permits_ambient_effects_and_advertises_stationary_actions() {
+        let prompt = build_system_prompt();
+        for kind in ["zzz", "question", "bubble"] {
+            let raw = serde_json::json!({ "effect": format!(" {} ", kind.to_ascii_uppercase()) });
+            let plan = parse_activity_plan(&raw.to_string(), 0.5, 0.5).unwrap();
+            assert_eq!(plan.effect.as_deref(), Some(kind));
+            assert!(prompt.contains(&format!("\"{kind}\"")));
+        }
+        for effect in ["none", "unknown", "dizzy"] {
+            assert_eq!(normalize_effect(Some(effect.to_owned())), None);
+        }
+        for action in [
+            "walk",
+            "rest",
+            "look_around",
+            "stretch",
+            "doze",
+            "hum",
+            "spin",
+        ] {
+            assert!(prompt.contains(&format!("\"{action}\"")));
+        }
+    }
+
+    #[test]
+    fn activity_event_omits_idle_fields_for_legacy_messages() {
+        let mut event = PetActivityEvent {
+            id: "act".into(),
+            phase: "start",
+            state: Some("waiting"),
+            idle_action: Some("doze"),
+            idle_action_duration_ms: Some(4_400),
+            effect: None,
+            thought: None,
+            thought_duration_ms: None,
+        };
+        let rich = serde_json::to_value(&event).unwrap();
+        assert_eq!(rich["state"], "waiting");
+        assert_eq!(rich["idleAction"], "doze");
+        assert_eq!(rich["idleActionDurationMs"], 4_400);
+
+        event.idle_action = None;
+        event.idle_action_duration_ms = None;
+        let legacy = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            legacy,
+            serde_json::json!({ "id": "act", "phase": "start", "state": "waiting" })
+        );
     }
 
     #[test]

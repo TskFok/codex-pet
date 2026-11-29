@@ -362,17 +362,22 @@ fn update_hit_region(
     window: tauri::WebviewWindow,
     frame: pet_core::pet_package::FrameRect,
     mask: windows::AlphaMask,
+    pet_mask: Option<windows::AlphaMask>,
     bubble_input: Option<windows::BubbleInput>,
 ) -> Result<(), String> {
     if window.label() != "pet"
         || !mask.validate()
+        || pet_mask.as_ref().is_some_and(|pet| {
+            pet.width != mask.width || pet.height != mask.height || !pet.validate()
+        })
         || bubble_input
             .as_ref()
             .is_some_and(|input| !input.validate(&mask))
     {
         return Err("无效的桌宠命中区域".into());
     }
-    platform::update_hit_region(&window, &frame, mask, bubble_input).map_err(|e| e.to_string())
+    platform::update_hit_region(&window, &frame, mask, pet_mask, bubble_input)
+        .map_err(|e| e.to_string())
 }
 
 pub fn run() {
@@ -460,6 +465,7 @@ pub fn run() {
             platform::flush_placement(app);
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            platform::shutdown_input(app);
             audio::shutdown(app);
             autonomy::shutdown(app);
             let state = app.state::<NotificationRuntime>();
@@ -468,8 +474,6 @@ pub fn run() {
             if let Some(worker) = worker {
                 let _ = tauri::async_runtime::block_on(worker);
             }
-            #[cfg(target_os = "macos")]
-            platform::shutdown_input();
         }
     });
 }

@@ -164,13 +164,17 @@ it('解码期间的重复挂载与替换只允许最后一次挂载启动，卸�
 });
 
 it('静止诊断每次显示只画首帧，保留真正绘制回调的时间', async () => {
-  const { canvas, callbacks, frame } = browser();
+  const { images, canvas, callbacks, frame } = browser();
   const target = canvas();
   const onDraw = vi.fn();
   const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, staticFrame: true, onDraw });
   await renderer.mount(target.node, manifest);
   renderer.setVisible(true, 0);
+  renderer.setIdleChoreographyEnabled(true, 0);
+  expect(renderer.playIdleAction('spin-peek', 0)).toBe(false);
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
   frame(0);
+  expect(target.drawImage).toHaveBeenCalledExactlyOnceWith(images[0], 0, 0, 10, 10, 0, 0, 100, 100);
   expect(callbacks.size).toBe(0);
   frame(400);
   expect(onDraw.mock.calls.map(([ms]) => ms)).toEqual([0]);
@@ -218,6 +222,7 @@ it('单次动作播放结束后触发结束回调并可在同一帧切回循环�
   });
   await renderer.mount(target.node, manifest);
   renderer.setVisible(true, 0);
+  renderer.setIdleChoreographyEnabled(false, 0);
   renderer.setState('waving', 0);
 
   frame(0);
@@ -301,4 +306,245 @@ it('点击弹跳与粒子特效不污染命中掩码缓存，静止诊断模式�
   expect(drawImage).toHaveBeenCalledTimes(3);
   expect(renderer.hasAnimation('idle')).toBe(true);
   expect(renderer.hasAnimation('missing')).toBe(false);
+});
+
+it('v2 待机使用独立方向帧与脚底变换，命中缓存只采样原始精灵', async () => {
+  const { frame, images } = browser();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const ctx = {
+    clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(),
+    translate: vi.fn(), rotate: vi.fn(), scale: vi.fn(), strokeText: vi.fn(), fillText: vi.fn(),
+    getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(w * h * 4).fill(255),
+    })),
+  };
+  const node = { width: 100, height: 100, getContext: () => ctx } as unknown as HTMLCanvasElement;
+  const onPose = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onPose });
+  const lookDirections = Array.from({ length: 16 }, (_, index) => ({ x: index * 10, y: 10, width: 10, height: 10 }));
+  await renderer.mount(node, { ...manifest, lookDirections });
+  renderer.setVisible(true, 0);
+  expect(renderer.playIdleAction('curious-peek', 0)).toBe(true);
+  renderer.triggerInteractionEffect({ x: 0.5, y: 0.6, kind: 'question' }, 850, true);
+  frame(900);
+  expect(ctx.fillText).not.toHaveBeenCalled();
+  expect(ctx.drawImage).toHaveBeenNthCalledWith(1, images[0], 20, 10, 10, 10, 0, 0, 100, 100);
+  expect(ctx.getImageData).toHaveBeenCalledWith(0, 0, 100, 100);
+  expect(ctx.getImageData.mock.invocationCallOrder[0]).toBeLessThan(ctx.save.mock.invocationCallOrder[0]);
+  expect(ctx.translate).toHaveBeenCalledWith(53.2, 100);
+  expect(ctx.rotate).toHaveBeenCalledWith(0.15);
+  expect(ctx.scale).toHaveBeenCalledWith(1.05, 1.05);
+  expect(ctx.drawImage).toHaveBeenLastCalledWith(images[0], 20, 10, 10, 10, -50, -100, 100, 100);
+
+  frame(940);
+  expect(ctx.getImageData).toHaveBeenCalledTimes(1);
+  expect(ctx.drawImage).toHaveBeenCalledTimes(3);
+  expect(onPose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ width: 100, height: 100 }), lookDirections[2]);
+  expect(ctx.fillText).toHaveBeenCalledExactlyOnceWith('?', 0, 0);
+});
+
+it('显式动作可在关闭自动编排时播放，待机精灵结束不触发业务回调', async () => {
+  const { canvas, frame } = browser();
+  const target = canvas();
+  const onAnimationEnd = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onAnimationEnd });
+  await renderer.mount(target.node, manifest);
+  renderer.setVisible(true, 0);
+  renderer.setIdleChoreographyEnabled(false, 0);
+  expect(renderer.playIdleAction('happy-wiggle', 0)).toBe(true);
+  frame(300);
+  frame(600);
+  expect(target.drawImage.mock.calls.map(([, x]) => x)).toEqual([20, 20]);
+  expect(onAnimationEnd).not.toHaveBeenCalled();
+
+  renderer.setState('waving', 600);
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+  expect(renderer.playIdleAction('stretch', 600)).toBe(true);
+  frame(840);
+  expect(onAnimationEnd).toHaveBeenCalledExactlyOnceWith('waving', 840);
+  expect(renderer.getActiveIdleAction()).toBe('stretch');
+});
+
+it('中断、关闭编排、隐藏、换宠和卸载都会清除待机动作', async () => {
+  const { canvas, frame, callbacks, images } = browser();
+  const target = canvas();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path });
+  await renderer.mount(target.node, manifest);
+  renderer.setVisible(true, 0);
+  renderer.playIdleAction('pacing', 0);
+  renderer.interruptIdleAction(200);
+  frame(200);
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+  expect(target.drawImage).toHaveBeenLastCalledWith(images[0], 10, 0, 10, 10, 0, 0, 100, 100);
+  renderer.playIdleAction('stretch', 200);
+  renderer.setIdleChoreographyEnabled(false, 250);
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+
+  renderer.playIdleAction('mini-hop', 300);
+  renderer.setVisible(false, 350);
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+  expect(callbacks.size).toBe(0);
+  renderer.setVisible(true, 400);
+  renderer.playIdleAction('daydream', 400);
+  await renderer.mount(target.node, { ...manifest, id: 'another-pet' });
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+  renderer.playIdleAction('doze', 400);
+  renderer.dispose();
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+});
+
+it('退出长时间任务或恢复自动编排时重新等待一个冷却周期', async () => {
+  const { canvas, frame } = browser();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path });
+  await renderer.mount(canvas().node, manifest);
+  renderer.setVisible(true, 0);
+  frame(0);
+  renderer.setIdleChoreographyEnabled(false, 30);
+  frame(5000);
+
+  renderer.setIdleChoreographyEnabled(true, 5100);
+  frame(5100);
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+  frame(8900);
+  expect(renderer.getActiveIdleAction()).toBe('glance-around');
+
+  renderer.setState('waving', 9000);
+  frame(14_000);
+  renderer.setState('idle', 14_100);
+  frame(14_100);
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+  frame(17_900);
+  expect(renderer.getActiveIdleAction()).toBe('stretch');
+});
+
+it('导入包缺少 idle 时用首个可用动画承载自动待机，并保留静止诊断首帧', async () => {
+  const { canvas, frame, images } = browser();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const imported = { ...manifest, animations: { waiting: manifest.animations.waving } };
+  const target = canvas();
+  const onAnimationEnd = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onAnimationEnd });
+  await renderer.mount(target.node, imported);
+  expect(renderer.setState('idle', 0)).toBe(true);
+  renderer.setVisible(true, 0);
+  frame(0);
+  expect(target.drawImage).toHaveBeenLastCalledWith(images[0], 20, 0, 10, 10, 0, 0, 100, 100);
+  frame(3800);
+  expect(renderer.getActiveIdleAction()).toBe('glance-around');
+  expect(onAnimationEnd).not.toHaveBeenCalled();
+
+  const frozen = canvas();
+  const onDraw = vi.fn();
+  const staticRenderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, staticFrame: true, onDraw });
+  await staticRenderer.mount(frozen.node, imported);
+  staticRenderer.setVisible(true, 3800);
+  frame(3900);
+  expect(frozen.drawImage).toHaveBeenCalledExactlyOnceWith(images[1], 20, 0, 10, 10, 0, 0, 100, 100);
+  expect(onDraw).toHaveBeenCalledExactlyOnceWith(3900, 'waiting', expect.objectContaining({ frameIndex: 0 }));
+});
+
+it('显式待机的附带粒子不产生弹跳，取消动作时立即清掉粒子', async () => {
+  const { frame, images } = browser();
+  const ctx = {
+    clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(),
+    translate: vi.fn(), rotate: vi.fn(), scale: vi.fn(), strokeText: vi.fn(), fillText: vi.fn(),
+  };
+  const node = { width: 100, height: 100, getContext: () => ctx } as unknown as HTMLCanvasElement;
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path });
+  await renderer.mount(node, manifest);
+  renderer.setVisible(true, 0);
+  renderer.setIdleChoreographyEnabled(false, 0);
+  renderer.playIdleAction('stretch', 40);
+  renderer.triggerInteractionEffect({ kind: 'question', x: 0.5, y: 0.7, bounce: 1, count: 1 }, 0, true);
+  frame(40);
+  expect(ctx.fillText).toHaveBeenCalledExactlyOnceWith('?', 0, 0);
+  expect(ctx.drawImage).toHaveBeenLastCalledWith(images[0], 0, 0, 10, 10, 0, 0, 100, 100);
+  renderer.interruptIdleAction(80);
+  frame(80);
+  expect(ctx.fillText).toHaveBeenCalledTimes(1);
+});
+
+it('全局指针接管待机方向并复用姿态遮罩，回正后恢复待机编排', async () => {
+  const { frame } = browser();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const lookDirections = Array.from({ length: 16 }, (_, i) => ({ x: 30 + i * 10, y: 0, width: 10, height: 10 }));
+  const getImageData = vi.fn(() => ({ data: new Uint8ClampedArray(100 * 100 * 4).fill(255) }));
+  const context = { clearRect: vi.fn(), drawImage: vi.fn(), getImageData };
+  const canvas = { width: 100, height: 100, getContext: () => context } as unknown as HTMLCanvasElement;
+  const onDraw = vi.fn();
+  const onPose = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onDraw, onPose });
+  await renderer.mount(canvas, { ...manifest, lookDirections });
+  renderer.setVisible(true, 0);
+  frame(0);
+
+  const east = { x: 1.4, y: 0.71, dx: 216, dy: 0, hoveringPet: false, hoveringBubble: false, pressed: false };
+  renderer.handlePointer(east, undefined, 3700);
+  frame(3800);
+  frame(3900);
+  expect(onDraw).toHaveBeenLastCalledWith(3900, 'idle', expect.objectContaining({ rect: lookDirections[4] }));
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+  expect(getImageData).toHaveBeenCalledTimes(2);
+  expect(onPose).toHaveBeenCalledTimes(2);
+
+  frame(6100);
+  expect(onDraw.mock.lastCall?.[2].rect).not.toBe(lookDirections[4]);
+  frame(10000);
+  expect(renderer.getActiveIdleAction()).toBeDefined();
+});
+
+it('优先播放任务和自主活动，宠物点击只在短暂交互结束后补上朝向', async () => {
+  const { canvas, frame } = browser();
+  const lookDirections = Array.from({ length: 16 }, (_, i) => ({ x: 30 + i * 10, y: 0, width: 10, height: 10 }));
+  const onDraw = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onDraw });
+  await renderer.mount(canvas().node, {
+    ...manifest, lookDirections, animations: { ...manifest.animations, review: manifest.animations.waving },
+  });
+  renderer.setVisible(true, 0);
+  const east = { x: 1.4, y: 0.28, dx: 90, dy: 0, hoveringPet: false, hoveringBubble: false, pressed: false };
+  renderer.handlePointer(east, undefined, 5);
+  renderer.setState('review', 10);
+  renderer.handlePointer(east, undefined, 15);
+  frame(60);
+  expect(onDraw).toHaveBeenLastCalledWith(60, 'review', expect.objectContaining({ rect: manifest.animations.waving.frames[0].rect }));
+
+  renderer.setState('idle', 70);
+  renderer.playIdleAction('stretch', 70);
+  renderer.handlePointer(east, undefined, 80);
+  frame(150);
+  expect(renderer.getActiveIdleAction()).toBe('stretch');
+  expect(onDraw.mock.lastCall?.[2].rect).not.toBe(lookDirections[4]);
+  renderer.interruptIdleAction(200);
+
+  renderer.setState('waving', 200);
+  renderer.setMouseReactionEnabled(false, true);
+  renderer.handlePointerClick({ x: 0.25, y: 0.28 }, 200);
+  frame(240);
+  expect(onDraw).toHaveBeenLastCalledWith(240, 'waving', expect.objectContaining({ rect: manifest.animations.waving.frames[0].rect }));
+  renderer.setState('idle', 450);
+  renderer.setMouseReactionEnabled(true);
+  frame(460);
+  expect(onDraw).toHaveBeenLastCalledWith(460, 'idle', expect.objectContaining({ rect: lookDirections[12] }));
+
+  renderer.setVisible(false, 470);
+  renderer.handlePointer(east, undefined, 475);
+  renderer.handlePointerClick({ x: 1, y: 0.28 }, 475);
+  renderer.setVisible(true, 500);
+  frame(530);
+  expect(onDraw.mock.lastCall?.[2].rect).toBe(manifest.animations.idle.frames[0].rect);
+});
+
+it('静态帧忽略指针事件和点击位置', async () => {
+  const { canvas, frame } = browser();
+  const lookDirections = Array.from({ length: 16 }, (_, i) => ({ x: 30 + i * 10, y: 0, width: 10, height: 10 }));
+  const onDraw = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onDraw, staticFrame: true });
+  await renderer.mount(canvas().node, { ...manifest, lookDirections });
+  renderer.setVisible(true, 0);
+  renderer.handlePointer({ x: 2, y: 0.28, dx: 150, dy: 0, hoveringPet: false, hoveringBubble: false, pressed: true, click: 'left' }, undefined, 5);
+  renderer.handlePointerClick({ x: 1, y: 0.28 }, 10);
+  frame(100);
+  expect(onDraw).toHaveBeenLastCalledWith(100, 'idle', expect.objectContaining({ rect: manifest.animations.idle.frames[0].rect }));
 });

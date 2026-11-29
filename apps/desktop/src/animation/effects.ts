@@ -1,4 +1,4 @@
-export type PetEffectKind = 'heart' | 'sparkle' | 'note' | 'star' | 'snack' | 'dizzy';
+export type PetEffectKind = 'heart' | 'sparkle' | 'note' | 'star' | 'snack' | 'dizzy' | 'zzz' | 'question' | 'bubble';
 
 export interface InteractionEffect {
   x: number;
@@ -14,7 +14,7 @@ export interface BounceTransform {
   offsetY: number;
 }
 
-type ParticleShape = 'heart' | 'sparkle' | 'star' | 'note' | 'dizzy';
+type ParticleShape = 'heart' | 'sparkle' | 'star' | 'note' | 'dizzy' | 'zzz' | 'question' | 'bubble';
 
 interface Particle {
   x: number;
@@ -42,6 +42,15 @@ const KIND_SPECS: Record<PetEffectKind, { shapes: ParticleShape[]; colors: strin
   star: { shapes: ['star', 'sparkle', 'star'], colors: ['#ffb703', '#ffd166', '#fb8500'], count: 5 },
   snack: { shapes: ['heart', 'star', 'sparkle'], colors: ['#ff7b54', '#ffd166', '#ff5c8a'], count: 6 },
   dizzy: { shapes: ['dizzy', 'star', 'dizzy'], colors: ['#c77dff', '#ffd166', '#9d4edd'], count: 5 },
+  zzz: { shapes: ['zzz'], colors: ['#a7a4e7', '#aad2fa', '#c4a9eb'], count: 2 },
+  question: { shapes: ['question'], colors: ['#edc768', '#8ec9ef'], count: 1 },
+  bubble: { shapes: ['bubble'], colors: ['#b6e5f5', '#d9c9ee', '#c2e2fb'], count: 2 },
+};
+
+const FLOATING_SPECS = {
+  zzz: { rise: 0.08, sway: 0.021, frequency: 3.2, size: 0.033, duration: 1420 },
+  question: { rise: 0.10, sway: 0.012, frequency: 4.4, size: 0.039, duration: 1060 },
+  bubble: { rise: 0.075, sway: 0.025, frequency: 3.0, size: 0.025, duration: 1550 },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -121,6 +130,28 @@ function drawDizzy(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.stroke();
 }
 
+function drawSymbol(ctx: CanvasRenderingContext2D, r: number, symbol: string): void {
+  ctx.font = `700 ${r * 2.15}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.strokeText(symbol, 0, 0);
+  ctx.fillText(symbol, 0, 0);
+}
+
+function drawBubble(ctx: CanvasRenderingContext2D, r: number): void {
+  const alpha = ctx.globalAlpha;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.globalAlpha = alpha * 0.32;
+  ctx.fill();
+  ctx.globalAlpha = alpha * 0.74;
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(-r * 0.32, -r * 0.36, r * 0.21, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 export class PetEffects {
   private particles: Particle[] = [];
   private bounce?: { startedAt: number; intensity: number };
@@ -136,6 +167,7 @@ export class PetEffects {
 
   spawnBurst(x: number, y: number, kind: PetEffectKind, nowMs: number, count?: number): void {
     const spec = KIND_SPECS[kind];
+    const floating = kind === 'zzz' || kind === 'question' || kind === 'bubble' ? FLOATING_SPECS[kind] : undefined;
     const total = clamp(count ?? spec.count, 1, 10);
     const originX = clamp(x, 0.16, 0.84);
     const originY = clamp(y, 0.38, 0.9);
@@ -143,19 +175,20 @@ export class PetEffects {
       const seq = this.sequence++;
       const spread = total === 1 ? 0 : (i / (total - 1)) * 2 - 1;
       const jitter = ((seq * 37) % 11 - 5) * 0.008;
-      const vx = (kind === 'dizzy' ? spread * 0.14 : spread * 0.11) + jitter;
-      const vy = kind === 'dizzy' ? -0.09 - (i % 3) * 0.025 : -0.16 - (i % 3) * 0.035;
+      const vx = floating ? spread * 0.046 + jitter * 0.4 : (kind === 'dizzy' ? spread * 0.14 : spread * 0.11) + jitter;
+      const vy = floating ? -floating.rise - (i % 3) * 0.012
+        : kind === 'dizzy' ? -0.09 - (i % 3) * 0.025 : -0.16 - (i % 3) * 0.035;
       this.particles.push({
         x: originX + spread * 0.04,
         y: originY - (i % 2) * 0.025,
         vx,
         vy,
-        swayAmp: kind === 'dizzy' ? 0.045 : 0.02,
-        swayFreq: kind === 'dizzy' ? 7.5 : 4.2,
+        swayAmp: floating?.sway ?? (kind === 'dizzy' ? 0.045 : 0.02),
+        swayFreq: floating?.frequency ?? (kind === 'dizzy' ? 7.5 : 4.2),
         swayPhase: seq * 1.15,
-        size: 0.026 + (i % 3) * 0.005,
+        size: (floating?.size ?? 0.026) + (i % 3) * 0.005,
         bornAt: nowMs + i * 24,
-        durationMs: 820 + (i % 3) * 110,
+        durationMs: (floating?.duration ?? 820) + (i % 3) * 110,
         shape: spec.shapes[i % spec.shapes.length],
         color: spec.colors[i % spec.colors.length],
         rotation: spread * 0.25,
@@ -237,6 +270,10 @@ export class PetEffects {
       else if (p.shape === 'note') {
         ctx.strokeStyle = p.color;
         drawNote(ctx, radius);
+      } else if (p.shape === 'zzz' || p.shape === 'question') {
+        drawSymbol(ctx, radius, p.shape === 'zzz' ? 'Z' : '?');
+      } else if (p.shape === 'bubble') {
+        drawBubble(ctx, radius);
       } else {
         drawDizzy(ctx, radius);
       }

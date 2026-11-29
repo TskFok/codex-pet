@@ -3,7 +3,7 @@ use crate::{
         DesktopContext, HEIGHT, PlacementState, WIDTH, WindowPlacement, WorkArea, clamp_placement,
         desktop_context_for,
     },
-    windows::AlphaMask,
+    windows::{AlphaMask, BubbleInput, PointerButtons, PointerPosition, PointerSample},
 };
 use std::{ffi::c_void, io, sync::Mutex};
 use tauri::{Manager, PhysicalPosition, PhysicalSize};
@@ -37,6 +37,9 @@ unsafe extern "system" {
     fn GetClientRect(window: *mut c_void, rect: *mut Rect) -> i32;
     fn GetWindowRect(window: *mut c_void, rect: *mut Rect) -> i32;
     fn ClientToScreen(window: *mut c_void, point: *mut Point) -> i32;
+    fn GetCursorPos(point: *mut Point) -> i32;
+    fn GetDpiForWindow(window: *mut c_void) -> u32;
+    fn GetAsyncKeyState(key: i32) -> i16;
     fn SetWindowRgn(window: *mut c_void, region: *mut c_void, redraw: i32) -> i32;
 }
 #[link(name = "gdi32")]
@@ -73,15 +76,17 @@ pub(super) fn set_visible(window: &tauri::WebviewWindow, visible: bool) -> tauri
 #[derive(Default)]
 struct InputRegion {
     mask: AlphaMask,
+    pet_mask: Option<AlphaMask>,
+    bubble: Option<BubbleInput>,
     geometry: Option<(i32, i32, i32, i32)>,
 }
 
-fn refresh_region(window: &tauri::WebviewWindow, mask: Option<AlphaMask>) -> tauri::Result<()> {
+fn refresh_region(window: &tauri::WebviewWindow, input: Option<InputRegion>) -> tauri::Result<()> {
     let handle = window.hwnd()?.0;
     let state = window.state::<Mutex<InputRegion>>();
     // SetWindowRgn 会同步产生新的 Resized，忽略此递归通知。
     let Ok(mut state) = state.try_lock() else {
-        if mask.is_some() {
+        if input.is_some() {
             return Err(io::Error::other("桌宠区域正在更新").into());
         }
         return Ok(());
@@ -103,10 +108,10 @@ fn refresh_region(window: &tauri::WebviewWindow, mask: Option<AlphaMask>) -> tau
     let dx = origin.x - outer.left;
     let dy = origin.y - outer.top;
     let geometry = (w, h, dx, dy);
-    if mask.is_none() && state.geometry == Some(geometry) {
+    if input.is_none() && state.geometry == Some(geometry) {
         return Ok(());
     }
-    let shape = mask.as_ref().unwrap_or(&state.mask);
+    let shape = &input.as_ref().unwrap_or(&state).mask;
     let data = shape.region_data(w, h, (dx, dy));
     let region = if data.len() == 8 {
         unsafe { CreateRectRgn(0, 0, 0, 0) }
@@ -125,8 +130,8 @@ fn refresh_region(window: &tauri::WebviewWindow, mask: Option<AlphaMask>) -> tau
         return Err(error.into());
     }
     // 成功后由 Window Manager 持有 HRGN。
-    if let Some(mask) = mask {
-        state.mask = mask;
+    if let Some(input) = input {
+        *state = input;
     }
     state.geometry = Some(geometry);
     Ok(())
@@ -135,8 +140,65 @@ fn refresh_region(window: &tauri::WebviewWindow, mask: Option<AlphaMask>) -> tau
 pub(super) fn update_hit_region(
     window: &tauri::WebviewWindow,
     mask: AlphaMask,
+    pet_mask: Option<AlphaMask>,
+    bubble: Option<BubbleInput>,
 ) -> tauri::Result<()> {
-    refresh_region(window, Some(mask))
+    refresh_region(
+        window,
+        Some(InputRegion {
+            mask,
+            pet_mask,
+            bubble,
+            geometry: None,
+        }),
+    )
+}
+
+pub(super) fn sample_pointer(window: &tauri::WebviewWindow) -> Option<PointerSample> {
+    let hwnd = window.hwnd().ok()?.0;
+    let state = window.state::<Mutex<InputRegion>>();
+    let state = state.try_lock().ok()?;
+    let mask = state.pet_mask.as_ref().unwrap_or(&state.mask);
+    if mask.width == 0 {
+        return None;
+    }
+    let mut cursor = Point::default();
+    let mut origin = Point::default();
+    let mut client = Rect::default();
+    // SAFETY: 主线程借用有效的 HWND，输出参数指向已初始化的栈内存。
+    let dpi = unsafe {
+        if GetCursorPos(&mut cursor) == 0
+            || GetClientRect(hwnd, &mut client) == 0
+            || ClientToScreen(hwnd, &mut origin) == 0
+        {
+            return None;
+        }
+        GetDpiForWindow(hwnd)
+    };
+    let position = PointerPosition::new(
+        (
+            f64::from(cursor.x) - f64::from(origin.x),
+            f64::from(cursor.y) - f64::from(origin.y),
+        ),
+        (
+            f64::from(client.right - client.left),
+            f64::from(client.bottom - client.top),
+        ),
+        f64::from(dpi) / 96.0,
+    )?;
+    // 只使用当前按下状态的高位，低位可能已被其它进程读取。
+    let down = |key| unsafe { GetAsyncKeyState(key) < 0 };
+    let buttons = PointerButtons {
+        left: down(0x01),                              // VK_LBUTTON
+        right: down(0x02),                             // VK_RBUTTON
+        other: down(0x04) || down(0x05) || down(0x06), // VK_MBUTTON / VK_XBUTTON1 / VK_XBUTTON2
+    };
+    Some(PointerSample::new(
+        position,
+        mask,
+        state.bubble.as_ref(),
+        buttons,
+    ))
 }
 
 pub(super) fn install_input(window: &tauri::WebviewWindow) -> tauri::Result<()> {

@@ -823,6 +823,12 @@ it('气泡按是否包含操作按钮切换 has-actions 类，并在多行发言
         radius: 14,
       },
     ]);
+    const pose = poses.mock.lastCall![0];
+    expect(pose.petMask?.runs).toEqual([[300, 80, 160]]);
+    expect(pose.mask.runs).toContainEqual([180, 6, 234]);
+    renderer.triggerInteractionEffect.mockClear();
+    handle.click({ x: 0.5, y: 180 / 440 });
+    expect(renderer.triggerInteractionEffect).not.toHaveBeenCalled();
 
     // 2. 双击互动面板与通知提醒均带有操作按钮，应启用 has-actions；逐个关闭后隐藏堆栈
     bubbleTop = 186;
@@ -1957,6 +1963,188 @@ it('关闭提示 Subagent 信息开关后，子代理完成与待处理不弹气
     receiveSettings({ ...prefs, revision: 2, notifySubagents: true });
     expect(stack.querySelectorAll('aside.bubble')).toHaveLength(2);
     expect(stack.textContent).toContain('child-thread');
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('自动待机编排服从运行、待审批、点击和拖拽动作的优先级', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  let update!: (value: PetSnapshot) => void;
+  const idle: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
+  vi.spyOn(api, 'settings').mockResolvedValue({
+    revision: 1, fps: 30, sound: false, interactionSound: false, autostart: false, mutedSources: [],
+    petId: 'yueying-cape-dancer', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  });
+  vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
+  vi.spyOn(api, 'snapshot').mockResolvedValue(idle);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (receive) => { update = receive; return () => {}; });
+  const renderer = {
+    setState: vi.fn(), setFps: vi.fn(), setIdleChoreographyEnabled: vi.fn(), interruptIdleAction: vi.fn(),
+  };
+  const handle = bindReminder(document.querySelector('canvas')!, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  try {
+    await vi.waitFor(() => expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number)));
+    const urgent = singleAttentionSnapshot();
+    update({
+      ...idle, revision: 2,
+      sessions: [{ ...urgent.sessions[0], status: 'running', pending: [], unread: false }],
+    });
+    expect(renderer.setState).toHaveBeenLastCalledWith('running', expect.any(Number));
+    expect(renderer.interruptIdleAction).toHaveBeenCalled();
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
+    update({ ...urgent, revision: 3 });
+    expect(renderer.setState).toHaveBeenLastCalledWith('review', expect.any(Number));
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
+    update({ ...idle, revision: 4 });
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
+
+    renderer.interruptIdleAction.mockClear();
+    handle.click({ x: 0.5, y: 0.68, clickCount: 1 });
+    expect(renderer.interruptIdleAction).toHaveBeenCalledWith(expect.any(Number));
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
+    handle.animationEnded('waving', performance.now());
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
+
+    renderer.interruptIdleAction.mockClear();
+    const drag = [...vi.mocked(listen).mock.calls].reverse().find(([name]) => name === 'pet:drag-end');
+    drag![1]({ event: 'pet:drag-end', id: 1, payload: {} });
+    expect(renderer.interruptIdleAction).toHaveBeenCalledWith(expect.any(Number));
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
+    handle.animationEnded('jumping', performance.now());
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('DeepSeek 可显式播放待机动作，常规快照不会抢占，活动结束后恢复自动编排', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  let update!: (value: PetSnapshot) => void;
+  const idle: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
+  vi.spyOn(api, 'settings').mockResolvedValue({
+    revision: 1, fps: 30, sound: false, ambientSound: false, autostart: false, mutedSources: [],
+    petId: 'yueying-cape-dancer', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  });
+  vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
+  vi.spyOn(api, 'snapshot').mockResolvedValue(idle);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (receive) => { update = receive; return () => {}; });
+  const renderer = {
+    setState: vi.fn(), setFps: vi.fn(), setIdleChoreographyEnabled: vi.fn(), interruptIdleAction: vi.fn(),
+    playIdleAction: vi.fn(() => true),
+    triggerInteractionEffect: vi.fn(),
+  };
+  const handle = bindReminder(document.querySelector('canvas')!, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const deliver = (payload: import('../types').PetActivityEvent) => {
+    const activity = [...vi.mocked(listen).mock.calls].reverse().find(([name]) => name === 'pet:activity');
+    activity![1]({ event: 'pet:activity', id: 1, payload });
+  };
+  try {
+    await vi.waitFor(() => expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number)));
+    const effect = { x: 0.5, y: 0.6, kind: 'bubble' } as const;
+    deliver({ id: 'rich', phase: 'start', state: 'waiting', idleAction: 'doze', idleActionDurationMs: 4400, effect });
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('doze', expect.any(Number), 4400);
+    expect(renderer.triggerInteractionEffect).toHaveBeenCalledExactlyOnceWith(effect, expect.any(Number), true);
+    expect(renderer.setState).not.toHaveBeenCalledWith('waiting', expect.any(Number), true);
+    update({ ...idle, revision: 2 });
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenCalledTimes(2);
+    expect(renderer.interruptIdleAction).not.toHaveBeenCalled();
+
+    deliver({ id: 'rich', phase: 'update', idleAction: 'spin-peek' });
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('spin-peek', expect.any(Number), undefined);
+    deliver({ id: 'old', phase: 'end' });
+    expect(renderer.interruptIdleAction).not.toHaveBeenCalled();
+    deliver({ id: 'rich', phase: 'end' });
+    expect(renderer.interruptIdleAction).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
+
+    renderer.playIdleAction.mockReturnValue(false);
+    deliver({ id: 'fallback', phase: 'start', state: 'waiting', idleAction: 'daydream' });
+    expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number), true);
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('转发原生指针的有效分区，遵守音效和高优先级状态，并同步原有点击', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.mocked(listen).mockClear();
+  let updateSettings!: (settings: Settings) => void;
+  let updateSnapshot!: (snapshot: PetSnapshot) => void;
+  const prefs: Settings = {
+    revision: 1, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'yueying-cape-dancer',
+    placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  };
+  const idle: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
+  vi.spyOn(api, 'settings').mockResolvedValue(prefs);
+  vi.spyOn(api, 'settingsEvents').mockImplementation(async (callback) => { updateSettings = callback; return () => {}; });
+  vi.spyOn(api, 'snapshot').mockResolvedValue(idle);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (callback) => { updateSnapshot = callback; return () => {}; });
+  const sound = vi.spyOn(api, 'playPetSound').mockResolvedValue(undefined);
+  const renderer = {
+    mount: vi.fn().mockResolvedValue(undefined), setFps: vi.fn(), setState: vi.fn(),
+    setMouseReactionEnabled: vi.fn(), handlePointer: vi.fn().mockReturnValue('pet_head'),
+    handlePointerClick: vi.fn(), triggerInteractionEffect: vi.fn(),
+  };
+  const pet = { renderer } as unknown as ReturnType<typeof mountPet>;
+  const canvas = document.querySelector('canvas')!;
+  const handle = bindReminder(canvas, pet, vi.fn(), vi.fn());
+  const pointer = { x: 0.5, y: 0.68, dx: 0, dy: -11, hoveringPet: true, hoveringBubble: false, pressed: false };
+  const deliver = (event: string, payload: unknown) => {
+    const listener = vi.mocked(listen).mock.calls.find(([name]) => name === event)?.[1];
+    expect(listener).toBeTypeOf('function');
+    listener!({ event, id: 1, payload });
+  };
+  try {
+    await vi.waitFor(() => expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(true, false));
+    deliver('pet:pointer', pointer);
+    expect(renderer.handlePointer).toHaveBeenLastCalledWith(pointer, 'head', expect.any(Number));
+    expect(sound).toHaveBeenLastCalledWith('pet_head');
+
+    sound.mockClear();
+    updateSettings({ ...prefs, revision: 2, interactionSound: false });
+    const bubble = { ...pointer, hoveringBubble: true };
+    deliver('pet:pointer', bubble);
+    expect(renderer.handlePointer).toHaveBeenLastCalledWith(bubble, undefined, expect.any(Number));
+    expect(sound).not.toHaveBeenCalled();
+
+    renderer.handlePointer.mockClear();
+    updateSnapshot({ ...singleAttentionSnapshot(), revision: 2 });
+    deliver('pet:pointer', pointer);
+    expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(false, false);
+    expect(renderer.handlePointer).not.toHaveBeenCalled();
+
+    updateSnapshot({ ...idle, revision: 3 });
+    deliver('pet:activity', { id: 'ambient', phase: 'start' });
+    deliver('pet:pointer', pointer);
+    expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(false, false);
+    expect(renderer.handlePointer).not.toHaveBeenCalled();
+    deliver('pet:activity', { id: 'ambient', phase: 'end' });
+
+    handle.click({ x: pointer.x, y: pointer.y });
+    expect(renderer.setState).toHaveBeenLastCalledWith('waving', expect.any(Number), true);
+    expect(renderer.handlePointerClick).toHaveBeenCalledWith({ x: pointer.x, y: pointer.y }, expect.any(Number));
+    expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(false, true);
+    deliver('pet:pointer', pointer);
+    expect(renderer.handlePointer).not.toHaveBeenCalled();
+    handle.animationEnded('waving', performance.now());
+    expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(true, false);
+    handle.stop();
+    deliver('pet:pointer', pointer);
+    expect(renderer.handlePointer).not.toHaveBeenCalled();
   } finally {
     handle.stop();
     vi.restoreAllMocks();

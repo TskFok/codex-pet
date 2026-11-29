@@ -23,7 +23,176 @@ impl AlphaMask {
                 pair[0][0] < pair[1][0] || (pair[0][0] == pair[1][0] && pair[0][2] <= pair[1][1])
             })
     }
+
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    pub(crate) fn contains(&self, x: f64, y: f64) -> bool {
+        if !(x >= 0.0 && x < f64::from(self.width) && y >= 0.0 && y < f64::from(self.height)) {
+            return false;
+        }
+        let (x, y) = (x as u32, y as u32);
+        let index = self
+            .runs
+            .partition_point(|&[row, _, right]| row < y || (row == y && right <= x));
+        self.runs
+            .get(index)
+            .is_some_and(|&[row, left, _]| row == y && left <= x)
+    }
 }
+
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+mod pointer {
+    use super::*;
+
+    // 与前端 petViewport 一致，视线锚点位于底部 180 点舞台的上方 28%。
+    const STAGE_HEIGHT: f64 = 180.0;
+    const ANCHOR_Y: f64 = 1.0 - STAGE_HEIGHT * (1.0 - 0.28) / crate::placement::HEIGHT;
+    const MOVE_THRESHOLD: f64 = 0.75;
+
+    #[derive(Clone, Copy, Serialize)]
+    pub(crate) struct PointerPosition {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+    }
+
+    impl PointerPosition {
+        pub(crate) fn new(
+            (x, y): (f64, f64),
+            (width, height): (f64, f64),
+            pixels_per_point: f64,
+        ) -> Option<Self> {
+            if width <= 0.0 || height <= 0.0 || pixels_per_point <= 0.0 {
+                return None;
+            }
+            Some(Self {
+                x: x / width,
+                y: y / height,
+                dx: (x - width / 2.0) / pixels_per_point,
+                dy: (y - height * ANCHOR_Y) / pixels_per_point,
+            })
+        }
+
+        #[cfg(any(test, target_os = "macos"))]
+        pub(crate) fn from_bottom_left(
+            (mouse_x, mouse_y): (f64, f64),
+            (left, bottom): (f64, f64),
+            (width, height): (f64, f64),
+        ) -> Option<Self> {
+            Self::new(
+                (mouse_x - left, bottom + height - mouse_y),
+                (width, height),
+                1.0,
+            )
+        }
+    }
+
+    #[derive(Clone, Copy, Default)]
+    pub(crate) struct PointerButtons {
+        pub(crate) left: bool,
+        pub(crate) right: bool,
+        pub(crate) other: bool,
+    }
+
+    impl PointerButtons {
+        fn pressed(self) -> bool {
+            self.left || self.right || self.other
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+    #[serde(rename_all = "lowercase")]
+    pub(crate) enum PointerClick {
+        Left,
+        Right,
+    }
+
+    #[derive(Clone, Copy, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub(crate) struct PetPointerEvent {
+        #[serde(flatten)]
+        position: PointerPosition,
+        pub(crate) hovering_pet: bool,
+        pub(crate) hovering_bubble: bool,
+        pub(crate) pressed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub(crate) click: Option<PointerClick>,
+    }
+
+    pub(crate) struct PointerSample {
+        position: PointerPosition,
+        buttons: PointerButtons,
+        hovering_pet: bool,
+        hovering_bubble: bool,
+    }
+
+    impl PointerSample {
+        pub(crate) fn new(
+            position: PointerPosition,
+            mask: &AlphaMask,
+            bubble: Option<&BubbleInput>,
+            buttons: PointerButtons,
+        ) -> Self {
+            let x = position.x * f64::from(mask.width);
+            let y = position.y * f64::from(mask.height);
+            let hovering_bubble = bubble.is_some_and(|bubble| bubble.contains_backdrop(x, y));
+            Self {
+                position,
+                buttons,
+                hovering_pet: !hovering_bubble && mask.contains(x, y),
+                hovering_bubble,
+            }
+        }
+    }
+
+    #[derive(Default)]
+    pub(crate) struct PointerTracker {
+        buttons: Option<PointerButtons>,
+        last_sent: Option<PetPointerEvent>,
+    }
+
+    impl PointerTracker {
+        pub(crate) fn update(&mut self, sample: PointerSample) -> Option<PetPointerEvent> {
+            let buttons = sample.buttons;
+            let click = self.buttons.replace(buttons).and_then(|previous| {
+                if buttons.left && !previous.left {
+                    Some(PointerClick::Left)
+                } else if buttons.right && !previous.right {
+                    Some(PointerClick::Right)
+                } else {
+                    None
+                }
+            });
+            let event = PetPointerEvent {
+                position: sample.position,
+                hovering_pet: sample.hovering_pet,
+                hovering_bubble: sample.hovering_bubble,
+                pressed: buttons.pressed(),
+                click,
+            };
+            if self.last_sent.is_some_and(|last| {
+                let dx = event.position.dx - last.position.dx;
+                let dy = event.position.dy - last.position.dy;
+                dx.hypot(dy) < MOVE_THRESHOLD
+                    && (event.position.x - last.position.x).abs() < 0.01
+                    && (event.position.y - last.position.y).abs() < 0.01
+                    && event.hovering_pet == last.hovering_pet
+                    && event.hovering_bubble == last.hovering_bubble
+                    && event.pressed == last.pressed
+                    && click.is_none()
+            }) {
+                return None;
+            }
+            self.last_sent = Some(event);
+            Some(event)
+        }
+    }
+}
+
+#[cfg(test)]
+use pointer::PointerClick;
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+pub(crate) use pointer::{PointerButtons, PointerPosition, PointerSample, PointerTracker};
 
 #[cfg(any(test, target_os = "windows"))]
 impl AlphaMask {
@@ -51,6 +220,169 @@ impl AlphaMask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_hit_tests_half_open_spans_and_transparent_gaps() {
+        let mask = AlphaMask {
+            width: 5,
+            height: 3,
+            runs: vec![[0, 1, 2], [0, 3, 5], [2, 0, 1]],
+        };
+        assert!(mask.contains(1.0, 0.99));
+        assert!(mask.contains(4.99, 0.0));
+        assert!(mask.contains(0.0, 2.0));
+        for (x, y) in [
+            (2.0, 0.0),
+            (3.0, 1.0),
+            (-0.1, 2.0),
+            (5.0, 0.0),
+            (0.0, 3.0),
+            (f64::NAN, 0.0),
+        ] {
+            assert!(!mask.contains(x, y), "{x}, {y}");
+        }
+        assert!(!AlphaMask::default().contains(0.0, 0.0));
+    }
+
+    #[test]
+    fn pointer_uses_top_left_coordinates_and_a_head_anchor_in_logical_pixels() {
+        let anchor_y = 260.0 + 180.0 * 0.28;
+        let windows =
+            PointerPosition::new((360.0, (anchor_y - 60.0) * 2.0), (480.0, 880.0), 2.0).unwrap();
+        let cocoa = PointerPosition::from_bottom_left(
+            (80.0, 100.0 + 440.0 - anchor_y + 60.0),
+            (-100.0, 100.0),
+            (240.0, 440.0),
+        )
+        .unwrap();
+        let inspect = |position| {
+            let mut tracker = PointerTracker::default();
+            serde_json::to_value(
+                tracker
+                    .update(PointerSample::new(
+                        position,
+                        &AlphaMask::default(),
+                        None,
+                        PointerButtons::default(),
+                    ))
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        for position in [windows, cocoa].map(inspect) {
+            assert_eq!(position["x"], 0.75);
+            assert!((position["dx"].as_f64().unwrap() - 60.0).abs() < 1e-10);
+            assert!((position["dy"].as_f64().unwrap() + 60.0).abs() < 1e-10);
+        }
+        let outside = inspect(PointerPosition::new((-12.0, 466.0), (240.0, 440.0), 1.0).unwrap());
+        assert!(outside["x"].as_f64().unwrap() < 0.0 && outside["y"].as_f64().unwrap() > 1.0);
+        assert!(PointerPosition::new((0.0, 0.0), (0.0, 440.0), 1.0).is_none());
+    }
+
+    #[test]
+    fn pointer_hover_checks_raw_alpha_and_gives_the_bubble_precedence() {
+        let mask = AlphaMask {
+            width: 10,
+            height: 10,
+            runs: vec![[5, 0, 4], [5, 6, 10]],
+        };
+        let bubble: BubbleInput = serde_json::from_value(serde_json::json!({
+            "stamp": 1,
+            "buttons": [{"action":"close","rect":{"x":5.0,"y":5.0,"width":1.0,"height":1.0}}],
+            "backdrops": [{"x":3.0,"y":4.0,"width":3.0,"height":3.0}]
+        }))
+        .unwrap();
+        let hit = |x, y| {
+            let point = PointerPosition::new((x, y), (100.0, 100.0), 1.0).unwrap();
+            let mut tracker = PointerTracker::default();
+            let event = tracker
+                .update(PointerSample::new(
+                    point,
+                    &mask,
+                    Some(&bubble),
+                    PointerButtons::default(),
+                ))
+                .unwrap();
+            (event.hovering_pet, event.hovering_bubble)
+        };
+        assert_eq!(hit(25.0, 55.0), (true, false));
+        assert_eq!(hit(35.0, 55.0), (false, true));
+        assert_eq!(hit(50.0, 55.0), (false, true));
+        assert_eq!(hit(50.0, 75.0), (false, false));
+        assert_eq!(hit(60.0, 55.0), (true, false));
+        assert_eq!(hit(100.0, 55.0), (false, false));
+    }
+
+    #[test]
+    fn a_backdrop_without_buttons_can_change_what_a_stationary_pointer_hovers() {
+        let mask = AlphaMask {
+            width: 10,
+            height: 10,
+            runs: vec![[5, 0, 10]],
+        };
+        let bubble: BubbleInput = serde_json::from_value(serde_json::json!({
+            "stamp": 1,
+            "buttons": [],
+            "backdrops": [{"x":3.0,"y":4.0,"width":3.0,"height":3.0}]
+        }))
+        .unwrap();
+        assert!(bubble.validate(&mask));
+        let point = PointerPosition::new((50.0, 55.0), (100.0, 100.0), 1.0).unwrap();
+        let mut tracker = PointerTracker::default();
+        for (input, hovering_pet) in [(None, true), (Some(&bubble), false), (None, true)] {
+            let event = tracker
+                .update(PointerSample::new(
+                    point,
+                    &mask,
+                    input,
+                    PointerButtons::default(),
+                ))
+                .unwrap();
+            assert_eq!(event.hovering_pet, hovering_pet);
+            assert_ne!(event.hovering_bubble, hovering_pet);
+            assert!(serde_json::to_value(event).unwrap().get("click").is_none());
+        }
+    }
+
+    #[test]
+    fn pointer_sends_effective_changes_and_reports_independent_left_and_right_edges() {
+        let mask = AlphaMask {
+            width: 10,
+            height: 10,
+            runs: vec![[5, 0, 10]],
+        };
+        let mut tracker = PointerTracker::default();
+        let mut update = |x, y, left, right| {
+            let position = PointerPosition::new((x, y), (100.0, 100.0), 1.0).unwrap();
+            tracker.update(PointerSample::new(
+                position,
+                &mask,
+                None,
+                PointerButtons {
+                    left,
+                    right,
+                    other: false,
+                },
+            ))
+        };
+        assert_eq!(update(50.0, 55.0, true, false).unwrap().click, None);
+        assert!(update(50.0, 55.0, true, false).is_none());
+        assert!(!update(50.0, 55.0, false, false).unwrap().pressed);
+        let left = update(50.0, 55.0, true, false).unwrap();
+        assert_eq!(left.click, Some(PointerClick::Left));
+        assert_eq!(serde_json::to_value(left).unwrap()["hoveringPet"], true);
+        let right = update(50.0, 55.0, true, true).unwrap();
+        assert_eq!(serde_json::to_value(right).unwrap()["click"], "right");
+        assert!(update(50.0, 55.0, true, true).is_none());
+        assert!(update(50.0, 55.0, false, true).is_none());
+        assert_eq!(
+            update(50.0, 55.0, true, true).unwrap().click,
+            Some(PointerClick::Left)
+        );
+        assert!(update(50.3, 55.0, true, true).is_none());
+        assert!(update(50.8, 55.0, true, true).unwrap().hovering_pet);
+        assert!(!update(50.8, 60.0, true, true).unwrap().hovering_pet);
+    }
     #[test]
     fn physical_region_keeps_gaps_and_accounts_for_dpi_and_nonclient_offset() {
         let mask = AlphaMask {
@@ -171,7 +503,8 @@ impl BubbleInput {
         let valid_backdrop = |b: &BubbleBackdrop| {
             valid_rect(b.x, b.y, b.width, b.height) && b.radius.is_finite() && b.radius >= 0.0
         };
-        (1..=MAX_BUBBLE_BUTTONS).contains(&self.buttons.len())
+        self.buttons.len() <= MAX_BUBBLE_BUTTONS
+            && (!self.buttons.is_empty() || self.backdrop.is_some() || !self.backdrops.is_empty())
             && self.backdrops.len() <= MAX_BUBBLE_BACKDROPS
             && self.buttons.iter().all(|button| {
                 valid_rect(
@@ -196,7 +529,7 @@ impl BubbleInput {
         }
     }
 
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     pub(crate) fn contains_backdrop(&self, x: f64, y: f64) -> bool {
         let contains =
             |r: &BubbleBackdrop| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
