@@ -6,6 +6,7 @@ import type {
   FrameRect,
   NotificationRecord,
   PetActivityEvent,
+  PetPointerEvent,
   PetSnapshot,
   PetSoundCue,
   SessionKey,
@@ -17,6 +18,7 @@ import { keyId } from './notifications';
 import {
   INTERACTION_ACTION_LABELS,
   PetInteractionController,
+  classifyHitZone,
   type InteractionBubble,
   type InteractionBubbleAction,
   type InteractionOutcome,
@@ -34,7 +36,7 @@ type BubbleInput = {
   backdrops?: BubbleBackdrop[];
 };
 type Pose = { mask: AlphaMask; frame: FrameRect };
-export type InputPose = Pose & { bubbleInput?: BubbleInput };
+export type InputPose = Pose & { petMask?: AlphaMask; bubbleInput?: BubbleInput };
 
 type BubbleKind = 'reminder' | 'interaction' | 'activity' | 'error';
 
@@ -191,9 +193,28 @@ export function bindReminder(
   let interactionQueue: InteractionStep[] = [];
   let interactionStep: { state: string; timed: boolean } | undefined;
   let interactionStepTimer: ReturnType<typeof setTimeout> | undefined;
-  let autonomousActivity: { id: string; state?: string } | undefined;
+  let autonomousActivity: { id: string; state?: string; idleAction?: boolean } | undefined;
   let soundedActivityId: string | undefined;
   let lastTaskKey: string | undefined;
+  let desiredState = 'idle';
+  let mouseTaskBlocked = false;
+  let idleChoreographyEnabled: boolean | undefined;
+
+  function mouseAllowed() {
+    return !stopped && !validationState && !autonomousActivity &&
+      !activeAnimation && !mouseTaskBlocked && desiredState === 'idle';
+  }
+
+  function syncIdleChoreography(nowMs: number) {
+    const enabled = !stopped && !validationState && !interactionStep && !autonomousActivity &&
+      !activeAnimation && desiredState === 'idle';
+    const mouseEnabled = mouseAllowed();
+    pet.renderer.setMouseReactionEnabled?.(mouseEnabled && !interactionStep, mouseEnabled && Boolean(interactionStep));
+    // 自主活动期间可能有显式动作，只有自动编排条件变化时才通知渲染器。
+    if (enabled === idleChoreographyEnabled) return;
+    idleChoreographyEnabled = enabled;
+    pet.renderer.setIdleChoreographyEnabled?.(enabled, nowMs);
+  }
 
   function clearAutonomousActivity() {
     autonomousActivity = undefined;
@@ -433,6 +454,7 @@ export function bindReminder(
       sync();
     } else if (!validationState) {
       pet.renderer.setState('idle', timestamp);
+      syncIdleChoreography(timestamp);
     }
   }
 
@@ -451,6 +473,7 @@ export function bindReminder(
       if (applied === false) continue;
       const timed = next.durationMs !== undefined;
       interactionStep = { state: next.state, timed };
+      syncIdleChoreography(nowMs);
       const timeoutMs = timed ? Math.max(100, next.durationMs!) : 4000;
       interactionStepTimer = setTimeout(() => {
         interactionStepTimer = undefined;
@@ -502,11 +525,20 @@ export function bindReminder(
 
   function handlePetClick(event: PetClickEvent) {
     if (stopped) return;
-    if (autonomousActivity) {
+    // Windows 的气泡底板会让 DOM 点击落到 Canvas，使用同一份原生底板区域过滤。
+    if (base && input?.backdrops?.length) {
+      const x = event.x * base.mask.width;
+      const y = event.y * base.mask.height;
+      if (input.backdrops.some((rect) => x >= rect.x && x < rect.x + rect.width &&
+          y >= rect.y && y < rect.y + rect.height)) return;
+    }
+    const now = performance.now();
+    pet.renderer.interruptIdleAction?.(now);
+    const wasAutonomous = Boolean(autonomousActivity);
+    if (wasAutonomous) {
       clearAutonomousActivity();
       void api.interruptPetActivity().catch(() => {});
     }
-    const now = performance.now();
     applyInteraction(
       interactions.handleClick(event, now, {
         petName,
@@ -516,12 +548,26 @@ export function bindReminder(
       now,
       { fromClick: true },
     );
+    if (wasAutonomous && !interactionStep) restoreAfterInteraction(now);
+    if (mouseAllowed()) pet.renderer.handlePointerClick?.({ x: event.x, y: event.y }, now);
+  }
+
+  function handlePointer(event: PetPointerEvent) {
+    if (!mouseAllowed() || interactionStep) return;
+    const zone = event.hoveringPet && !event.hoveringBubble ? classifyHitZone(event.x, event.y) : undefined;
+    const sound = pet.renderer.handlePointer?.(event, zone, performance.now());
+    if (sound && (settings?.interactionSound ?? true)) {
+      void Promise.resolve(api.playPetSound(sound)).catch(console.error);
+    }
   }
 
   function handleDragEnd() {
-    clearAutonomousActivity();
-    if (stopped || validationState || hasUrgentAttention()) return;
+    if (stopped) return;
     const now = performance.now();
+    pet.renderer.interruptIdleAction?.(now);
+    const wasAutonomous = Boolean(autonomousActivity);
+    clearAutonomousActivity();
+    if (validationState || hasUrgentAttention()) return;
     applyInteraction(
       interactions.handleDragEnd(now, {
         petName,
@@ -530,6 +576,7 @@ export function bindReminder(
       }),
       now,
     );
+    if (wasAutonomous && !interactionStep) restoreAfterInteraction(now);
   }
 
   function handleAutonomousActivity(event: PetActivityEvent) {
@@ -537,25 +584,44 @@ export function bindReminder(
     const now = performance.now();
     if (event.phase === 'end') {
       if (!autonomousActivity || autonomousActivity.id === event.id) {
+        if (autonomousActivity) pet.renderer.interruptIdleAction?.(now);
         clearAutonomousActivity();
         if (!interactionStep) {
           if (snapshot) sync();
-          else pet.renderer.setState('idle', now);
+          else {
+            pet.renderer.setState('idle', now);
+            syncIdleChoreography(now);
+          }
         }
       }
       return;
     }
-    if (interactionStep || hasUrgentAttention() || activeAnimation) return;
+    if (interactionStep || hasUrgentAttention() || activeAnimation || (event.idleAction && desiredState !== 'idle')) return;
+    if (autonomousActivity && autonomousActivity.id !== event.id) {
+      if (autonomousActivity.idleAction) pet.renderer.interruptIdleAction?.(now);
+      clearAutonomousActivity();
+    }
     autonomousActivity = {
       id: event.id,
       state: event.state ?? autonomousActivity?.state,
+      idleAction: autonomousActivity?.idleAction,
     };
-    if (event.state) {
-      activeAnimation = undefined;
+    syncIdleChoreography(now);
+    if (event.idleAction && pet.renderer.playIdleAction?.(event.idleAction, now, event.idleActionDurationMs)) {
+      autonomousActivity.idleAction = true;
+      autonomousActivity.state = undefined;
+      pet.renderer.setState('idle', now);
+    } else if (event.state) {
+      if (autonomousActivity.idleAction) pet.renderer.interruptIdleAction?.(now);
+      autonomousActivity.idleAction = false;
       pet.renderer.setState(event.state, now, true);
     }
     if (event.effect) {
-      pet.renderer.triggerInteractionEffect?.(event.effect, now);
+      if (autonomousActivity.idleAction) {
+        pet.renderer.triggerInteractionEffect?.(event.effect, now, true);
+      } else {
+        pet.renderer.triggerInteractionEffect?.(event.effect, now);
+      }
     }
     if (event.thought) {
       pushActivityBubble(event, now);
@@ -995,7 +1061,8 @@ export function bindReminder(
     }
     const shape = merged.get(mask) ?? withBubbles(mask, rects);
     merged.set(mask, shape);
-    sendPose({ mask: shape, frame, bubbleInput: input });
+    // 原生窗口沿用合并热区，指针手势单独使用 Canvas 缓存的身体遮罩。
+    sendPose({ mask: shape, frame, petMask: shape === mask ? undefined : mask, bubbleInput: input });
   }
 
   function measure(forceQueue = false) {
@@ -1107,7 +1174,7 @@ export function bindReminder(
     targetChanged = false;
     rects = nextRects;
     if (shapeChanged || sizeChanged) merged = new WeakMap();
-    input = buttons.length
+    input = buttons.length || backdrops.length
       ? { stamp: ++stamp, buttons, ...(backdrops.length ? { backdrops } : {}) }
       : undefined;
     queue();
@@ -1120,12 +1187,17 @@ export function bindReminder(
     const taskKey = JSON.stringify([result.state, result.animationKey ?? '', result.reminderId ?? '']);
     const taskChanged = taskKey !== lastTaskKey;
     lastTaskKey = taskKey;
+    const animationCompleted = Boolean(result.animationKey && completedAnimations.has(result.animationKey));
+    desiredState = animationCompleted ? result.fallbackState : result.state;
+    mouseTaskBlocked = result.state === 'review' || result.state === 'waiting' ||
+      result.state === 'running' || (result.state === 'failed' && !animationCompleted);
     const urgentTask =
       result.state === 'review' ||
       result.state === 'waiting' ||
       Boolean(result.animationKey && !completedAnimations.has(result.animationKey));
-    if (taskChanged && urgentTask) {
-      clearInteractionAnimation();
+    if (taskChanged && desiredState !== 'idle') {
+      pet.renderer.interruptIdleAction?.(now);
+      if (urgentTask) clearInteractionAnimation();
       clearAutonomousActivity();
     }
     if (validationState) {
@@ -1133,8 +1205,8 @@ export function bindReminder(
       clearAutonomousActivity();
       activeAnimation = undefined;
       pet.renderer.setState(validationState, now);
-    } else if (!interactionStep && !autonomousActivity?.state) {
-      if (result.animationKey && completedAnimations.has(result.animationKey)) {
+    } else if (!interactionStep && !autonomousActivity?.state && !autonomousActivity?.idleAction) {
+      if (animationCompleted) {
         activeAnimation = undefined;
         pet.renderer.setState(result.fallbackState, now);
       } else if (result.animationKey) {
@@ -1147,6 +1219,7 @@ export function bindReminder(
           : pet.renderer.setState(result.state, now);
         if (applied === false) {
           activeAnimation = undefined;
+          desiredState = result.fallbackState;
           pet.renderer.setState(result.fallbackState, now);
         } else {
           activeAnimation = {
@@ -1160,6 +1233,7 @@ export function bindReminder(
         pet.renderer.setState(result.state, now);
       }
     }
+    syncIdleChoreography(now);
     renderStack();
   }
 
@@ -1236,6 +1310,7 @@ export function bindReminder(
       .catch(console.error);
   }
 
+  if (validationState) syncIdleChoreography(performance.now());
   subscribe(
     observeSnapshot(
       api.settingsEvents,
@@ -1261,6 +1336,9 @@ export function bindReminder(
       handlePetClick(event.payload);
     }),
   );
+  if (!validationState) {
+    subscribe(listen<PetPointerEvent>('pet:pointer', (event) => handlePointer(event.payload)));
+  }
   subscribe(
     listen('pet:drag-end', () => {
       handleDragEnd();
@@ -1311,7 +1389,10 @@ export function bindReminder(
       if (autonomousActivity && autonomousActivity.state === state) {
         autonomousActivity.state = undefined;
         if (snapshot) sync();
-        else pet.renderer.setState('idle', timestamp);
+        else {
+          pet.renderer.setState('idle', timestamp);
+          syncIdleChoreography(timestamp);
+        }
         return;
       }
       if (!activeAnimation || activeAnimation.state !== state) return;
@@ -1322,14 +1403,20 @@ export function bindReminder(
         const oldest = completedAnimations.values().next().value;
         if (oldest !== undefined) completedAnimations.delete(oldest);
       }
+      desiredState = finished.fallbackState;
+      mouseTaskBlocked = finished.fallbackState !== 'idle';
       pet.renderer.setState(finished.fallbackState, timestamp);
+      syncIdleChoreography(timestamp);
     },
     stop() {
       stopped = true;
+      const now = performance.now();
       clearAllReminderAutoCloseTimers();
       clearAllEphemeralBubbles();
       clearInteractionAnimation();
       clearAutonomousActivity();
+      pet.renderer.interruptIdleAction?.(now);
+      syncIdleChoreography(now);
       observer.disconnect();
       stops.forEach((stop) => stop());
       views.clear();

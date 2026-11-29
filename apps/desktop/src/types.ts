@@ -1,3 +1,5 @@
+import type { InteractionEffect } from './animation/effects';
+
 export interface FrameRect {
   x: number;
   y: number;
@@ -95,6 +97,20 @@ export interface Placement {
   scale: number;
   monitorId: string | null;
 }
+
+export interface PetPointerEvent {
+  /** 以窗口左上角为原点，允许超出 [0, 1]。 */
+  x: number;
+  y: number;
+  /** 从桌宠视线锚点出发的逻辑像素位移，向右和向下为正。 */
+  dx: number;
+  dy: number;
+  hoveringPet: boolean;
+  hoveringBubble: boolean;
+  pressed: boolean;
+  click?: 'left' | 'right';
+}
+
 export type DeepSeekModel = 'deepseek-chat' | 'deepseek-reasoner';
 export type SoundPack = 'healing' | 'retro' | 'minimal';
 export type PetSoundCue =
@@ -148,17 +164,25 @@ export interface DeepSeekTestResult {
   latencyMs: number;
   reply: string;
 }
+export type IdleActionId =
+  | 'glance-around'
+  | 'stretch'
+  | 'doze'
+  | 'hum-sway'
+  | 'mini-hop'
+  | 'pacing'
+  | 'curious-peek'
+  | 'happy-wiggle'
+  | 'spin-peek'
+  | 'daydream';
+
 export interface PetActivityEvent {
   id: string;
   phase: 'start' | 'update' | 'end';
   state?: string;
-  effect?: {
-    x: number;
-    y: number;
-    kind: 'heart' | 'sparkle' | 'note' | 'star' | 'snack' | 'dizzy';
-    bounce?: number;
-    count?: number;
-  };
+  idleAction?: IdleActionId;
+  idleActionDurationMs?: number;
+  effect?: InteractionEffect;
   thought?: string;
   thoughtDurationMs?: number;
 }

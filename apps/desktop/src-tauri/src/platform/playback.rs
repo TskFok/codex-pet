@@ -1,6 +1,6 @@
 use serde::Serialize;
-use std::sync::Mutex;
 use tauri::{Emitter, Manager};
+use tokio::sync::watch;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,27 +20,41 @@ impl Default for PlaybackSignal {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Playback(Mutex<PlaybackSignal>);
+pub(crate) struct Playback(watch::Sender<PlaybackSignal>);
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self(watch::Sender::new(PlaybackSignal::default()))
+    }
+}
 
 impl Playback {
     pub(crate) fn snapshot(&self) -> PlaybackSignal {
-        *self.0.lock().unwrap()
+        *self.0.borrow()
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(super) fn subscribe(&self) -> watch::Receiver<PlaybackSignal> {
+        self.0.subscribe()
     }
 
     fn update(&self, visible: Option<bool>, suspended: Option<bool>) -> Option<PlaybackSignal> {
-        let mut state = self.0.lock().unwrap();
-        let visible = visible.unwrap_or(state.visible);
-        let suspended = suspended.unwrap_or(state.suspended);
-        if (visible, suspended) == (state.visible, state.suspended) {
-            return None;
-        }
-        *state = PlaybackSignal {
-            visible,
-            suspended,
-            revision: state.revision + 1,
-        };
-        Some(*state)
+        let mut updated = None;
+        self.0.send_if_modified(|state| {
+            let visible = visible.unwrap_or(state.visible);
+            let suspended = suspended.unwrap_or(state.suspended);
+            if (visible, suspended) == (state.visible, state.suspended) {
+                return false;
+            }
+            *state = PlaybackSignal {
+                visible,
+                suspended,
+                revision: state.revision + 1,
+            };
+            updated = Some(*state);
+            true
+        });
+        updated
     }
 }
 

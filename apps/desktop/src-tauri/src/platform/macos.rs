@@ -1,7 +1,9 @@
 use crate::placement::{
     DesktopContext, HEIGHT, WIDTH, WindowPlacement, WorkArea, clamp_placement, desktop_context_for,
 };
-use crate::windows::{AlphaMask, BubbleHit, BubbleInput};
+use crate::windows::{
+    AlphaMask, BubbleHit, BubbleInput, PointerButtons, PointerPosition, PointerSample,
+};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSCompositingOperation, NSEvent, NSEventModifierFlags,
@@ -39,6 +41,7 @@ define_class!(
 struct PetInput {
     app: tauri::AppHandle,
     mask: RefCell<AlphaMask>,
+    pet_mask: RefCell<Option<AlphaMask>>,
     bubble: RefCell<Option<BubbleInput>>,
     pressed: Cell<Option<BubbleHit>>,
 }
@@ -240,6 +243,7 @@ pub(super) fn install_input(window: &tauri::WebviewWindow) -> tauri::Result<()> 
     let input = PetInput {
         app: window.app_handle().clone(),
         mask: RefCell::default(),
+        pet_mask: RefCell::default(),
         bubble: RefCell::default(),
         pressed: Cell::default(),
     };
@@ -299,6 +303,39 @@ pub(super) fn shutdown_input() {
     drop(pair);
 }
 
+pub(super) fn sample_pointer() -> Option<PointerSample> {
+    PROXY.with(|state| {
+        let state = state.borrow();
+        let pair = state.as_ref()?;
+        let input = pair.view.ivars();
+        let mask = input.mask.borrow();
+        let pet_mask = input.pet_mask.borrow();
+        let mask = pet_mask.as_ref().unwrap_or(&mask);
+        if mask.width == 0 {
+            return None;
+        }
+        let frame = pair.proxy.frame();
+        let cursor = NSEvent::mouseLocation();
+        let position = PointerPosition::from_bottom_left(
+            (cursor.x, cursor.y),
+            (frame.origin.x, frame.origin.y),
+            (frame.size.width, frame.size.height),
+        )?;
+        let pressed = NSEvent::pressedMouseButtons();
+        let buttons = PointerButtons {
+            left: pressed & 1 != 0,
+            right: pressed & 2 != 0,
+            other: pressed & !3 != 0,
+        };
+        Some(PointerSample::new(
+            position,
+            mask,
+            input.bubble.borrow().as_ref(),
+            buttons,
+        ))
+    })
+}
+
 pub(super) fn route_report(window: &tauri::WebviewWindow) -> Option<serde_json::Value> {
     let mtm = MainThreadMarker::new()?;
     let native = unsafe { &*window.ns_window().ok()?.cast::<NSWindow>() };
@@ -325,6 +362,7 @@ pub(super) fn route_report(window: &tauri::WebviewWindow) -> Option<serde_json::
 pub(super) fn update_hit_region(
     frame: &pet_core::pet_package::FrameRect,
     mask: AlphaMask,
+    pet_mask: Option<AlphaMask>,
     bubble_input: Option<BubbleInput>,
 ) -> tauri::Result<()> {
     let backdrops = bubble_input
@@ -338,6 +376,7 @@ pub(super) fn update_hit_region(
             let pair = state.as_mut()?;
             pair.frame = Some(*frame);
             *pair.view.ivars().mask.borrow_mut() = mask;
+            *pair.view.ivars().pet_mask.borrow_mut() = pet_mask;
             *pair.view.ivars().bubble.borrow_mut() = bubble_input;
             if let (Some(mtm), Some(content)) =
                 (MainThreadMarker::new(), pair.renderer.contentView())

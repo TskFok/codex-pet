@@ -58,6 +58,8 @@ pub fn create_pet_window(app: &tauri::AppHandle) -> Result<(), PlatformError> {
         app,
         std::env::var("PET_VALIDATION_PHASE").as_deref() != Ok("hidden"),
     )?;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    start_pointer_sampling(app);
     Ok(())
 }
 
@@ -96,10 +98,97 @@ pub fn set_pet_visible(app: &tauri::AppHandle, visible: bool) -> tauri::Result<(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn shutdown_input() {
-    macos_power::shutdown();
-    macos::shutdown_input();
+pub(crate) fn shutdown_input(_app: &tauri::AppHandle) {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(sampler) = _app.try_state::<PointerSampler>() {
+        let worker = sampler.0.lock().unwrap().take();
+        if let Some(worker) = worker {
+            worker.abort();
+            let _ = tauri::async_runtime::block_on(worker);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_power::shutdown();
+        macos::shutdown_input();
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+struct PointerSampler(std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn start_pointer_sampling(app: &tauri::AppHandle) {
+    use crate::windows::PointerTracker;
+    use std::time::Duration;
+    use tauri::Emitter;
+
+    if [
+        "PET_VALIDATION_PHASE",
+        "PET_VALIDATION_STATE",
+        "PET_VALIDATION_FPS",
+        "PET_VALIDATION_DATA_DIR",
+        "PET_DIAGNOSTICS_DIR",
+    ]
+    .into_iter()
+    .any(|name| std::env::var_os(name).is_some())
+    {
+        return;
+    }
+
+    let mut playback = app.state::<Playback>().subscribe();
+    let handle = app.clone();
+    let worker = tauri::async_runtime::spawn(async move {
+        let mut tracker = PointerTracker::default();
+        let mut revision = None;
+        loop {
+            let signal = *playback.borrow_and_update();
+            if revision != Some(signal.revision) {
+                tracker = PointerTracker::default();
+                revision = Some(signal.revision);
+            }
+            if !signal.visible || signal.suspended {
+                if playback.changed().await.is_err() {
+                    break;
+                }
+                continue;
+            }
+
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let app = handle.clone();
+            if handle
+                .run_on_main_thread(move || {
+                    if tx.is_closed()
+                        || app.state::<Playback>().snapshot().revision != signal.revision
+                    {
+                        return;
+                    }
+                    #[cfg(target_os = "macos")]
+                    let sample = macos::sample_pointer();
+                    #[cfg(target_os = "windows")]
+                    let sample = app
+                        .get_webview_window("pet")
+                        .and_then(|window| windows::sample_pointer(&window));
+                    let _ = tx.send(sample);
+                })
+                .is_err()
+            {
+                break;
+            }
+            // 只允许一条主线程采样在途，避免窗口拖拽期间累积请求。
+            if let Ok(Some(sample)) = rx.await {
+                let same_revision = playback.borrow().revision == signal.revision;
+                if same_revision && let Some(event) = tracker.update(sample) {
+                    let _ = handle.emit_to("pet", "pet:pointer", event);
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                changed = playback.changed() => if changed.is_err() { break; }
+            }
+        }
+    });
+    app.manage(PointerSampler(std::sync::Mutex::new(Some(worker))));
 }
 
 pub(crate) fn flush_placement(app: &tauri::AppHandle) {
@@ -262,21 +351,22 @@ pub(crate) fn update_hit_region(
     window: &tauri::WebviewWindow,
     frame: &pet_core::pet_package::FrameRect,
     mask: crate::windows::AlphaMask,
+    pet_mask: Option<crate::windows::AlphaMask>,
     bubble_input: Option<crate::windows::BubbleInput>,
 ) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
         let _ = window;
-        macos::update_hit_region(frame, mask, bubble_input)
+        macos::update_hit_region(frame, mask, pet_mask, bubble_input)
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = (frame, bubble_input);
-        windows::update_hit_region(window, mask)
+        let _ = frame;
+        windows::update_hit_region(window, mask, pet_mask, bubble_input)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = (window, frame, mask, bubble_input);
+        let _ = (window, frame, mask, pet_mask, bubble_input);
         Ok(())
     }
 }

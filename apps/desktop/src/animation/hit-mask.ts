@@ -6,6 +6,48 @@ export interface AlphaMask {
   runs: [number, number, number][];
 }
 
+type MaskPoint = { x: number; y: number };
+
+/** 在归一化移动路径与不透明跨度的交集内取一点。 */
+export function segmentAlphaHit(mask: AlphaMask, from: MaskPoint, to: MaskPoint): MaskPoint | undefined {
+  const x = from.x * mask.width;
+  const y = from.y * mask.height;
+  const endX = to.x * mask.width;
+  const endY = to.y * mask.height;
+  if (Math.max(x, endX) < 0 || Math.min(x, endX) >= mask.width) return undefined;
+  const firstRow = Math.max(0, Math.floor(Math.min(y, endY)));
+  const lastRow = Math.min(mask.height - 1, Math.floor(Math.max(y, endY)));
+  if (firstRow > lastRow) return undefined;
+
+  const dx = endX - x;
+  const dy = endY - y;
+  let lo = 0;
+  let hi = mask.runs.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (mask.runs[mid][0] < firstRow) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < mask.runs.length; i++) {
+    const run = mask.runs[i];
+    const row = run[0];
+    const left = run[1];
+    const right = run[2];
+    if (row > lastRow) break;
+    if (dx === 0 && (x < left || x >= right)) continue;
+    const tx0 = dx === 0 ? 0 : (left - x) / dx;
+    const tx1 = dx === 0 ? 1 : (right - x) / dx;
+    const ty0 = dy === 0 ? 0 : (row - y) / dy;
+    const ty1 = dy === 0 ? 1 : (row + 1 - y) / dy;
+    const enter = Math.max(0, Math.min(tx0, tx1), Math.min(ty0, ty1));
+    const leave = Math.min(1, Math.max(tx0, tx1), Math.max(ty0, ty1));
+    if (enter < leave) {
+      const t = (enter + leave) / 2;
+      return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+    }
+  }
+}
+
 export class PoseMasks {
   private frames = new Map<string, AlphaMask>();
   private last?: FrameRect;
