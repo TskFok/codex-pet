@@ -34,7 +34,13 @@ export function presentation(
   notifySubagents = true,
 ): Presentation {
   const ends = new Map<string, NotificationRecord>();
-  for (const n of snap.notifications) if (!n.read && n.kind.type === 'turn_ended') ends.set(keyId(n.key), n);
+  for (const n of snap.notifications) {
+    if (!n.read && n.kind.type === 'turn_ended') {
+      const sid = keyId(n.key);
+      const previous = ends.get(sid);
+      if (!previous || n.occurredAtMs >= previous.occurredAtMs) ends.set(sid, n);
+    }
+  }
   const importedEnds = new Set(snap.importedUnreadEnds?.map(keyId));
   const priority = (s: SessionProjection) => {
     if (s.status === 'needs_attention') return 5;
@@ -94,7 +100,7 @@ export function presentation(
         .filter(Boolean)
         .join(' · '),
       rank: value,
-      lastEventAtMs: s.lastEventAtMs,
+      lastEventAtMs: end ? Math.max(s.lastEventAtMs, end.occurredAtMs) : s.lastEventAtMs,
     });
   }
   reminders.sort((a, b) => b.rank - a.rank || b.lastEventAtMs - a.lastEventAtMs);

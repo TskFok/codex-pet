@@ -887,6 +887,7 @@ it('任务完成后支持多气泡向上逐层叠加，新的任务提醒、自�
   const keyA = { source: 'codex' as const, installationId: 'i1', sessionId: 'task-a' };
   const keyB = { source: 'deepseek' as const, installationId: 'i2', sessionId: 'task-b' };
   let update!: (value: PetSnapshot) => void;
+  const idleSnapshot: PetSnapshot = { revision: 0, sessions: [], notifications: [] };
   const endedA: PetSnapshot = {
     revision: 1,
     sessions: [
@@ -919,7 +920,7 @@ it('任务完成后支持多气泡向上逐层叠加，新的任务提醒、自�
     update = receive;
     return () => {};
   });
-  vi.spyOn(api, 'snapshot').mockResolvedValue(endedA);
+  vi.spyOn(api, 'snapshot').mockResolvedValue(idleSnapshot);
   const openSession = vi.spyOn(api, 'openSession').mockResolvedValue({ status: 'requested' });
   vi.spyOn(api, 'interruptPetActivity').mockResolvedValue(undefined);
 
@@ -937,6 +938,8 @@ it('任务完成后支持多气泡向上逐层叠加，新的任务提醒、自�
   };
   try {
     handle.pose({ width: 240, height: 440, runs: [[300, 80, 160]] }, { x: 0, y: 0, width: 240, height: 440 });
+    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)));
+    update(endedA);
     await vi.waitFor(() => expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1));
     expect(stack.classList.contains('is-stacked')).toBe(false);
     expect(stack.querySelectorAll('aside.bubble')[0].textContent).toContain('任务 A 已完成');
@@ -1110,22 +1113,19 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
   let handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
   try {
     let stack = document.querySelector<HTMLElement>('.bubble-stack')!;
-    await vi.waitFor(() => expect(stack.querySelectorAll('aside.bubble')).toHaveLength(2));
-    expect(stack.querySelector<HTMLButtonElement>('button[data-action="close_all"]')?.textContent).toBe('全部关闭 (2)');
-
-    // 逐个关闭历史任务气泡与旧待审批气泡
-    const firstClose = stack.querySelector<HTMLButtonElement>('aside.bubble[data-bubble-index="0"] button[data-action="close"]')!;
-    firstClose.click();
-    expect(markRead).toHaveBeenCalledWith(keyHistory);
-    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
+    // 启动时仅展示仍在等待审批的请求，不把历史已结束任务弹成气泡
+    await vi.waitFor(() => expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1));
+    expect(stack.textContent).toContain('旧审批请求');
+    expect(stack.textContent).not.toContain('历史任务完成');
     expect(stack.querySelector('button[data-action="close_all"]')).toBeNull();
 
-    const secondClose = stack.querySelector<HTMLButtonElement>('aside.bubble[data-bubble-index="0"] button[data-action="close"]')!;
-    secondClose.click();
+    // 关闭待审批气泡会标为已读并持久化忽略状态
+    const attentionClose = stack.querySelector<HTMLButtonElement>('aside.bubble[data-bubble-index="0"] button[data-action="close"]')!;
+    attentionClose.click();
     expect(markRead).toHaveBeenCalledWith(keyAttention);
     expect(stack.hidden).toBe(true);
 
-    // 模拟退出并重新打开宠物：即使快照仍含未清除的历史或未解除的旧请求，已关闭的气泡也不再重现
+    // 模拟退出并重新打开宠物：历史已完成任务与已关闭的旧待审批请求均不再重现
     handle.stop();
     renderer.setState.mockClear();
     renderer.setFps.mockClear();
@@ -1138,7 +1138,7 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
     expect(stack.hidden).toBe(true);
     expect(stack.querySelectorAll('aside.bubble')).toHaveLength(0);
 
-    // 同一会话收到新的历史完成通知时仍正常弹出
+    // 同一会话在本次运行中收到新的完成通知时正常弹出，关闭后标为已读且重启后不重现
     update({
       revision: 2,
       sessions: [
@@ -1161,6 +1161,10 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
     expect(stack.hidden).toBe(false);
     expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
     expect(stack.textContent).toContain('新任务完成');
+    const liveClose = stack.querySelector<HTMLButtonElement>('aside.bubble[data-bubble-index="0"] button[data-action="close"]')!;
+    liveClose.click();
+    expect(markRead).toHaveBeenCalledWith(keyHistory);
+    expect(stack.hidden).toBe(true);
   } finally {
     handle.stop();
     vi.restoreAllMocks();
@@ -1194,6 +1198,7 @@ it('点击全部关闭按钮可一次性关闭所有可见、排队中及互动�
     installationId: 'i1',
     sessionId: `session-${i + 1}`,
   }));
+  const idleSnapshot: PetSnapshot = { revision: 0, sessions: [], notifications: [] };
   const manySnapshot: PetSnapshot = {
     revision: 1,
     sessions: keys.map((key, i) => ({
@@ -1223,10 +1228,14 @@ it('点击全部关闭按钮可一次性关闭所有可见、排队中及互动�
     petId: 'yueying-cape-dancer',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
+  let update!: (value: PetSnapshot) => void;
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
-  vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
-  vi.spyOn(api, 'snapshot').mockResolvedValue(manySnapshot);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (receive) => {
+    update = receive;
+    return () => {};
+  });
+  const snapshotSpy = vi.spyOn(api, 'snapshot').mockResolvedValue(idleSnapshot);
   const markReadMany = vi.spyOn(api, 'markReadMany').mockResolvedValue({
     ...manySnapshot,
     revision: 2,
@@ -1243,6 +1252,8 @@ it('点击全部关闭按钮可一次性关闭所有可见、排队中及互动�
   try {
     handle.pose({ width: 240, height: 440, runs: [[300, 80, 160]] }, { x: 0, y: 0, width: 240, height: 440 });
     let stack = document.querySelector<HTMLElement>('.bubble-stack')!;
+    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)));
+    update(manySnapshot);
     await vi.waitFor(() => expect(stack.querySelectorAll('aside.bubble')).toHaveLength(4));
 
     // 再叠加 1 个点击互动气泡，总计 6 个气泡（屏幕显示 4 个）
@@ -1256,7 +1267,7 @@ it('点击全部关闭按钮可一次性关闭所有可见、排队中及互动�
       rect: { x: 150, y: 250, width: 84, height: 22 },
     });
 
-    // 通过原生气泡点击触发 close_all，一次性清空全部 6 个气泡（含排队中的第 5 条历史提醒）
+    // 通过原生气泡点击触发 close_all，一次性清空全部 6 个气泡（含排队中的第 5 条提醒）
     const closeAllStamp = poses.mock.lastCall![0].bubbleInput!.stamp;
     deliverBubbleAction(closeAllStamp, 'close_all', 0);
 
@@ -1268,8 +1279,9 @@ it('点击全部关闭按钮可一次性关闭所有可见、排队中及互动�
     expect(markReadMany).toHaveBeenCalledTimes(1);
     expect(markReadMany.mock.calls[0][0]).toHaveLength(5);
 
-    // 重新打开宠物后，5 条历史提醒全部保持关闭状态
+    // 重新打开宠物后，即使后端仍含这 5 条历史记录，也全部保持关闭状态
     handle.stop();
+    snapshotSpy.mockResolvedValue(manySnapshot);
     renderer.setState.mockClear();
     renderer.setFps.mockClear();
     handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, poses, vi.fn());
@@ -1391,10 +1403,14 @@ it('多个气泡超出容器可用高度时自动按优先级裁剪，避免顶�
     petId: 'yueying-cape-dancer',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
+  let update!: (value: PetSnapshot) => void;
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
-  vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
-  vi.spyOn(api, 'snapshot').mockResolvedValue(threeBubblesSnapshot);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (receive) => {
+    update = receive;
+    return () => {};
+  });
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 0, sessions: [], notifications: [] });
   vi.spyOn(api, 'markRead').mockResolvedValue(threeBubblesSnapshot);
 
   const canvas = document.querySelector('canvas')!;
@@ -1406,6 +1422,8 @@ it('多个气泡超出容器可用高度时自动按优先级裁剪，避免顶�
   const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
   try {
     handle.pose({ width: canvasWidth, height: canvasHeight, runs: [[300, 80, 160]] }, { x: 0, y: 0, width: canvasWidth, height: canvasHeight });
+    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)));
+    update(threeBubblesSnapshot);
     // 1. 240x440 可用高度 250px，3 个 92px 气泡 + 全部关闭按钮合计 308px，会自动裁剪为 2 个（保留紧急审批 + 最新任务）
     await vi.waitFor(() => expect(stack.querySelectorAll('aside.bubble')).toHaveLength(2));
     let bubbles = Array.from(stack.querySelectorAll<HTMLElement>('aside.bubble'));
@@ -1522,7 +1540,7 @@ it('任务气泡默认到期自动关闭并释放热区（不标记已读），�
     receiveSnapshot = cb;
     return () => {};
   });
-  vi.spyOn(api, 'snapshot').mockResolvedValue(initial);
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 0, sessions: [], notifications: [] });
   const markRead = vi.spyOn(api, 'markRead').mockResolvedValue(initial);
   const copySession = vi.spyOn(api, 'copySession').mockResolvedValue(undefined);
 
@@ -1541,6 +1559,7 @@ it('任务气泡默认到期自动关闭并释放热区（不标记已读），�
   try {
     handle.pose({ width: 240, height: 440, runs: [[300, 80, 160]] }, { x: 0, y: 0, width: 240, height: 440 });
     await flushMicrotasks();
+    receiveSnapshot(initial);
     expect(stack.hidden).toBe(false);
     expect(stack.textContent).toContain('第一个任务完成');
 
@@ -1661,10 +1680,14 @@ it('多气泡排队时仅对可见任务气泡计时，前批自动关闭后排�
     bubbleAutoCloseSeconds: 5,
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
+  let receiveSnapshot!: (value: PetSnapshot) => void;
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
-  vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
-  vi.spyOn(api, 'snapshot').mockResolvedValue(manySnapshot);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (cb) => {
+    receiveSnapshot = cb;
+    return () => {};
+  });
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 0, sessions: [], notifications: [] });
 
   const canvas = document.querySelector('canvas')!;
   canvas.width = 240;
@@ -1676,6 +1699,7 @@ it('多气泡排队时仅对可见任务气泡计时，前批自动关闭后排�
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
+    receiveSnapshot(manySnapshot);
     // 初始同屏展示最新 4 个（任务 2~5），任务 1 在队列中等待
     expect(stack.querySelectorAll('aside.bubble')).toHaveLength(4);
     expect(stack.textContent).not.toContain('排队任务 1');
@@ -2294,6 +2318,318 @@ it('本地待机自由活动触发碎碎念并遵守优先级，休息间隙的�
     expect(playPetSound).not.toHaveBeenCalled();
   } finally {
     handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('启动时不弹出历史已结束或失败任务气泡，即使设置晚到或切换子代理开关也不复活；全部关闭不误标未弹出的历史任务', async () => {
+  const { document, window } = parseHTML('<html><body><canvas></canvas></body></html>');
+  const storage = createMemoryStorage();
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('localStorage', storage);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height } as DOMRect);
+  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.localName === 'canvas') return rect(0, 0, 240, 440);
+    if (this.dataset.action === 'close_all') return rect(150, 250, 84, 22);
+    if (this.localName === 'aside') {
+      const idx = Number(this.dataset.bubbleIndex ?? 0);
+      return rect(6, 186 - idx * 66, 228, 60);
+    }
+    const parent = this.closest('aside') as HTMLElement | null;
+    const idx = Number(parent?.dataset.bubbleIndex ?? 0);
+    const top = 186 - idx * 66;
+    if (this.dataset.action === 'close') return rect(210, top + 6, 18, 18);
+    return rect(14, top + 34, 60, 20);
+  });
+
+  const histEndedKey = { source: 'codex' as const, installationId: 'i1', sessionId: 'hist-ended' };
+  const histFailedKey = { source: 'antigravity' as const, installationId: 'i2', sessionId: 'hist-failed' };
+  const histSubKey = { source: 'codex' as const, installationId: 'i1', sessionId: 'hist-subagent' };
+  const activeAttentionKey = { source: 'deepseek' as const, installationId: 'i3', sessionId: 'active-attention' };
+  const liveTaskKey = { source: 'codex' as const, installationId: 'i1', sessionId: 'live-task' };
+
+  const initial: PetSnapshot = {
+    revision: 1,
+    sessions: [
+      { key: histEndedKey, turnId: 't1', status: 'ended', pending: [], unread: true, lastEventAtMs: 100 },
+      { key: histFailedKey, turnId: 't2', status: 'failed', pending: [], unread: true, lastEventAtMs: 110 },
+      { key: histSubKey, isSubagent: true, turnId: 't3', status: 'ended', pending: [], unread: true, lastEventAtMs: 120 },
+      {
+        key: activeAttentionKey,
+        turnId: 't4',
+        status: 'needs_attention',
+        pending: [{ id: 'req-active', reason: 'approval', summary: '仍在等待审批' }],
+        unread: true,
+        lastEventAtMs: 130,
+      },
+    ],
+    notifications: [
+      {
+        id: 'n-hist-ended',
+        key: histEndedKey,
+        turnId: 't1',
+        kind: { type: 'turn_ended', outcome: 'completed' },
+        summary: '昨天的已完成任务',
+        occurredAtMs: 100,
+        read: false,
+      },
+      {
+        id: 'n-hist-failed',
+        key: histFailedKey,
+        turnId: 't2',
+        kind: { type: 'turn_ended', outcome: 'failed' },
+        summary: '昨天的失败任务',
+        occurredAtMs: 110,
+        read: false,
+      },
+      {
+        id: 'n-hist-sub',
+        key: histSubKey,
+        turnId: 't3',
+        kind: { type: 'turn_ended', outcome: 'completed' },
+        summary: '历史子代理任务',
+        occurredAtMs: 120,
+        read: false,
+      },
+    ],
+  };
+
+  let resolveSettings!: (v: Settings) => void;
+  let receiveSettings!: (v: Settings) => void;
+  let receiveSnapshot!: (v: PetSnapshot) => void;
+  const prefs: Settings = {
+    revision: 1,
+    fps: 30,
+    sound: false,
+    autostart: false,
+    mutedSources: [],
+    notifySubagents: false,
+    petId: 'yueying-cape-dancer',
+    placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  };
+  vi.spyOn(api, 'settings').mockImplementation(() => new Promise((resolve) => { resolveSettings = resolve; }));
+  vi.spyOn(api, 'settingsEvents').mockImplementation(async (cb) => {
+    receiveSettings = cb;
+    return () => {};
+  });
+  vi.spyOn(api, 'snapshot').mockResolvedValue(initial);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (cb) => {
+    receiveSnapshot = cb;
+    return () => {};
+  });
+  const markReadMany = vi.spyOn(api, 'markReadMany').mockResolvedValue({ ...initial, revision: 99 });
+
+  const canvas = document.querySelector('canvas')!;
+  canvas.width = 240;
+  canvas.height = 440;
+  const renderer = { setState: vi.fn(), setFps: vi.fn() };
+  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
+  try {
+    // 快照先于设置到达：随后设置加载完毕，仅展示仍在等待审批的请求，不弹出 3 条历史结束/失败任务
+    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('review', expect.any(Number)));
+    expect(stack.hidden).toBe(true);
+    resolveSettings(prefs);
+    await vi.waitFor(() => expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1));
+    expect(stack.textContent).toContain('仍在等待审批');
+    expect(stack.textContent).not.toContain('昨天的已完成任务');
+    expect(stack.textContent).not.toContain('昨天的失败任务');
+    expect(stack.textContent).not.toContain('历史子代理任务');
+
+    // 打开子代理开关也不会把启动前的历史子代理任务弹出来
+    receiveSettings({ ...prefs, revision: 2, notifySubagents: true });
+    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
+    expect(stack.textContent).not.toContain('历史子代理任务');
+
+    // 本次运行期间新完成的任务正常弹出，与待审批请求共存
+    receiveSnapshot({
+      revision: 2,
+      sessions: [
+        ...initial.sessions,
+        { key: liveTaskKey, turnId: 't-live', status: 'ended', pending: [], unread: true, lastEventAtMs: 500 },
+      ],
+      notifications: [
+        ...initial.notifications,
+        {
+          id: 'n-live-1',
+          key: liveTaskKey,
+          turnId: 't-live',
+          kind: { type: 'turn_ended', outcome: 'completed' },
+          summary: '本次新任务完成',
+          occurredAtMs: 500,
+          read: false,
+        },
+      ],
+    });
+    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(2);
+    expect(stack.textContent).toContain('本次新任务完成');
+    expect(stack.querySelector<HTMLButtonElement>('button[data-action="close_all"]')?.textContent).toBe('全部关闭 (2)');
+
+    // 点击全部关闭仅批量标读当前展示的 2 个会话，不误标未弹出的 3 个历史未读会话
+    stack.querySelector<HTMLButtonElement>('button[data-action="close_all"]')!.click();
+    expect(stack.hidden).toBe(true);
+    expect(markReadMany).toHaveBeenCalledTimes(1);
+    expect(markReadMany.mock.calls[0][0]).toEqual([activeAttentionKey, liveTaskKey]);
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，且旧通知裁剪、断连与新回合审批解除后旧气泡均不回弹', async () => {
+  vi.useFakeTimers();
+  const { document, window } = parseHTML('<html><body><canvas></canvas></body></html>');
+  const storage = createMemoryStorage();
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('localStorage', storage);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height } as DOMRect);
+  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.localName === 'canvas') return rect(0, 0, 240, 440);
+    if (this.dataset.action === 'close_all') return rect(150, 250, 84, 22);
+    if (this.localName === 'aside') return rect(6, 180, 228, 60);
+    if (this.dataset.action === 'close') return rect(210, 186, 18, 18);
+    return rect(14, 214, 60, 20);
+  });
+
+  let receiveSnapshot!: (v: PetSnapshot) => void;
+  const prefs: Settings = {
+    revision: 1,
+    fps: 30,
+    sound: false,
+    autostart: false,
+    mutedSources: [],
+    bubbleAutoCloseSeconds: 5,
+    petId: 'yueying-cape-dancer',
+    placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  };
+  vi.spyOn(api, 'settings').mockResolvedValue(prefs);
+  vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 0, sessions: [], notifications: [] });
+  vi.spyOn(api, 'snapshots').mockImplementation(async (cb) => {
+    receiveSnapshot = cb;
+    return () => {};
+  });
+
+  const canvas = document.querySelector('canvas')!;
+  canvas.width = 240;
+  canvas.height = 440;
+  const renderer = { setState: vi.fn(), setFps: vi.fn() };
+  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
+  try {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const sessions: PetSnapshot['sessions'] = [];
+    const notifications: PetSnapshot['notifications'] = [];
+    let revision = 1;
+
+    // 1. 连续完成 215 个不同会话任务且全部等待自动关闭（均保持 read: false）
+    for (let i = 1; i <= 215; i++) {
+      const key = { source: 'codex' as const, installationId: 'i1', sessionId: `s-${i}` };
+      sessions.push({
+        key,
+        turnId: `t-${i}`,
+        status: 'ended',
+        pending: [],
+        unread: true,
+        lastEventAtMs: 1000 + i * 10,
+      });
+      notifications.push({
+        id: `n-${i}`,
+        key,
+        turnId: `t-${i}`,
+        kind: { type: 'turn_ended', outcome: 'completed' },
+        summary: `任务 ${i} 完成`,
+        occurredAtMs: 1000 + i * 10,
+        read: false,
+      });
+      receiveSnapshot({
+        revision: revision++,
+        sessions: [...sessions],
+        notifications: [...notifications],
+      });
+      const bubbles = stack.querySelectorAll('aside.bubble');
+      expect(bubbles).toHaveLength(1);
+      expect(bubbles[0].textContent).toContain(`任务 ${i} 完成`);
+
+      // 到期自动关闭后应彻底清空，绝不因 dismissed 上限淘汰而复活 s-1 等旧气泡
+      vi.advanceTimersByTime(5_000);
+      expect(stack.hidden).toBe(true);
+      expect(stack.querySelectorAll('aside.bubble')).toHaveLength(0);
+    }
+
+    // 2. 模拟后端历史裁剪掉了最早的 n-1 通知，且 s-1 仍保留 unread / 状态变为 unknown：绝不生成替身旧气泡
+    const prunedNotifications = notifications.filter((n) => n.id !== 'n-1');
+    const degradedSessions = sessions.map((s) =>
+      s.key.sessionId === 's-1' ? { ...s, status: 'unknown' as const } : s,
+    );
+    receiveSnapshot({
+      revision: revision++,
+      sessions: degradedSessions,
+      notifications: prunedNotifications,
+    });
+    expect(stack.hidden).toBe(true);
+    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(0);
+
+    // 3. 某会话新回合完成后在气泡尚未自动关闭前进入待审批，审批解除继续运行时不再回弹上一回合的完成气泡
+    const multiTurnKey = { source: 'deepseek' as const, installationId: 'i2', sessionId: 'multi-turn' };
+    const turn1EndNotif = {
+      id: 'n-mt-1',
+      key: multiTurnKey,
+      turnId: '1',
+      kind: { type: 'turn_ended' as const, outcome: 'completed' as const },
+      summary: '第一回合完成',
+      occurredAtMs: 9000,
+      read: false,
+    };
+    receiveSnapshot({
+      revision: revision++,
+      sessions: [
+        ...degradedSessions,
+        { key: multiTurnKey, turnId: '1', status: 'ended', pending: [], unread: true, lastEventAtMs: 9000 },
+      ],
+      notifications: [...prunedNotifications, turn1EndNotif],
+    });
+    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
+    expect(stack.textContent).toContain('第一回合完成');
+
+    receiveSnapshot({
+      revision: revision++,
+      sessions: [
+        ...degradedSessions,
+        {
+          key: multiTurnKey,
+          turnId: '2',
+          status: 'needs_attention',
+          pending: [{ id: 'req-mt-2', reason: 'approval', summary: '第二回合审批' }],
+          unread: true,
+          lastEventAtMs: 9100,
+        },
+      ],
+      notifications: [...prunedNotifications, turn1EndNotif],
+    });
+    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
+    expect(stack.textContent).toContain('第二回合审批');
+
+    receiveSnapshot({
+      revision: revision++,
+      sessions: [
+        ...degradedSessions,
+        { key: multiTurnKey, turnId: '2', status: 'running', pending: [], unread: true, lastEventAtMs: 9200 },
+      ],
+      notifications: [...prunedNotifications, turn1EndNotif],
+    });
+    expect(stack.hidden).toBe(true);
+    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(0);
+  } finally {
+    handle.stop();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }

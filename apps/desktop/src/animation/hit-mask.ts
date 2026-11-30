@@ -62,16 +62,6 @@ export class PoseMasks {
     this.lastKey = undefined;
   }
 
-  hasCached(frame: FrameRect, width: number, height: number, region?: FrameRect): boolean {
-    if (width !== this.width || height !== this.height) return false;
-    const rx = region ? Math.max(0, Math.floor(region.x)) : 0;
-    const ry = region ? Math.max(0, Math.floor(region.y)) : 0;
-    const rw = region ? Math.max(0, Math.min(width - rx, Math.ceil(region.x + region.width) - rx)) : width;
-    const rh = region ? Math.max(0, Math.min(height - ry, Math.ceil(region.y + region.height) - ry)) : height;
-    const key = [frame.x, frame.y, frame.width, frame.height, rx, ry, rw, rh].join(',');
-    return this.frames.has(key);
-  }
-
   sample(
     frame: FrameRect,
     width: number,

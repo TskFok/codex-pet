@@ -7,6 +7,11 @@ import { PetEffects, type InteractionEffect } from './effects';
 import { PoseMasks, type AlphaMask } from './hit-mask';
 import { composeTransforms, IDENTITY_TRANSFORM, IDLE_ACTIONS, IdleChoreographer, isIdentityTransform, type SpriteTransform } from './idle-actions';
 import { lookDirection, MouseReaction } from './mouse-reaction';
+import { WorkChoreographer } from './work-action';
+import {
+  canDrawWorkScene, clipWorkStage, drawWorkBackdrop, drawWorkForeground, drawWorkLight,
+  WORK_HEIGHT, WORK_WIDTH, workScene, workSpriteBounds, type WorkScene,
+} from './work-scene';
 
 const CLICK_HANDOFF_MS = 1250;
 const IDLE_HANDOFF_MS = 150;
@@ -29,6 +34,8 @@ interface Mount {
   masks: PoseMasks;
   edgeMasks: PoseMasks;
   edgeMaskActive?: boolean;
+  workSceneDrawn?: boolean;
+  workSpriteLayer?: CanvasRenderingContext2D;
   poseMask?: AlphaMask;
   animationStates: ReadonlySet<string>;
   fallbackIdle?: Animation;
@@ -43,6 +50,8 @@ export class PetRenderer {
   private readonly idleChoreographer = new IdleChoreographer();
   private readonly mouseEffects = new PetEffects();
   private readonly mouseReaction = new MouseReaction();
+  private readonly workEffects = new PetEffects(true);
+  private readonly workChoreographer = new WorkChoreographer();
   private readonly edgePeek = new EdgePeek();
   private edgeAnchorX = 0.5;
   private edgePointer?: PetPointerEvent;
@@ -57,6 +66,7 @@ export class PetRenderer {
   private idleSpriteStartedAt = 0;
   private mounted?: Mount;
   private visible = false;
+  private drawing = false;
   private state = 'idle';
   private animationStartedAt = 0;
   private animationEnded = false;
@@ -74,6 +84,8 @@ export class PetRenderer {
     const context = canvas.getContext('2d');
     if (!context) return Promise.reject(new Error('无法创建桌宠 Canvas 绘图上下文'));
     this.cancelFrame();
+    this.clearWorkScene();
+    this.resetWorkAction();
     this.resetIdleChoreography();
     this.resetPointer();
 
@@ -84,7 +96,7 @@ export class PetRenderer {
     const fallbackIdle = !this.options.staticFrame && !animationStates.has('idle')
       ? { ...firstAnimation, loopStart: firstAnimation.loopStart ?? firstAnimation.frames.length - 1 }
       : undefined;
-    if (!animationStates.has(this.state)) {
+    if (!animationStates.has(this.state) && (this.state !== 'running' || this.options.staticFrame)) {
       this.state = animationStates.has('idle') || fallbackIdle ? 'idle' : firstState;
     }
     this.animationStartedAt = performance.now();
@@ -144,6 +156,7 @@ export class PetRenderer {
     this.edgePeek.setState(state, nowMs);
     if (previousSide !== state.side) {
       this.edgePointer = undefined;
+      this.resetWorkAction();
       this.resetPointer();
       this.interruptIdleAction(nowMs);
     }
@@ -217,9 +230,15 @@ export class PetRenderer {
     if (changed && state !== 'idle') this.clearMouseReaction();
     if (state !== 'idle' || (changed && !this.explicitIdleAction)) this.interruptIdleAction(nowMs);
     if (!changed && !restart) return true;
+    this.resetWorkAction();
+    this.startWorkAction(nowMs);
     this.animationStartedAt = nowMs;
     this.animationEnded = false;
-    if (this.options.staticFrame) this.scheduleFrame();
+    if (state !== 'running' && this.mounted?.workSceneDrawn && !this.drawing) {
+      this.tick(nowMs, true);
+    } else if (this.options.staticFrame) {
+      this.scheduleFrame();
+    }
     return true;
   }
 
@@ -229,6 +248,8 @@ export class PetRenderer {
     if (!visible) {
       this.cancelFrame();
       this.effects.clear();
+      this.clearWorkScene();
+      this.resetWorkAction();
       this.resetIdleChoreography();
       this.resetPointer();
       this.edgePointer = undefined;
@@ -238,6 +259,7 @@ export class PetRenderer {
     this.animationStartedAt = nowMs;
     this.animationEnded = false;
     this.cadence = new FrameCadence(this.fps);
+    this.startWorkAction(nowMs);
     this.scheduleFrame();
   }
 
@@ -250,6 +272,8 @@ export class PetRenderer {
   dispose(): void {
     this.cancelFrame();
     this.effects.clear();
+    this.clearWorkScene();
+    this.resetWorkAction();
     this.resetIdleChoreography();
     this.resetPointer();
     this.mouseReaction.reset();
@@ -270,6 +294,25 @@ export class PetRenderer {
   private resetIdleChoreography(): void {
     this.idleChoreographer.reset();
     this.clearIdlePlayback();
+  }
+
+  private startWorkAction(nowMs: number): void {
+    if (this.state === 'running' && this.visible && this.mounted?.image &&
+      !this.options.staticFrame && !this.edgePeek.isActive(nowMs)) this.workChoreographer.start(nowMs);
+  }
+
+  private resetWorkAction(): void {
+    this.workChoreographer.reset();
+    this.workEffects.clear();
+  }
+
+  private clearWorkScene(): void {
+    const mount = this.mounted;
+    if (!mount?.workSceneDrawn) return;
+    mount.context.clearRect(0, 0, mount.canvas.width, mount.canvas.height);
+    mount.workSceneDrawn = false;
+    mount.poseMask = undefined;
+    mount.masks.resetDelivery();
   }
 
   private canReactToMouse(): boolean {
@@ -347,7 +390,14 @@ export class PetRenderer {
   }
 
   private stateAnimation(mount: Mount | undefined, state: string): Animation | undefined {
-    return this.animation(mount?.manifest, state) ?? (state === 'idle' ? mount?.fallbackIdle : undefined);
+    const animation = this.animation(mount?.manifest, state);
+    if (animation || !mount) return animation;
+    if (state === 'idle') return mount.fallbackIdle;
+    // 导入包没有 running 素材时，仍可用普通精灵播放程序化工作动作。
+    if (state === 'running' && !this.options.staticFrame) {
+      return this.animation(mount.manifest, 'idle') ?? mount.fallbackIdle;
+    }
+    return undefined;
   }
 
   private atlas(url: string): Promise<HTMLImageElement> {
@@ -380,176 +430,269 @@ export class PetRenderer {
     this.frame = frame;
   }
 
-  private tick(timestamp: number): void {
+  private tick(timestamp: number, force = false): void {
     const mount = this.mounted;
     if (!this.visible || !mount?.image) return;
 
     const staticFrame = this.options.staticFrame;
-    if (staticFrame || this.cadence.shouldDraw(timestamp)) {
-      let state = this.state;
-      let sample = this.clock.sample(
-        this.stateAnimation(mount, state)!,
-        staticFrame ? 0 : timestamp - this.animationStartedAt,
-      );
-      if (!staticFrame && sample.finished && !this.animationEnded) {
-        this.animationEnded = true;
-        this.options.onAnimationEnd?.(state, timestamp);
-        if (!this.visible || this.mounted !== mount || !mount.image) return;
-        if (this.state !== state) {
-          state = this.state;
-          sample = this.clock.sample(
-            this.stateAnimation(mount, state)!,
-            timestamp - this.animationStartedAt,
-          );
-        }
+    if (force || staticFrame || this.cadence.shouldDraw(timestamp)) {
+      this.drawing = true;
+      try {
+        this.drawFrame(mount, timestamp, staticFrame);
+      } finally {
+        this.drawing = false;
       }
-      let transform = IDENTITY_TRANSFORM;
-      const edge = staticFrame ? undefined : this.edgePeek.sample(timestamp);
-      const hasLookDirections = mount.manifest.lookDirections?.length === 16;
-      let mouse;
-      if (edge) {
-        if (hasLookDirections && state === 'idle') {
-          const aim = this.edgePointer && this.edgePointerPosition(this.edgePointer);
-          const pointerLook = aim && edge.phase !== 'preview'
-            ? lookDirection(aim.dx, aim.dy, this.mouseReaction.sample(timestamp, true).lookDirectionIndex)
-            : undefined;
-          sample = this.sampleIdleSprite(mount, sample, timestamp, undefined, pointerLook ?? edge.lookDirectionIndex);
-        }
-      } else if (this.canReactToMouse()) {
-        this.applyPendingClick(mount.canvas, timestamp);
-        mouse = this.mouseReaction.sample(timestamp, hasLookDirections);
+    }
+    if (!staticFrame) this.scheduleFrame();
+  }
+
+  private drawFrame(mount: Mount, timestamp: number, staticFrame?: boolean): void {
+    let state = this.state;
+    let sample = this.clock.sample(
+      this.stateAnimation(mount, state)!,
+      staticFrame ? 0 : timestamp - this.animationStartedAt,
+    );
+    if (!staticFrame && sample.finished && !this.animationEnded && (state !== 'running' || mount.animationStates.has(state))) {
+      this.animationEnded = true;
+      this.options.onAnimationEnd?.(state, timestamp);
+      if (!this.visible || this.mounted !== mount || !mount.image) return;
+      if (this.state !== state) {
+        state = this.state;
+        sample = this.clock.sample(
+          this.stateAnimation(mount, state)!,
+          timestamp - this.animationStartedAt,
+        );
       }
-      if (mouse?.active) {
-        transform = this.blendMousePose(mouse.transform, timestamp);
-        sample = this.sampleIdleSprite(mount, sample, timestamp, undefined, mouse.lookDirectionIndex);
-      } else {
-        this.mouseHandoff = undefined;
+    }
+    let transform = IDENTITY_TRANSFORM;
+    const edge = staticFrame ? undefined : this.edgePeek.sample(timestamp);
+    const hasLookDirections = mount.manifest.lookDirections?.length === 16;
+    const work = !staticFrame && !edge && state === 'running'
+      ? this.workChoreographer.update(timestamp, { hasLookDirections, availableStates: mount.animationStates })
+      : undefined;
+    let mouse;
+    if (edge) {
+      if (hasLookDirections && state === 'idle') {
+        const aim = this.edgePointer && this.edgePointerPosition(this.edgePointer);
+        const pointerLook = aim && edge.phase !== 'preview'
+          ? lookDirection(aim.dx, aim.dy, this.mouseReaction.sample(timestamp, true).lookDirectionIndex)
+          : undefined;
+        sample = this.sampleIdleSprite(mount, sample, timestamp, undefined, pointerLook ?? edge.lookDirectionIndex);
       }
-      if (!staticFrame && !edge && !mouse?.active && (this.explicitIdleAction || (state === 'idle' && this.idleChoreographyEnabled))) {
-        const choreography = this.idleChoreographer.update(timestamp, {
-          enabled: true,
-          hasLookDirections,
-          availableStates: mount.animationStates,
-        });
-        const wasExplicit = this.explicitIdleAction;
-        this.explicitIdleAction &&= choreography.activeAction !== undefined;
-        const autoAction = !wasExplicit && !this.explicitIdleAction ? choreography.activeAction : undefined;
-        if (autoAction && autoAction !== this.lastAutoIdleAction) {
-          this.lastAutoIdleAction = autoAction;
-          this.options.onIdleActionStart?.(autoAction, timestamp);
-        } else if (!autoAction) {
-          this.lastAutoIdleAction = undefined;
-        }
-        transform = choreography.transform;
-        this.idleTransform = transform;
-        sample = this.sampleIdleSprite(mount, sample, timestamp, choreography.spriteState, choreography.lookDirectionIndex);
-        if (choreography.effect) this.idleEffects.trigger(choreography.effect, timestamp);
+    } else if (this.canReactToMouse()) {
+      this.applyPendingClick(mount.canvas, timestamp);
+      mouse = this.mouseReaction.sample(timestamp, hasLookDirections);
+    }
+    if (mouse?.active) {
+      transform = this.blendMousePose(mouse.transform, timestamp);
+      sample = this.sampleIdleSprite(mount, sample, timestamp, undefined, mouse.lookDirectionIndex);
+    } else {
+      this.mouseHandoff = undefined;
+    }
+    if (work) {
+      transform = work.transform;
+      const look = work.lookDirectionIndex === undefined ? undefined : mount.manifest.lookDirections?.[work.lookDirectionIndex];
+      const animation = work.spriteState && this.animation(mount.manifest, work.spriteState);
+      if (look && work.lookDirectionIndex !== undefined) {
+        sample = { rect: look, frameIndex: work.lookDirectionIndex, finished: false };
+      } else if (animation) {
+        sample = this.clock.sample(animation, work.spriteMs);
       }
-      const bounce = staticFrame || edge ? undefined : this.effects.bounceAt(timestamp);
-      if (bounce) transform = composeTransforms(transform, { ...bounce, offsetX: 0, rotation: 0 });
-      const canvas = mount.canvas;
-      const context = mount.context;
-      const rect = sample.rect;
-      const viewport = this.options.viewport?.(canvas.width, canvas.height) ?? {
-        x: 0,
-        y: 0,
-        width: canvas.width,
-        height: canvas.height,
-      };
-      const scale = Math.min(viewport.width / rect.width, viewport.height / rect.height);
-      const drawWidth = rect.width * scale;
-      const drawHeight = rect.height * scale;
-      const drawX = viewport.x + (viewport.width - drawWidth) / 2;
-      const drawY = viewport.y + (viewport.height - drawHeight) / 2;
-      if (edge && drawWidth > 0) {
-        transform = edgeTransform(edge, canvas.width, drawWidth);
-        const headX = drawX + drawWidth * (0.5 + transform.offsetX)
-          + drawHeight * 0.72 * transform.scaleY * Math.sin(transform.rotation);
-        this.edgeAnchorX = Math.max(0.015, Math.min(0.985, headX / canvas.width));
-      } else {
-        this.edgeAnchorX = 0.5;
+    } else if (!staticFrame && !edge && !mouse?.active && (this.explicitIdleAction || (state === 'idle' && this.idleChoreographyEnabled))) {
+      const choreography = this.idleChoreographer.update(timestamp, {
+        enabled: true,
+        hasLookDirections,
+        availableStates: mount.animationStates,
+      });
+      const wasExplicit = this.explicitIdleAction;
+      this.explicitIdleAction &&= choreography.activeAction !== undefined;
+      const autoAction = !wasExplicit && !this.explicitIdleAction ? choreography.activeAction : undefined;
+      if (autoAction && autoAction !== this.lastAutoIdleAction) {
+        this.lastAutoIdleAction = autoAction;
+        this.options.onIdleActionStart?.(autoAction, timestamp);
+      } else if (!autoAction) {
+        this.lastAutoIdleAction = undefined;
       }
-      const drawSprite = (pose: SpriteTransform = IDENTITY_TRANSFORM) => {
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        if (isIdentityTransform(pose)) {
-          context.drawImage(mount.image!, rect.x, rect.y, rect.width, rect.height, drawX, drawY, drawWidth, drawHeight);
-          return;
-        }
-        const footX = drawX + drawWidth / 2 + pose.offsetX * drawWidth;
-        const footY = drawY + drawHeight + pose.offsetY * drawHeight;
-        const bw = drawWidth * pose.scaleX;
-        const bh = drawHeight * pose.scaleY;
-        if (
-          (pose.rotation !== 0 || pose.offsetX !== 0) &&
-          typeof context.save === 'function' && typeof context.restore === 'function' &&
-          typeof context.translate === 'function' && typeof context.rotate === 'function'
-        ) {
+      transform = choreography.transform;
+      this.idleTransform = transform;
+      sample = this.sampleIdleSprite(mount, sample, timestamp, choreography.spriteState, choreography.lookDirectionIndex);
+      if (choreography.effect) this.idleEffects.trigger(choreography.effect, timestamp);
+    }
+    const bounce = staticFrame || edge || work ? undefined : this.effects.bounceAt(timestamp);
+    if (bounce) transform = composeTransforms(transform, { ...bounce, offsetX: 0, rotation: 0 });
+    const canvas = mount.canvas;
+    const context = mount.context;
+    const rect = sample.rect;
+    const viewport = this.options.viewport?.(canvas.width, canvas.height) ?? {
+      x: 0,
+      y: 0,
+      width: canvas.width,
+      height: canvas.height,
+    };
+    const scale = Math.min(viewport.width / rect.width, viewport.height / rect.height);
+    const drawWidth = rect.width * scale;
+    const drawHeight = rect.height * scale;
+    const drawX = viewport.x + (viewport.width - drawWidth) / 2;
+    const drawY = viewport.y + (viewport.height - drawHeight) / 2;
+    const normalBounds = { x: drawX, y: drawY, width: drawWidth, height: drawHeight };
+    const scene = work && canDrawWorkScene(context) ? workScene(viewport, canvas.width, canvas.height) : undefined;
+    const showWork = scene && work && work.entrance > 0;
+    if (edge && drawWidth > 0) {
+      transform = edgeTransform(edge, canvas.width, drawWidth);
+      const headX = drawX + drawWidth * (0.5 + transform.offsetX)
+        + drawHeight * 0.72 * transform.scaleY * Math.sin(transform.rotation);
+      this.edgeAnchorX = Math.max(0.015, Math.min(0.985, headX / canvas.width));
+    } else {
+      this.edgeAnchorX = 0.5;
+    }
+    const drawSprite = (pose: SpriteTransform, bounds = normalBounds, target = context) => {
+      this.drawSprite(mount.image!, rect, bounds, pose, target);
+    };
+    const clear = () => context.clearRect(0, 0, canvas.width, canvas.height);
+    const onPose = typeof context.getImageData === 'function' ? this.options.onPose : undefined;
+    let drewReference = false;
+    if (onPose && edge && drawWidth > 0) {
+      if (!mount.edgeMaskActive) mount.edgeMasks.resetDelivery();
+      mount.edgeMaskActive = true;
+      const top = Math.max(0, Math.floor(viewport.y - viewport.height * 0.2 - viewport.width * 0.07));
+      const region = { x: 0, y: top, width: canvas.width, height: canvas.height - top };
+      const reference = edgeMaskReference(edge);
+      const mask = mount.edgeMasks.sample(rect, canvas.width, canvas.height, () => {
+        clear();
+        drawSprite(edgeTransform(reference.geometry, canvas.width, drawWidth));
+        return context.getImageData(0, top, region.width, region.height).data;
+      }, region, reference.key);
+      if (mask) {
+        mount.poseMask = mask;
+        onPose(mask, rect);
+      }
+    } else if (onPose) {
+      if (mount.edgeMaskActive) mount.masks.resetDelivery();
+      mount.edgeMaskActive = false;
+      // 全宽工作裁剪包含普通精灵和右侧入座范围，读回时再与精灵边界取并集。
+      const stage = showWork ? scene.clip : undefined;
+      const left = Math.max(0, Math.floor(Math.min(drawX, stage?.x ?? drawX)));
+      const top = Math.max(0, Math.floor(Math.min(drawY, stage?.y ?? drawY)));
+      const right = Math.min(canvas.width, Math.ceil(Math.max(drawX + drawWidth, stage ? stage.x + stage.width : 0)));
+      const bottom = Math.min(canvas.height, Math.ceil(Math.max(drawY + drawHeight, stage ? stage.y + stage.height : 0)));
+      const region = { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+      const entering = showWork && work.entrance < 1;
+      const mask = mount.masks.sample(rect, canvas.width, canvas.height, () => {
+        clear();
+        drewReference = true;
+        if (showWork) {
+          drawWorkBackdrop(context, scene);
           context.save();
-          context.translate(footX, footY);
-          context.rotate(pose.rotation);
-          if (typeof context.scale === 'function') {
-            context.scale(pose.scaleX, pose.scaleY);
-            context.drawImage(mount.image!, rect.x, rect.y, rect.width, rect.height, -drawWidth / 2, -drawHeight, drawWidth, drawHeight);
-          } else {
-            context.drawImage(mount.image!, rect.x, rect.y, rect.width, rect.height, -bw / 2, -bh, bw, bh);
+          clipWorkStage(context, scene.clip);
+          // 缓存姿态的轮廓留出敲击和点头的活动距离，避免摆动中的发梢短暂失去命中。
+          context.shadowColor = '#000';
+          context.shadowBlur = 12 * scene.scale;
+          drawSprite(IDENTITY_TRANSFORM, workSpriteBounds(scene, normalBounds, 1));
+          if (entering) {
+            for (const entry of [0, 0.25, 0.5, 0.75]) drawSprite(IDENTITY_TRANSFORM, workSpriteBounds(scene, normalBounds, entry));
           }
           context.restore();
-          return;
+          drawWorkForeground(context, scene);
+        } else {
+          drawSprite(IDENTITY_TRANSFORM);
         }
-        const bx = footX - bw / 2;
-        const by = footY - bh;
-        context.drawImage(mount.image!, rect.x, rect.y, rect.width, rect.height, bx, by, bw, bh);
-      };
-      const transformed = !isIdentityTransform(transform);
-      if (this.options.onPose && edge && drawWidth > 0) {
-        if (!mount.edgeMaskActive) mount.edgeMasks.resetDelivery();
-        mount.edgeMaskActive = true;
-        const reference = edgeMaskReference(edge);
-        const top = Math.max(0, Math.floor(viewport.y - viewport.height * 0.2 - viewport.width * 0.07));
-        const region = { x: 0, y: top, width: canvas.width, height: canvas.height - top };
-        const mask = mount.edgeMasks.sample(rect, canvas.width, canvas.height, () => {
-          drawSprite(edgeTransform(reference.geometry, canvas.width, drawWidth));
-          return context.getImageData(0, top, region.width, region.height).data;
-        }, region, reference.key);
-        if (mask) {
-          mount.poseMask = mask;
-          this.options.onPose(mask, rect);
-        }
-        drawSprite(transform);
-      } else if (this.options.onPose) {
-        if (mount.edgeMaskActive) mount.masks.resetDelivery();
-        mount.edgeMaskActive = false;
-        const left = Math.max(0, Math.floor(drawX));
-        const top = Math.max(0, Math.floor(drawY));
-        const region = {
-          x: left,
-          y: top,
-          width: Math.max(0, Math.min(canvas.width, Math.ceil(drawX + drawWidth)) - left),
-          height: Math.max(0, Math.min(canvas.height, Math.ceil(drawY + drawHeight)) - top),
-        };
-        // 命中区域始终从原始帧计算。缓存命中时无需重画原始帧。
-        if (!transformed || !mount.masks.hasCached(rect, canvas.width, canvas.height, region)) drawSprite();
-        const mask = mount.masks.sample(
-          rect, canvas.width, canvas.height,
-          () => context.getImageData(region.x, region.y, region.width, region.height).data,
-          region,
-        );
-        if (mask) {
-          mount.poseMask = mask;
-          this.options.onPose(mask, rect);
-        }
-        if (transformed) drawSprite(transform);
-      } else {
-        drawSprite(transform);
+        return context.getImageData(region.x, region.y, region.width, region.height).data;
+      }, region, showWork ? (entering ? 'work:entrance' : 'work') : '');
+      if (mask) {
+        mount.poseMask = mask;
+        onPose(mask, rect);
       }
-      if (!staticFrame) {
-        this.effects.drawParticles(context, canvas.width, canvas.height, timestamp);
-        this.idleEffects.drawParticles(context, canvas.width, canvas.height, timestamp);
-        this.mouseEffects.drawParticles(context, canvas.width, canvas.height, timestamp);
-      }
-      this.options.onDraw?.(performance.now(), state, sample);
     }
 
-    if (!staticFrame) this.scheduleFrame();
+    if (scene && work) {
+      clear();
+      drawWorkBackdrop(context, scene, work);
+      context.save();
+      clipWorkStage(context, scene.clip);
+      const bounds = workSpriteBounds(scene, normalBounds, work.entrance);
+      const layer = work.entrance > 0 ? this.workLightLayer(mount, scene) : undefined;
+      if (layer) {
+        const top = Math.ceil(scene.clip.y);
+        layer.save();
+        layer.translate(0, -top);
+        drawSprite(transform, bounds, layer);
+        drawWorkLight(layer, scene, work);
+        layer.restore();
+        context.drawImage(layer.canvas, 0, top);
+      } else {
+        drawSprite(transform, bounds);
+      }
+      context.restore();
+      drawWorkForeground(context, scene, work);
+      for (const effect of work.effects) this.workEffects.trigger(effect, timestamp);
+      if (this.workEffects.isActive(timestamp)) {
+        context.save();
+        clipWorkStage(context, scene.clip);
+        context.translate(scene.x, scene.y);
+        this.workEffects.drawParticles(context, WORK_WIDTH * scene.scale, WORK_HEIGHT * scene.scale, timestamp);
+        context.restore();
+      }
+    } else if (!drewReference || !isIdentityTransform(transform)) {
+      clear();
+      drawSprite(transform);
+    }
+    mount.workSceneDrawn = Boolean(showWork);
+    if (!staticFrame) {
+      if (scene) {
+        context.save();
+        clipWorkStage(context, scene.clip);
+      }
+      this.effects.drawParticles(context, canvas.width, canvas.height, timestamp);
+      this.idleEffects.drawParticles(context, canvas.width, canvas.height, timestamp);
+      this.mouseEffects.drawParticles(context, canvas.width, canvas.height, timestamp);
+      if (scene) context.restore();
+    }
+    this.options.onDraw?.(performance.now(), state, sample);
+  }
+
+  private drawSprite(
+    image: HTMLImageElement, rect: FrameRect, bounds: FrameRect, pose: SpriteTransform,
+    context: CanvasRenderingContext2D,
+  ): void {
+    const x = bounds.x;
+    const y = bounds.y;
+    const width = bounds.width;
+    const height = bounds.height;
+    if (isIdentityTransform(pose)) {
+      context.drawImage(image, rect.x, rect.y, rect.width, rect.height, x, y, width, height);
+      return;
+    }
+    const footX = x + width * (0.5 + pose.offsetX);
+    const footY = y + height * (1 + pose.offsetY);
+    const bw = width * pose.scaleX;
+    const bh = height * pose.scaleY;
+    if ((pose.rotation !== 0 || pose.offsetX !== 0) &&
+      typeof context.save === 'function' && typeof context.restore === 'function' &&
+      typeof context.translate === 'function' && typeof context.rotate === 'function') {
+      context.save();
+      context.translate(footX, footY);
+      context.rotate(pose.rotation);
+      if (typeof context.scale === 'function') {
+        context.scale(pose.scaleX, pose.scaleY);
+        context.drawImage(image, rect.x, rect.y, rect.width, rect.height, -width / 2, -height, width, height);
+      } else {
+        context.drawImage(image, rect.x, rect.y, rect.width, rect.height, -bw / 2, -bh, bw, bh);
+      }
+      context.restore();
+      return;
+    }
+    context.drawImage(image, rect.x, rect.y, rect.width, rect.height, footX - bw / 2, footY - bh, bw, bh);
+  }
+
+  private workLightLayer(mount: Mount, scene: WorkScene): CanvasRenderingContext2D | undefined {
+    const layer = mount.workSpriteLayer ?? mount.canvas.ownerDocument?.createElement('canvas').getContext('2d');
+    if (!layer || !canDrawWorkScene(layer)) return undefined;
+    mount.workSpriteLayer = layer;
+    const width = mount.canvas.width;
+    const height = mount.canvas.height - Math.ceil(scene.clip.y);
+    if (layer.canvas.width !== width) layer.canvas.width = width;
+    if (layer.canvas.height !== height) layer.canvas.height = height;
+    layer.clearRect(0, 0, width, height);
+    return layer;
   }
 }

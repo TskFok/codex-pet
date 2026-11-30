@@ -1,4 +1,4 @@
-export type PetEffectKind = 'heart' | 'sparkle' | 'note' | 'star' | 'snack' | 'dizzy' | 'zzz' | 'question' | 'bubble';
+export type PetEffectKind = 'heart' | 'sparkle' | 'note' | 'star' | 'snack' | 'dizzy' | 'zzz' | 'question' | 'bubble' | 'code' | 'sweat';
 
 export interface InteractionEffect {
   x: number;
@@ -14,7 +14,9 @@ export interface BounceTransform {
   offsetY: number;
 }
 
-type ParticleShape = 'heart' | 'sparkle' | 'star' | 'note' | 'dizzy' | 'zzz' | 'question' | 'bubble';
+const CODE_SYMBOLS = { 'code-tag': '</>', 'code-braces': '{}', 'code-binary': '01' } as const;
+type CodeShape = keyof typeof CODE_SYMBOLS;
+type ParticleShape = 'heart' | 'sparkle' | 'star' | 'note' | 'dizzy' | 'zzz' | 'question' | 'bubble' | 'sweat' | CodeShape;
 
 interface Particle {
   x: number;
@@ -45,12 +47,16 @@ const KIND_SPECS: Record<PetEffectKind, { shapes: ParticleShape[]; colors: strin
   zzz: { shapes: ['zzz'], colors: ['#a7a4e7', '#aad2fa', '#c4a9eb'], count: 2 },
   question: { shapes: ['question'], colors: ['#edc768', '#8ec9ef'], count: 1 },
   bubble: { shapes: ['bubble'], colors: ['#b6e5f5', '#d9c9ee', '#c2e2fb'], count: 2 },
+  code: { shapes: ['code-tag', 'code-braces', 'code-binary'], colors: ['#94ecd6', '#c7b8fa', '#a5daff'], count: 2 },
+  sweat: { shapes: ['sweat'], colors: ['#a5daff'], count: 1 },
 };
 
 const FLOATING_SPECS = {
   zzz: { rise: 0.08, sway: 0.021, frequency: 3.2, size: 0.033, duration: 1420 },
   question: { rise: 0.10, sway: 0.012, frequency: 4.4, size: 0.039, duration: 1060 },
   bubble: { rise: 0.075, sway: 0.025, frequency: 3.0, size: 0.025, duration: 1550 },
+  code: { rise: 0.12, sway: 0.018, frequency: 4.5, size: 0.026, duration: 650 },
+  sweat: { rise: 0.055, sway: 0.03, frequency: 5.2, size: 0.033, duration: 510 },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -152,10 +158,42 @@ function drawBubble(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.fill();
 }
 
+function drawCode(ctx: CanvasRenderingContext2D, r: number, shape: CodeShape): void {
+  if (typeof ctx.fillText !== 'function' || typeof ctx.strokeText !== 'function') return;
+  ctx.font = `700 ${r * 2.1}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = '#31465d';
+  ctx.lineWidth = r * 0.46;
+  ctx.strokeText(CODE_SYMBOLS[shape], 0, 0);
+  ctx.fillText(CODE_SYMBOLS[shape], 0, 0);
+}
+
+function drawSweat(ctx: CanvasRenderingContext2D, r: number): void {
+  ctx.strokeStyle = '#486284';
+  ctx.lineWidth = r * 0.31;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.42, -r);
+  ctx.quadraticCurveTo(r * 0.65, -r * 0.36, r * 0.67, r * 0.28);
+  ctx.quadraticCurveTo(r * 0.61, r * 1.08, -r * 0.16, r * 0.94);
+  ctx.quadraticCurveTo(-r * 1.18, r * 0.72, -r * 0.67, -r * 0.02);
+  ctx.quadraticCurveTo(-r * 0.42, -r * 0.42, r * 0.42, -r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#e9faff';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.26, r * 0.18);
+  ctx.lineTo(-r * 0.4, r * 0.43);
+  ctx.stroke();
+}
+
 export class PetEffects {
   private particles: Particle[] = [];
   private bounce?: { startedAt: number; intensity: number };
   private sequence = 0;
+
+  constructor(private readonly workStage = false) {}
 
   trigger(effect: InteractionEffect, nowMs: number): void {
     const bounce = effect.bounce ?? 1;
@@ -167,10 +205,11 @@ export class PetEffects {
 
   spawnBurst(x: number, y: number, kind: PetEffectKind, nowMs: number, count?: number): void {
     const spec = KIND_SPECS[kind];
-    const floating = kind === 'zzz' || kind === 'question' || kind === 'bubble' ? FLOATING_SPECS[kind] : undefined;
+    const floating = kind === 'zzz' || kind === 'question' || kind === 'bubble' || kind === 'code' || kind === 'sweat'
+      ? FLOATING_SPECS[kind] : undefined;
     const total = clamp(count ?? spec.count, 1, 10);
-    const originX = clamp(x, 0.16, 0.84);
-    const originY = clamp(y, 0.38, 0.9);
+    const originX = this.workStage ? clamp(x, 0.06, 0.94) : clamp(x, 0.16, 0.84);
+    const originY = this.workStage ? clamp(y, 0.10, 0.90) : clamp(y, 0.38, 0.9);
     for (let i = 0; i < total; i++) {
       const seq = this.sequence++;
       const spread = total === 1 ? 0 : (i / (total - 1)) * 2 - 1;
@@ -189,8 +228,8 @@ export class PetEffects {
         size: (floating?.size ?? 0.026) + (i % 3) * 0.005,
         bornAt: nowMs + i * 24,
         durationMs: (floating?.duration ?? 820) + (i % 3) * 110,
-        shape: spec.shapes[i % spec.shapes.length],
-        color: spec.colors[i % spec.colors.length],
+        shape: this.workStage && kind === 'sparkle' ? 'sparkle' : spec.shapes[(kind === 'code' ? seq : i) % spec.shapes.length],
+        color: this.workStage && kind === 'sparkle' ? '#fff3ba' : spec.colors[i % spec.colors.length],
         rotation: spread * 0.25,
       });
     }
@@ -242,7 +281,8 @@ export class PetEffects {
 
   drawParticles(ctx: CanvasRenderingContext2D, width: number, height: number, nowMs: number): void {
     this.prune(nowMs);
-    if (this.particles.length === 0 || typeof ctx.save !== 'function') return;
+    if (this.particles.length === 0 || typeof ctx.save !== 'function' || typeof ctx.restore !== 'function' ||
+      typeof ctx.translate !== 'function' || typeof ctx.rotate !== 'function') return;
     const unit = Math.min(width, height);
     ctx.save();
     ctx.lineJoin = 'round';
@@ -256,24 +296,35 @@ export class PetEffects {
       const py = (p.y + p.vy * seconds) * height;
       const pop = t < 0.18 ? easeOutCubic(t / 0.18) : 1;
       const fade = t > 0.62 ? 1 - (t - 0.62) / 0.38 : 1;
-      const radius = Math.max(3, p.size * unit * pop);
+      const shape = p.shape;
+      const code = shape === 'code-tag' || shape === 'code-braces' || shape === 'code-binary';
+      const radius = Math.max(code || shape === 'sweat' ? 1.6 : 3, p.size * unit * pop);
       ctx.save();
       ctx.globalAlpha = clamp(fade, 0, 1);
       ctx.translate(px, py);
       ctx.rotate(p.rotation + Math.sin(seconds * 5 + p.swayPhase) * 0.15);
       ctx.fillStyle = p.color;
-      ctx.strokeStyle = p.shape === 'dizzy' ? p.color : 'rgba(255, 255, 255, 0.92)';
+      ctx.strokeStyle = shape === 'dizzy' ? p.color : 'rgba(255, 255, 255, 0.92)';
       ctx.lineWidth = Math.max(1.2, radius * 0.22);
-      if (p.shape === 'heart') drawHeart(ctx, radius);
-      else if (p.shape === 'sparkle') drawSparkle(ctx, radius);
-      else if (p.shape === 'star') drawStar(ctx, radius);
-      else if (p.shape === 'note') {
+      if (shape === 'heart') drawHeart(ctx, radius);
+      else if (shape === 'sparkle') {
+        if (this.workStage) {
+          ctx.strokeStyle = '#dca354';
+          ctx.lineWidth = Math.max(0.7, radius * 0.15);
+        }
+        drawSparkle(ctx, radius);
+      } else if (shape === 'star') drawStar(ctx, radius);
+      else if (shape === 'note') {
         ctx.strokeStyle = p.color;
         drawNote(ctx, radius);
-      } else if (p.shape === 'zzz' || p.shape === 'question') {
-        drawSymbol(ctx, radius, p.shape === 'zzz' ? 'Z' : '?');
-      } else if (p.shape === 'bubble') {
+      } else if (shape === 'zzz' || shape === 'question') {
+        drawSymbol(ctx, radius, shape === 'zzz' ? 'Z' : '?');
+      } else if (shape === 'bubble') {
         drawBubble(ctx, radius);
+      } else if (shape === 'sweat') {
+        if (typeof ctx.quadraticCurveTo === 'function') drawSweat(ctx, radius);
+      } else if (code) {
+        drawCode(ctx, radius, shape);
       } else {
         drawDizzy(ctx, radius);
       }
@@ -285,6 +336,7 @@ export class PetEffects {
   clear(): void {
     this.particles = [];
     this.bounce = undefined;
+    if (this.workStage) this.sequence = 0;
   }
 
   private prune(nowMs: number): void {
