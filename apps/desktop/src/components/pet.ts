@@ -1,4 +1,4 @@
-import type { FrameRect } from '../types';
+import type { FrameRect, IdleActionId } from '../types';
 import { PetRenderer } from '../animation/renderer';
 import type { AnimationSample } from '../animation/clock';
 import { defaultPet } from '../assets/builtin-pets';
@@ -73,6 +73,7 @@ export function mountPet(
     onPose: (mask: AlphaMask, frame: FrameRect) => void;
     onDraw: (timestamp: number, state: string, sample: AnimationSample) => void;
     onAnimationEnd?: (state: string, timestamp: number) => void;
+    onIdleActionStart?: (actionId: IdleActionId, timestamp: number) => void;
   },
 ): { renderer: PetRenderer; ready: Promise<void>; mountDefault: () => Promise<void> } {
   const manifest = defaultPet.manifest;

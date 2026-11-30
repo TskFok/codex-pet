@@ -1,4 +1,7 @@
-use pet_desktop::placement::{HEIGHT, WIDTH, WindowPlacement, WorkArea, clamp_placement};
+use pet_desktop::placement::{
+    EdgePeekState, EdgeSide, HEIGHT, WIDTH, WindowPlacement, WorkArea, clamp_placement,
+    snap_edge_placement,
+};
 
 fn monitor(id: &str, x: f64, y: f64, w: f64, h: f64, dpi: f64) -> WorkArea {
     WorkArea {
@@ -77,4 +80,57 @@ fn missing_or_transient_zero_sized_work_area_keeps_the_last_valid_scale() {
         current
     );
     assert_eq!(clamp_placement(current.clone(), &[]), current);
+}
+
+#[test]
+fn edge_snap_stays_within_the_selected_monitor_at_mixed_dpi_and_scale() {
+    for (screen, scale) in [
+        (monitor("left", -2560., -300., 2560., 1600., 1.5), 0.75),
+        (monitor("right", 20., 35., 2240., 1400., 2.), 1.5),
+    ] {
+        let max_x = screen.width / screen.scale_factor - WIDTH * scale;
+        let threshold = 24. * scale;
+        let capture = |x: f64| screen.capture(
+            screen.x + x * screen.scale_factor,
+            screen.y - 50.,
+            scale,
+        );
+        for (raw_x, expected_side, snapped_x) in [
+            (-130., EdgeSide::Left, 0.),
+            (threshold - 1., EdgeSide::Left, 0.),
+            (max_x - threshold + 1., EdgeSide::Right, max_x),
+            (max_x + 120., EdgeSide::Right, max_x),
+        ] {
+            let (side, fit) = snap_edge_placement(capture(raw_x), &screen).unwrap();
+            assert_eq!((side, fit.x, fit.y, fit.scale), (expected_side, snapped_x, 0., scale));
+            let (x, _) = screen.position(&fit);
+            assert!(x >= screen.x - 1e-8);
+            assert!(x + WIDTH * scale * screen.scale_factor <= screen.x + screen.width + 1e-8);
+        }
+        assert!(snap_edge_placement(capture(threshold + 1.), &screen).is_none());
+        assert!(snap_edge_placement(capture(max_x - threshold - 1.), &screen).is_none());
+    }
+}
+
+#[test]
+fn edge_snap_ignores_invalid_or_mismatched_work_areas_and_windows_that_fill_the_width() {
+    let area = monitor("main", 0., 0., WIDTH, 900., 1.);
+    assert!(snap_edge_placement(area.capture(-100., 0., 1.), &area).is_none());
+    let other = monitor("other", -1920., 0., 1920., 1080., 1.);
+    assert!(snap_edge_placement(area.capture(-100., 0., 0.8), &other).is_none());
+    assert!(snap_edge_placement(other.capture(f64::NAN, 0., 1.), &other).is_none());
+    let missing = monitor("other", 0., 0., 0., 900., 1.);
+    assert!(snap_edge_placement(other.capture(-1920., 0., 1.), &missing).is_none());
+}
+
+#[test]
+fn edge_state_matches_the_frontend_event_contract() {
+    assert_eq!(
+        serde_json::to_value(EdgePeekState { side: Some(EdgeSide::Right), dragging: true }).unwrap(),
+        serde_json::json!({ "side": "right", "dragging": true })
+    );
+    assert_eq!(
+        serde_json::to_value(EdgePeekState::default()).unwrap(),
+        serde_json::json!({ "side": null, "dragging": false })
+    );
 }

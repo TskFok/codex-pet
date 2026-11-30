@@ -399,6 +399,7 @@ pub fn run() {
         .manage(commands::SettingsLock::default())
         .manage(integrations::IntegrationLock::default())
         .manage(Playback::default())
+        .manage(platform::EdgeRuntime::default())
         .manage(audio::AudioRuntime::default())
         .manage(NotificationRuntime::default())
         .manage(autonomy::AutonomyRuntime::default())
@@ -418,6 +419,8 @@ pub fn run() {
             commands::copy_session_id,
             commands::get_settings,
             commands::update_settings,
+            commands::get_edge_state,
+            commands::undock_pet_edge,
             commands::get_deepseek_activity_status,
             commands::test_deepseek_connection,
             commands::trigger_pet_activity,
@@ -437,10 +440,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let saved = notification_paths()
-                .and_then(|p| placement::load(&p))
+                .and_then(|p| placement::load_saved(&p))
                 .unwrap_or_else(|e| {
                     eprintln!("桌宠使用默认位置：{e}");
-                    placement::WindowPlacement::default()
+                    placement::SavedPlacement::default()
                 });
             let initial_notify_subagents = notification_paths()
                 .and_then(|p| settings::Preferences::load(&p))

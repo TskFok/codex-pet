@@ -4,7 +4,7 @@ use crate::{
     broker::{BrokerView, HistoryAction},
     navigation::{self, OpenIntent, OpenOutcome},
     notification_paths,
-    placement::{PlacementState, WindowPlacement},
+    placement::{EdgePeekState, PlacementState, WindowPlacement},
     platform,
     settings::{
         BUILTIN_PET_IDS, BUILTIN_PETS, Preferences, Settings, SettingsPatch, is_builtin_pet,
@@ -47,6 +47,17 @@ impl From<pet_package::PetError> for CommandError {
     }
 }
 pub type Result<T> = std::result::Result<T, CommandError>;
+
+#[tauri::command]
+pub fn get_edge_state(app: tauri::AppHandle) -> EdgePeekState {
+    platform::edge_state(&app)
+}
+
+#[tauri::command]
+pub fn undock_pet_edge(app: tauri::AppHandle) -> Result<bool> {
+    platform::undock_pet_edge(&app).map_err(|e| CommandError::new("placement", e))
+}
+
 #[derive(Default)]
 pub struct SettingsLock(Mutex<()>);
 fn broker(state: &NotificationRuntime) -> Result<BrokerView> {

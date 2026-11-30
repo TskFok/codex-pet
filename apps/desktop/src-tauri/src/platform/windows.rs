@@ -1,7 +1,7 @@
 use crate::{
     placement::{
-        DesktopContext, HEIGHT, PlacementState, WIDTH, WindowPlacement, WorkArea, clamp_placement,
-        desktop_context_for,
+        DesktopContext, EdgeSide, HEIGHT, PlacementState, WIDTH, WindowPlacement, WorkArea,
+        desktop_context_for, docked_placement,
     },
     windows::{AlphaMask, BubbleInput, PointerButtons, PointerPosition, PointerSample},
 };
@@ -235,7 +235,8 @@ fn area(monitor: &tauri::Monitor) -> WorkArea {
 
 pub(super) fn position(
     app: &tauri::AppHandle,
-    saved: Option<WindowPlacement>,
+    saved: WindowPlacement,
+    edge: Option<EdgeSide>,
 ) -> tauri::Result<Option<WindowPlacement>> {
     let Some(window) = app.get_webview_window("pet") else {
         return Ok(None);
@@ -248,20 +249,13 @@ pub(super) fn position(
         }
     }
     let current = window.outer_position()?;
-    let requested = match saved {
-        Some(value) => value,
-        None => {
-            let Some(monitor) = window.current_monitor()? else {
-                return Ok(None);
-            };
-            area(&monitor).capture(
-                f64::from(current.x),
-                f64::from(current.y),
-                app.state::<PlacementState>().current().scale,
-            )
-        }
+    let Some(ctx) = desktop_context_for(saved, &areas) else {
+        return Ok(None);
     };
-    let fit = clamp_placement(requested, &areas);
+    let fit = match edge {
+        Some(side) => docked_placement(ctx, side),
+        None => ctx.placement,
+    };
     let Some(area) = areas
         .iter()
         .find(|a| a.usable() && Some(&a.id) == fit.monitor_id.as_ref())
@@ -291,24 +285,25 @@ pub(super) fn position(
 }
 
 pub(super) fn desktop_context(app: &tauri::AppHandle) -> tauri::Result<Option<DesktopContext>> {
+    Ok(capture_placement(app)?
+        .and_then(|(position, area)| desktop_context_for(position, &[area])))
+}
+
+pub(super) fn capture_placement(
+    app: &tauri::AppHandle,
+) -> tauri::Result<Option<(WindowPlacement, WorkArea)>> {
     let Some(window) = app.get_webview_window("pet") else {
         return Ok(None);
     };
-    let mut areas: Vec<_> = window.available_monitors()?.iter().map(area).collect();
-    if let Some(primary) = window.primary_monitor()? {
-        let id = area(&primary).id;
-        if let Some(i) = areas.iter().position(|a| a.id == id) {
-            areas.swap(0, i);
-        }
-    }
     let current = window.outer_position()?;
     let Some(monitor) = window.current_monitor()? else {
         return Ok(None);
     };
-    let placement = area(&monitor).capture(
+    let area = area(&monitor);
+    let placement = area.capture(
         f64::from(current.x),
         f64::from(current.y),
         app.state::<PlacementState>().current().scale,
     );
-    Ok(desktop_context_for(placement, &areas))
+    Ok(Some((placement, area)))
 }

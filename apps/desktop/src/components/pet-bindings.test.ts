@@ -1,17 +1,21 @@
 import { parseHTML } from 'linkedom';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { PetRenderer } from '../animation/renderer';
 import { bindReminder } from './pet-bindings';
 import { mountPet } from './pet';
-import type { PetSnapshot, Settings } from '../types';
+import type { EdgePeekState, PetSnapshot, Settings } from '../types';
 import fixture from '../../../../tests/fixtures/events/child-folding.json';
 import defaultAtlasUrl from '../../../../pet-output/yueying-cape-dancer/package/spritesheet.webp?url';
 import whaleMaidAtlasUrl from '../../../../pet-output/deepseek-whale-maid/package/spritesheet.webp?url';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
+
+beforeEach(() => {
+  vi.spyOn(api, 'getEdgeState').mockResolvedValue({ side: null, dragging: false });
+});
 
 function deliverBubbleAction(stamp: number, action: string, bubble = 0) {
   const handler = vi.mocked(listen).mock.lastCall?.[1];
@@ -2024,6 +2028,63 @@ it('自动待机编排服从运行、待审批、点击和拖拽动作的优先�
   }
 });
 
+it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放、单双击与紧急通知', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(api, 'settings').mockResolvedValue({
+    revision: 1, fps: 30, sound: false, interactionSound: false, autostart: false, mutedSources: [],
+    petId: 'yueying-cape-dancer', placement: { x: 0, y: 0, scale: 1, monitorId: 'left' },
+  });
+  vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
+  let update!: (snapshot: PetSnapshot) => void;
+  vi.spyOn(api, 'snapshots').mockImplementation(async (receive) => { update = receive; return () => {}; });
+  let resolveState!: (state: EdgePeekState) => void;
+  vi.mocked(api.getEdgeState).mockImplementation(() => new Promise((resolve) => { resolveState = resolve; }));
+  const undock = vi.spyOn(api, 'undockPetEdge').mockResolvedValue(true);
+  const renderer = {
+    setState: vi.fn(), setFps: vi.fn(), setEdgePeek: vi.fn(), setEdgePeekUrgent: vi.fn(),
+    triggerEdgePeekStartle: vi.fn(), triggerInteractionEffect: vi.fn(),
+  };
+  const handle = bindReminder(document.querySelector('canvas')!, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const stack = document.querySelector('.bubble-stack')!;
+  const deliver = (name: string, payload: unknown) => {
+    const listener = [...vi.mocked(listen).mock.calls].reverse().find(([event]) => event === name);
+    listener![1]({ event: name, id: 1, payload });
+  };
+  try {
+    await vi.waitFor(() => expect(resolveState).toBeDefined());
+    deliver('pet:edge-state', { side: 'left', dragging: true });
+    resolveState({ side: 'right', dragging: false });
+    await Promise.resolve();
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: 'left', dragging: true }, expect.any(Number));
+
+    deliver('pet:drag-end', { edge: 'left', dx: -200, dy: 0 });
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: 'left', dragging: false }, expect.any(Number));
+    expect(stack.textContent).toContain('偷偷躲在屏幕边边');
+    expect(renderer.setState).not.toHaveBeenCalledWith('jumping', expect.any(Number), true);
+
+    handle.click({ x: 0.08, y: 0.71, clickCount: 1 });
+    expect(renderer.triggerEdgePeekStartle).toHaveBeenCalledTimes(1);
+    expect(stack.textContent).toContain('被发现啦');
+    handle.click({ x: 0.08, y: 0.71, clickCount: 2 });
+    expect(undock).toHaveBeenCalledOnce();
+    deliver('pet:edge-state', { side: null, dragging: false });
+    await vi.waitFor(() => expect(stack.textContent).toContain('我出来啦'));
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: null, dragging: false }, expect.any(Number));
+
+    update({ ...singleAttentionSnapshot(), revision: 2 });
+    expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith(true, expect.any(Number));
+    update({ revision: 3, sessions: [], notifications: [] });
+    expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith(false, expect.any(Number));
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('DeepSeek 可显式播放待机动作，常规快照不会抢占，活动结束后恢复自动编排', async () => {
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
@@ -2145,6 +2206,92 @@ it('转发原生指针的有效分区，遵守音效和高优先级状态，并�
     handle.stop();
     deliver('pet:pointer', pointer);
     expect(renderer.handlePointer).not.toHaveBeenCalled();
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('本地待机自由活动触发碎碎念并遵守优先级，休息间隙的纯碎碎念不阻断鼠标追踪与待机编排', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.mocked(listen).mockClear();
+  let updateSnapshot!: (snapshot: PetSnapshot) => void;
+  const prefs: Settings = {
+    revision: 1,
+    fps: 30,
+    sound: false,
+    ambientSound: true,
+    autostart: false,
+    mutedSources: [],
+    petId: 'yueying-cape-dancer',
+    deepseekEnabled: false,
+    deepseekApiKeyConfigured: false,
+    placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  };
+  const idle: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
+  vi.spyOn(api, 'settings').mockResolvedValue(prefs);
+  vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
+  vi.spyOn(api, 'snapshot').mockResolvedValue(idle);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (callback) => { updateSnapshot = callback; return () => {}; });
+  const playPetSound = vi.spyOn(api, 'playPetSound').mockResolvedValue(undefined);
+  const renderer = {
+    setState: vi.fn(),
+    setFps: vi.fn(),
+    setIdleChoreographyEnabled: vi.fn(),
+    setMouseReactionEnabled: vi.fn(),
+    handlePointer: vi.fn(),
+    triggerInteractionEffect: vi.fn(),
+  };
+  const handle = bindReminder(
+    document.querySelector('canvas')!,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
+  const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
+  const deliver = (event: string, payload: unknown) => {
+    const listener = [...vi.mocked(listen).mock.calls].reverse().find(([name]) => name === event)?.[1];
+    listener!({ event, id: 1, payload });
+  };
+  try {
+    await vi.waitFor(() => expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number)));
+
+    // 1. 本地待机动作触发碎碎念与轻柔微音效
+    handle.idleActionStarted('stretch', 5_000);
+    expect(stack.hidden).toBe(false);
+    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
+    expect(stack.textContent).toContain('夏乌拉');
+    expect(playPetSound).toHaveBeenCalledTimes(1);
+    expect(playPetSound).toHaveBeenLastCalledWith('ambient_murmur');
+
+    // 2. 休息间隙的纯碎碎念事件就地替换旧活动气泡，且不关闭鼠标追踪与自动待机编排
+    playPetSound.mockClear();
+    renderer.setIdleChoreographyEnabled.mockClear();
+    renderer.setMouseReactionEnabled.mockClear();
+    deliver('pet:activity', {
+      id: 'deepseek-activity:1:mutter:1',
+      phase: 'update',
+      thought: '悄悄提醒你：记得喝口温水呀~',
+      thoughtDurationMs: 4200,
+    });
+    expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
+    expect(stack.textContent).toContain('悄悄提醒你：记得喝口温水呀~');
+    expect(playPetSound).toHaveBeenLastCalledWith('ambient_murmur');
+    expect(renderer.setIdleChoreographyEnabled).not.toHaveBeenCalled();
+    expect(renderer.setMouseReactionEnabled).not.toHaveBeenCalled();
+
+    const pointer = { x: 0.5, y: 0.68, dx: 0, dy: -10, hoveringPet: true, hoveringBubble: false, pressed: false };
+    deliver('pet:pointer', pointer);
+    expect(renderer.handlePointer).toHaveBeenCalledTimes(1);
+
+    // 3. 存在紧急待审批时不再弹出本地碎碎念
+    playPetSound.mockClear();
+    updateSnapshot({ ...singleAttentionSnapshot(), revision: 2 });
+    handle.idleActionStarted('daydream', 60_000);
+    expect(playPetSound).not.toHaveBeenCalled();
   } finally {
     handle.stop();
     vi.restoreAllMocks();

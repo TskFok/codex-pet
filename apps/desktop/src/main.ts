@@ -84,6 +84,9 @@ async function start(): Promise<void> {
     onAnimationEnd: (state, timestamp) => {
       reminder?.animationEnded(state, timestamp);
     },
+    onIdleActionStart: (actionId, timestamp) => {
+      reminder?.idleActionStarted(actionId, timestamp);
+    },
     onDraw: (timestamp, state, sample) => {
       drawCount += 1;
       animation = { state, frameIndex: sample.frameIndex, fps };

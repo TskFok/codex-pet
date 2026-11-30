@@ -98,6 +98,19 @@ export interface Placement {
   monitorId: string | null;
 }
 
+export type EdgeSide = 'left' | 'right';
+
+export interface EdgePeekState {
+  side: EdgeSide | null;
+  dragging: boolean;
+}
+
+export interface PetDragEndEvent {
+  edge: EdgeSide | null;
+  dx?: number;
+  dy?: number;
+}
+
 export interface PetPointerEvent {
   /** 以窗口左上角为原点，允许超出 [0, 1]。 */
   x: number;

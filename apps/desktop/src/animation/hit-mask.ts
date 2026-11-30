@@ -55,6 +55,13 @@ export class PoseMasks {
   private width = 0;
   private height = 0;
 
+  constructor(private readonly capacity = Infinity) {}
+
+  resetDelivery(): void {
+    this.last = undefined;
+    this.lastKey = undefined;
+  }
+
   hasCached(frame: FrameRect, width: number, height: number, region?: FrameRect): boolean {
     if (width !== this.width || height !== this.height) return false;
     const rx = region ? Math.max(0, Math.floor(region.x)) : 0;
@@ -71,6 +78,7 @@ export class PoseMasks {
     height: number,
     read: () => Uint8ClampedArray,
     region?: FrameRect,
+    variant = '',
   ): AlphaMask | undefined {
     if (width !== this.width || height !== this.height) {
       this.width = width;
@@ -83,7 +91,7 @@ export class PoseMasks {
     const ry = region ? Math.max(0, Math.floor(region.y)) : 0;
     const rw = region ? Math.max(0, Math.min(width - rx, Math.ceil(region.x + region.width) - rx)) : width;
     const rh = region ? Math.max(0, Math.min(height - ry, Math.ceil(region.y + region.height) - ry)) : height;
-    const key = [frame.x, frame.y, frame.width, frame.height, rx, ry, rw, rh].join(',');
+    const key = (variant ? `${variant}|` : '') + [frame.x, frame.y, frame.width, frame.height, rx, ry, rw, rh].join(',');
     if (frame === this.last && key === this.lastKey) return undefined;
     if (key === this.lastKey) { this.last = frame; return undefined; }
     const cached = this.frames.get(key);
@@ -107,6 +115,7 @@ export class PoseMasks {
     }
     const mask = { width, height, runs };
     this.frames.set(key, mask);
+    if (this.frames.size > this.capacity) this.frames.delete(this.frames.keys().next().value!);
     return mask;
   }
 }
