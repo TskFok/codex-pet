@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PetManifest } from '../types';
+import { PetEffects } from './effects';
 import { PetRenderer } from './renderer';
+import * as workSceneDrawing from './work-scene';
 
 const manifest: PetManifest = {
   version: 1,
@@ -641,4 +643,266 @@ it('仅自动待机动作开始时触发一次 onIdleActionStart，显式待机�
   expect(onIdleActionStart).toHaveBeenLastCalledWith('glance-around', 4800);
   frame(4900);
   expect(onIdleActionStart).toHaveBeenCalledTimes(1);
+});
+
+const workManifest: PetManifest = {
+  ...manifest,
+  animations: {
+    idle: { loopStart: 0, frames: [manifest.animations.idle.frames[0]] },
+    running: { ...manifest.animations.waving, loopStart: 0 },
+    review: { frames: [manifest.animations.idle.frames[1]] },
+  },
+};
+
+function workCanvas() {
+  const fill = vi.fn();
+  const drawImage = vi.fn();
+  const clearRect = vi.fn(() => fill.mockClear());
+  const getImageData = vi.fn((_x: number, y: number, width: number, height: number) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    // 用独立像素表示精灵和只在工作遮罩中出现的桌面。
+    data[(y === 260 ? 10 * width : 0) * 4 + 3] = 255;
+    if (fill.mock.calls.length && width === 240 && y <= 426 && y + height > 426) {
+      data[((426 - y) * width + 10) * 4 + 3] = 255;
+      data[((426 - y) * width + 220) * 4 + 3] = 255;
+    }
+    return { data };
+  });
+  const createRadialGradient = vi.fn(() => ({ addColorStop: vi.fn() }));
+  const fillText = vi.fn();
+  const context = {
+    clearRect, drawImage, getImageData, createRadialGradient, fill, fillText, strokeText: vi.fn(),
+    createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+    save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(), rotate: vi.fn(), transform: vi.fn(),
+    beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), quadraticCurveTo: vi.fn(), bezierCurveTo: vi.fn(), closePath: vi.fn(),
+    rect: vi.fn(), clip: vi.fn(), stroke: vi.fn(), fillRect: vi.fn(), ellipse: vi.fn(), globalAlpha: 1,
+  };
+  const target = { width: 240, height: 440, getContext: () => context } as unknown as HTMLCanvasElement;
+  return { target, context };
+}
+
+const workViewport = () => ({ x: 40, y: 260, width: 160, height: 180 });
+
+it('绘制顺序为后景、精灵、前景，工作遮罩横跨两边并按帧缓存，退出时立即恢复', async () => {
+  const { frame } = browser();
+  const { target, context } = workCanvas();
+  const backdrop = vi.spyOn(workSceneDrawing, 'drawWorkBackdrop');
+  const foreground = vi.spyOn(workSceneDrawing, 'drawWorkForeground');
+  const onPose = vi.fn();
+  const onDraw = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, viewport: workViewport, onPose, onDraw });
+  await renderer.mount(target, workManifest);
+  renderer.setVisible(true, 0);
+  renderer.setIdleChoreographyEnabled(false, 0);
+  frame(0);
+  const [originalMask, originalRect] = onPose.mock.lastCall!;
+  expect(originalMask.runs).toEqual([[270, 40, 41]]);
+
+  expect(renderer.setState('running', 40)).toBe(true);
+  frame(40);
+  expect(context.createRadialGradient).not.toHaveBeenCalled();
+  frame(80);
+  expect(onDraw).toHaveBeenLastCalledWith(80, 'running', expect.objectContaining({ rect: originalRect }));
+  frame(120);
+  expect(context.getImageData).toHaveBeenCalledTimes(2);
+  frame(260);
+  const workMask = onPose.mock.lastCall?.[0];
+  expect(workMask.runs).toEqual([[270, 0, 1], [426, 10, 11], [426, 220, 221]]);
+  expect(context.getImageData).toHaveBeenLastCalledWith(0, 260, 240, 180);
+  [300, 380, 500].forEach(frame);
+  expect(context.rect).toHaveBeenCalledWith(0, 260, 240, 180);
+  expect(context.getImageData).toHaveBeenCalledTimes(3);
+  expect(onPose).toHaveBeenCalledTimes(3);
+  const spriteOrder = context.drawImage.mock.invocationCallOrder.slice(-1)[0]!;
+  expect(backdrop.mock.invocationCallOrder.slice(-1)[0]).toBeLessThan(spriteOrder);
+  expect(foreground.mock.invocationCallOrder.slice(-1)[0]).toBeGreaterThan(spriteOrder);
+
+  renderer.setState('idle', 505);
+  expect(onPose).toHaveBeenLastCalledWith(originalMask, originalRect);
+  expect(context.drawImage.mock.lastCall!.slice(5)).toEqual([40, 270, 160, 160]);
+  frame(540);
+
+  renderer.setState('running', 570);
+  frame(810);
+  expect(onPose).toHaveBeenLastCalledWith(workMask, originalRect);
+  expect(context.getImageData).toHaveBeenCalledTimes(3);
+});
+
+it('反光只画在独立精灵层，调整为异形尺寸时重新采样全宽并裁掉气泡区', async () => {
+  const { frame } = browser();
+  const { target, context } = workCanvas();
+  const spriteLayer = workCanvas();
+  Object.assign(spriteLayer.context, { canvas: spriteLayer.target });
+  const createElement = vi.fn(() => spriteLayer.target);
+  Object.assign(target, { ownerDocument: { createElement } });
+  const viewport = (width: number, height: number) => ({
+    x: width / 6, y: height / 2 + 0.25, width: width * 2 / 3, height: height / 2 - 0.25,
+  });
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, viewport, onPose: vi.fn() });
+  await renderer.mount(target, workManifest);
+  renderer.setVisible(true, 0);
+  renderer.setState('running', 0);
+
+  frame(240);
+  expect(createElement).toHaveBeenCalledExactlyOnceWith('canvas');
+  expect(spriteLayer.context).toHaveProperty('globalCompositeOperation', 'source-atop');
+  expect(context).not.toHaveProperty('globalCompositeOperation', 'source-atop');
+  expect(spriteLayer.context.fillRect).toHaveBeenCalledWith(77, 6, 100, 144);
+  expect(context.drawImage).toHaveBeenLastCalledWith(spriteLayer.target, 0, 221);
+  expect(context.rect).toHaveBeenCalledWith(0, 221, 240, 219);
+
+  renderer.resize(301, 391);
+  frame(280);
+  expect(createElement).toHaveBeenCalledTimes(1);
+  expect(spriteLayer.target).toMatchObject({ width: 301, height: 195 });
+  expect(context.drawImage).toHaveBeenLastCalledWith(spriteLayer.target, 0, 196);
+  expect(context.getImageData).toHaveBeenLastCalledWith(0, 195, 301, 196);
+  expect(context.rect).toHaveBeenCalledWith(0, 196, 301, 195);
+  frame(320);
+  expect(context.getImageData).toHaveBeenCalledTimes(2);
+});
+
+it('没有 running 素材的导入包仍可工作，并安全使用最精简的绘图上下文', async () => {
+  const { canvas, frame } = browser();
+  const onDraw = vi.fn();
+  const onPose = vi.fn();
+  const onAnimationEnd = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onDraw, onPose, onAnimationEnd });
+  await renderer.mount(canvas().node, { ...manifest, animations: { custom: manifest.animations.waving } });
+  renderer.setVisible(true, 0);
+  expect(renderer.setState('running', 0)).toBe(true);
+  [0, 230, 3650, 7200].forEach(frame);
+  expect(onDraw.mock.calls.map(([, state]) => state)).toEqual(['running', 'running', 'running', 'running']);
+  expect(onDraw.mock.lastCall?.[2].rect).toBe(manifest.animations.waving.frames[0].rect);
+  expect(onPose).not.toHaveBeenCalled();
+  expect(onAnimationEnd).not.toHaveBeenCalled();
+});
+
+it('工作粒子在道具之后绘制，以舞台为原点并单独裁剪，遮罩复用时也能持续飘动', async () => {
+  const { frame } = browser();
+  const { target, context } = workCanvas();
+  const drawParticles = vi.spyOn(PetEffects.prototype, 'drawParticles');
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, viewport: workViewport, onPose: vi.fn() });
+  await renderer.mount(target, workManifest);
+  renderer.setVisible(true, 0);
+  renderer.setState('running', 0);
+
+  frame(3610);
+  frame(3700);
+  expect(context.getImageData).toHaveBeenCalledTimes(1);
+  expect(context.fillText).toHaveBeenCalledWith('</>', 0, 0);
+  expect(context.rect).toHaveBeenLastCalledWith(0, 260, 240, 180);
+  const workDraw = drawParticles.mock.calls.findIndex(([, width, height, ms]) => width === 240 && height === 180 && ms === 3700);
+  expect(workDraw).toBeGreaterThanOrEqual(0);
+  const drawOrder = drawParticles.mock.invocationCallOrder[workDraw];
+  const rectCount = context.rect.mock.invocationCallOrder.filter((order) => order < drawOrder).length;
+  const lastClipBeforeParticles = context.clip.mock.invocationCallOrder.filter((order) => order < drawOrder).slice(-1)[0];
+  expect(context.rect.mock.invocationCallOrder[rectCount - 1]).toBeLessThan(lastClipBeforeParticles);
+  expect(context.rect.mock.calls[rectCount - 1]).toEqual([0, 260, 240, 180]);
+  const translationsBeforeParticles = context.translate.mock.invocationCallOrder.filter((order) => order < drawOrder);
+  expect(context.translate.mock.calls[translationsBeforeParticles.length - 1]).toEqual([0, 260]);
+  expect(context.fill.mock.invocationCallOrder.slice(-1)[0]).toBeLessThan(drawOrder);
+  expect(context.fillText.mock.invocationCallOrder.slice(-1)[0]).toBeGreaterThan(drawOrder);
+
+  renderer.setState('idle', 3720);
+  const symbols = context.fillText.mock.calls.length;
+  frame(3740);
+  expect(context.fillText).toHaveBeenCalledTimes(symbols);
+});
+
+it('工作时使用方向帧和审视精灵，边缘探头期间抑制桌面、粒子与工作遮罩', async () => {
+  const { frame } = browser();
+  const { target, context } = workCanvas();
+  const lookDirections = Array.from({ length: 16 }, (_, i) => ({ x: 30 + i * 10, y: 0, width: 10, height: 10 }));
+  const onDraw = vi.fn();
+  const onPose = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, viewport: workViewport, onDraw, onPose });
+  await renderer.mount(target, { ...workManifest, lookDirections });
+  renderer.setVisible(true, 0);
+  renderer.setState('running', 0);
+  frame(180);
+  expect(onDraw).toHaveBeenLastCalledWith(180, 'running', expect.objectContaining({ rect: lookDirections[11] }));
+  frame(500);
+  expect(onDraw.mock.lastCall?.[2].rect).toBe(lookDirections[12]);
+  frame(6000);
+  expect(onDraw.mock.lastCall?.[2].rect).toBe(workManifest.animations.review.frames[0].rect);
+  frame(7180);
+  frame(7320);
+  expect(context.fillText).toHaveBeenCalledWith(expect.stringMatching(/^(<\/>|\{\}|01)$/), 0, 0);
+  const glows = context.createRadialGradient.mock.calls.length;
+  const symbols = context.fillText.mock.calls.length;
+
+  renderer.setEdgePeek({ side: 'left', dragging: true }, 7340);
+  frame(7580);
+  expect(onDraw.mock.lastCall?.[2].rect).toBe(workManifest.animations.running.frames[0].rect);
+  expect(onPose.mock.lastCall?.[0].runs).toEqual([[212, 0, 1]]);
+  expect(context.createRadialGradient).toHaveBeenCalledTimes(glows);
+  expect(context.fillText).toHaveBeenCalledTimes(symbols);
+
+  renderer.setEdgePeek({ side: null, dragging: false }, 7600);
+  frame(7670);
+  expect(context.createRadialGradient).toHaveBeenCalledTimes(glows);
+  frame(7890);
+  expect(onDraw.mock.lastCall?.[2].rect).toBe(lookDirections[11]);
+  frame(7930);
+  expect(context.createRadialGradient.mock.calls.length).toBeGreaterThan(glows);
+  expect(context.fillText).toHaveBeenCalledTimes(symbols);
+  expect(onPose.mock.lastCall?.[0].runs).toContainEqual([426, 220, 221]);
+});
+
+it('隐藏、切换宠物和销毁清理工作层，显示后重新入场', async () => {
+  const { frame, callbacks } = browser();
+  const { target, context } = workCanvas();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, viewport: workViewport });
+  await renderer.mount(target, workManifest);
+  renderer.setVisible(true, 0);
+  renderer.setState('running', 0);
+  frame(3640);
+  expect(context.fillText).toHaveBeenCalled();
+  const symbols = context.fillText.mock.calls.length;
+  const initialGlows = context.createRadialGradient.mock.calls.length;
+  const clears = context.clearRect.mock.calls.length;
+  renderer.setVisible(false, 3650);
+  expect(context.clearRect).toHaveBeenCalledTimes(clears + 1);
+  expect(callbacks.size).toBe(0);
+  renderer.setVisible(true, 4000);
+  frame(4000);
+  expect(context.createRadialGradient).toHaveBeenCalledTimes(initialGlows);
+  frame(4050);
+  const resumedGlows = context.createRadialGradient.mock.calls.length;
+  expect(resumedGlows).toBeGreaterThan(initialGlows);
+  expect(context.fillText).toHaveBeenCalledTimes(symbols);
+
+  const beforeMount = context.clearRect.mock.calls.length;
+  await renderer.mount(target, { ...manifest, id: 'replacement' });
+  expect(context.clearRect).toHaveBeenCalledTimes(beforeMount + 1);
+  frame(4100);
+  expect(context.createRadialGradient).toHaveBeenCalledTimes(resumedGlows);
+  frame(4150);
+  expect(context.createRadialGradient.mock.calls.length).toBeGreaterThan(resumedGlows);
+  expect(context.fillText).toHaveBeenCalledTimes(symbols);
+  const beforeDispose = context.clearRect.mock.calls.length;
+  renderer.dispose();
+  expect(context.clearRect).toHaveBeenCalledTimes(beforeDispose + 1);
+  expect(callbacks.size).toBe(0);
+});
+
+it('静态帧保留 running 首帧，不绘制工作场景或切换工作遮罩', async () => {
+  const { frame, callbacks } = browser();
+  const { target, context } = workCanvas();
+  const onDraw = vi.fn();
+  const onPose = vi.fn();
+  const renderer = new PetRenderer({
+    resolveAtlasUrl: (atlas) => atlas.path, viewport: workViewport, onPose, onDraw, staticFrame: true,
+  });
+  await renderer.mount(target, workManifest);
+  renderer.setState('running', 0);
+  renderer.setVisible(true, 0);
+  frame(7200);
+  const rect = workManifest.animations.running.frames[0].rect;
+  expect(onDraw).toHaveBeenCalledExactlyOnceWith(7200, 'running', { rect, frameIndex: 0, finished: false });
+  expect(onPose).toHaveBeenCalledExactlyOnceWith({ width: 240, height: 440, runs: [[270, 40, 41]] }, rect);
+  expect(context.createRadialGradient).not.toHaveBeenCalled();
+  expect(context.fillText).not.toHaveBeenCalled();
+  expect(callbacks.size).toBe(0);
 });

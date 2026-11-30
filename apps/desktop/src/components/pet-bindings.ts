@@ -13,6 +13,7 @@ import type {
   PetSnapshot,
   PetSoundCue,
   SessionKey,
+  SessionProjection,
   Settings,
 } from '../types';
 import type { mountPet } from './pet';
@@ -29,7 +30,7 @@ import {
   type InteractionStep,
   type PetClickEvent,
 } from './pet-interactions';
-import { isSubagentSession, presentation, withBubbles } from './reminder';
+import { isSubagentSession, presentation, withBubbles, type ReminderPresentation } from './reminder';
 import { DEFAULT_BUBBLE_AUTO_CLOSE_SECONDS } from './settings';
 
 type BubbleAction = 'session' | 'application' | 'copy' | 'close' | 'close_all' | InteractionBubbleAction;
@@ -79,7 +80,7 @@ interface BubbleView {
 
 const PET_LOAD_ERROR_ID = 'pet-load-error';
 const DISMISSED_STORAGE_KEY = 'codex-pet:dismissed-reminders:v1';
-const MAX_DISMISSED = 200;
+const MAX_DISMISSED = 2_000;
 const DEFAULT_BUBBLE_RADIUS = 14;
 const MAX_VISIBLE_BUBBLES = 4;
 const MAX_EPHEMERAL_BUBBLES = 3;
@@ -184,6 +185,15 @@ export function bindReminder(
   const ephemeralBubbles: EphemeralBubble[] = [];
 
   const dismissed = loadDismissed();
+  const sessionDismissed = new Set<string>();
+  const liveReminderIds = new Set<string>();
+  const seenTurnEndNotifIds = new Set<string>();
+  const seenImportedEndSids = new Set<string>();
+  const seenSessionStates = new Map<
+    string,
+    { unread: boolean; status: SessionProjection['status']; turnId?: string; lastEventAtMs: number }
+  >();
+  let baselineCaptured = false;
   const completedAnimations = new Set<string>();
   let activeAnimation: { state: string; key: string; fallbackState: string } | undefined;
   let snapshot: PetSnapshot | undefined,
@@ -277,7 +287,7 @@ export function bindReminder(
 
   function autoDismissReminder(id: string) {
     clearReminderAutoCloseTimer(id);
-    if (stopped || dismissed.has(id)) return;
+    if (stopped || isReminderDismissed(id)) return;
     rememberDismissed([id]);
     reminderOrder.delete(id);
     renderStack(true);
@@ -706,9 +716,21 @@ export function bindReminder(
     }
   }
 
+  function isReminderDismissed(id: string): boolean {
+    return sessionDismissed.has(id) || dismissed.has(id);
+  }
+
+  function isReminderEligible(item: ReminderPresentation): boolean {
+    if (isReminderDismissed(item.reminderId)) return false;
+    // 待审批/待回答请求只要仍在等待且未被关闭就展示；已结束/失败等提醒仅展示本次运行期间新到达的记录。
+    return item.rank >= 5 || liveReminderIds.has(item.reminderId);
+  }
+
   function rememberDismissed(ids: Iterable<string>) {
     let changed = false;
     for (const id of ids) {
+      sessionDismissed.add(id);
+      liveReminderIds.delete(id);
       if (dismissed.has(id)) continue;
       dismissed.add(id);
       changed = true;
@@ -722,25 +744,180 @@ export function bindReminder(
     if (changed) saveDismissed(dismissed);
   }
 
-  function pruneImportedDismissed(value: PetSnapshot) {
-    if (dismissed.size === 0) return;
+  function latestUnreadTurnEnds(value: PetSnapshot): Map<string, NotificationRecord> {
+    const ends = new Map<string, NotificationRecord>();
+    for (const n of value.notifications) {
+      if (n.read || n.kind.type !== 'turn_ended') continue;
+      const sid = keyId(n.key);
+      const previous = ends.get(sid);
+      if (!previous || n.occurredAtMs >= previous.occurredAtMs) {
+        ends.set(sid, n);
+      }
+    }
+    return ends;
+  }
+
+  function pruneStaleDismissed(value: PetSnapshot) {
     const importedEnds = new Set(value.importedUnreadEnds?.map(keyId));
-    let changed = false;
-    for (const id of Array.from(dismissed)) {
-      if (!id.startsWith('["imported",')) continue;
+    const sessionsById = new Map(value.sessions.map((s) => [keyId(s.key), s]));
+    const latestEnds = latestUnreadTurnEnds(value);
+
+    const isStillPossible = (id: string): boolean => {
       try {
         const parsed = JSON.parse(id) as unknown;
-        if (Array.isArray(parsed) && parsed[0] === 'imported' && typeof parsed[1] === 'string') {
-          if (!importedEnds.has(parsed[1])) {
-            dismissed.delete(id);
-            changed = true;
-          }
+        if (!Array.isArray(parsed) || typeof parsed[0] !== 'string' || typeof parsed[1] !== 'string') {
+          return false;
         }
+        const kind = parsed[0];
+        const sid = parsed[1];
+        if (kind === 'imported') {
+          return importedEnds.has(sid);
+        }
+        if (kind === 'notification') {
+          return typeof parsed[2] === 'string' && latestEnds.get(sid)?.id === parsed[2];
+        }
+        if (kind === 'attention') {
+          const session = sessionsById.get(sid);
+          if (!session || session.status !== 'needs_attention' || !Array.isArray(parsed[2])) return false;
+          const pendingIds = session.pending.map((p) => p.id);
+          return (
+            pendingIds.length === parsed[2].length &&
+            pendingIds.every((pendingId, index) => pendingId === parsed[2][index])
+          );
+        }
+        if (kind === 'session') {
+          const session = sessionsById.get(sid);
+          return Boolean(
+            session &&
+              session.unread &&
+              session.status === parsed[2] &&
+              (session.turnId ?? session.lastEventAtMs) === parsed[3],
+          );
+        }
+        return false;
       } catch {
-        // 忽略非预期格式
+        return false;
+      }
+    };
+
+    for (const id of Array.from(liveReminderIds)) {
+      if (!isStillPossible(id)) liveReminderIds.delete(id);
+    }
+    for (const id of Array.from(sessionDismissed)) {
+      if (!isStillPossible(id)) sessionDismissed.delete(id);
+    }
+    if (dismissed.size === 0) return;
+    let changed = false;
+    for (const id of Array.from(dismissed)) {
+      if (!isStillPossible(id)) {
+        dismissed.delete(id);
+        changed = true;
       }
     }
     if (changed) saveDismissed(dismissed);
+  }
+
+  function trackLiveReminders(value: PetSnapshot) {
+    const unfiltered = presentation(value, [], true);
+    const currentImported = new Set(value.importedUnreadEnds?.map(keyId));
+    const currentSessions = new Map(value.sessions.map((s) => [keyId(s.key), s]));
+    const latestEnds = latestUnreadTurnEnds(value);
+
+    if (!baselineCaptured) {
+      baselineCaptured = true;
+      for (const n of value.notifications) {
+        if (n.kind.type === 'turn_ended') seenTurnEndNotifIds.add(n.id);
+      }
+      for (const sid of currentImported) seenImportedEndSids.add(sid);
+      currentSessions.forEach((session, sid) => {
+        seenSessionStates.set(sid, {
+          unread: session.unread,
+          status: session.status,
+          turnId: session.turnId,
+          lastEventAtMs: session.lastEventAtMs,
+        });
+      });
+      return;
+    }
+
+    // 会话已进入新回合或正在等待新审批时，撤销其上一回合已看过的结束气泡，避免审批解除后旧结束气泡回弹。
+    currentSessions.forEach((session, sid) => {
+      const prev = seenSessionStates.get(sid);
+      const startedNextTurn =
+        session.status === 'needs_attention' ||
+        (session.status === 'running' &&
+          prev !== undefined &&
+          (prev.status !== 'running' || (session.turnId !== undefined && session.turnId !== prev.turnId)));
+      if (!startedNextTurn) return;
+      const latestEnd = latestEnds.get(sid);
+      if (latestEnd && seenTurnEndNotifIds.has(latestEnd.id)) {
+        liveReminderIds.delete(JSON.stringify(['notification', sid, latestEnd.id]));
+      }
+      if (prev && prev.status !== 'running') {
+        liveReminderIds.delete(
+          JSON.stringify(['session', sid, prev.status, prev.turnId ?? prev.lastEventAtMs]),
+        );
+      }
+    });
+
+    for (const item of unfiltered.reminders) {
+      if (item.rank >= 5) continue;
+      if (isReminderDismissed(item.reminderId) || liveReminderIds.has(item.reminderId)) continue;
+      const sid = keyId(item.key);
+      const end = latestEnds.get(sid);
+      if (end && item.reminderId === JSON.stringify(['notification', sid, end.id])) {
+        if (!seenTurnEndNotifIds.has(end.id)) {
+          liveReminderIds.add(item.reminderId);
+        }
+        continue;
+      }
+      if (currentImported.has(sid) && item.reminderId === JSON.stringify(['imported', sid])) {
+        if (!seenImportedEndSids.has(sid)) {
+          liveReminderIds.add(item.reminderId);
+        }
+        continue;
+      }
+      const session = currentSessions.get(sid);
+      if (!session) continue;
+      const prev = seenSessionStates.get(sid);
+      const isFreshSessionEnd = !prev
+        ? session.unread
+        : (!prev.unread && session.unread) ||
+          (session.status !== 'unknown' &&
+            (session.turnId !== prev.turnId ||
+              session.lastEventAtMs > prev.lastEventAtMs ||
+              prev.status === 'running'));
+      if (isFreshSessionEnd) {
+        liveReminderIds.add(item.reminderId);
+      }
+    }
+
+    for (const n of value.notifications) {
+      if (n.kind.type === 'turn_ended') seenTurnEndNotifIds.add(n.id);
+    }
+    if (seenTurnEndNotifIds.size > MAX_DISMISSED) {
+      const currentNotifIds = new Set(
+        value.notifications.filter((n) => n.kind.type === 'turn_ended').map((n) => n.id),
+      );
+      for (const id of Array.from(seenTurnEndNotifIds)) {
+        if (!currentNotifIds.has(id)) seenTurnEndNotifIds.delete(id);
+      }
+    }
+    for (const sid of Array.from(seenImportedEndSids)) {
+      if (!currentImported.has(sid)) seenImportedEndSids.delete(sid);
+    }
+    for (const sid of currentImported) seenImportedEndSids.add(sid);
+    for (const sid of Array.from(seenSessionStates.keys())) {
+      if (!currentSessions.has(sid)) seenSessionStates.delete(sid);
+    }
+    currentSessions.forEach((session, sid) => {
+      seenSessionStates.set(sid, {
+        unread: session.unread,
+        status: session.status,
+        turnId: session.turnId,
+        lastEventAtMs: session.lastEventAtMs,
+      });
+    });
   }
 
   function collectBubbleEntries(): RenderBubble[] {
@@ -748,14 +925,14 @@ export function bindReminder(
     const activeReminderIds = new Set<string>();
     if (snapshot) {
       const result = presentation(snapshot, settings?.mutedSources, notifySubagentsEnabled());
-      const undismissed = result.reminders.filter((item) => !dismissed.has(item.reminderId));
-      const fresh = undismissed
+      const eligible = result.reminders.filter(isReminderEligible);
+      const fresh = eligible
         .filter((item) => !reminderOrder.has(item.reminderId))
         .sort((a, b) => a.lastEventAtMs - b.lastEventAtMs || a.rank - b.rank);
       for (const item of fresh) {
         reminderOrder.set(item.reminderId, ++bubbleOrder);
       }
-      for (const item of undismissed) {
+      for (const item of eligible) {
         activeReminderIds.add(item.reminderId);
         entries.push({
           id: item.reminderId,
@@ -904,7 +1081,7 @@ export function bindReminder(
     if (snapshot) {
       const result = presentation(snapshot, settings?.mutedSources, notifySubagentsEnabled());
       for (const item of result.reminders) {
-        if (!dismissed.has(item.reminderId)) {
+        if (isReminderEligible(item)) {
           reminderIds.push(item.reminderId);
           const sid = keyId(item.key);
           if (!seenKeys.has(sid)) {
@@ -1346,7 +1523,8 @@ export function bindReminder(
   function observe(value: PetSnapshot) {
     const previous = snapshot;
     snapshot = value;
-    pruneImportedDismissed(value);
+    pruneStaleDismissed(value);
+    trackLiveReminders(value);
     sync();
     if (!previous || !settings?.sound) return;
     const known = new Set(previous.notifications.map((n) => n.id));

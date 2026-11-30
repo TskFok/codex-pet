@@ -294,3 +294,50 @@ it('关闭 subagent 提醒时同时过滤 isSubagent 与 parentSessionId 子代�
   expect(idle.fallbackState).toBe('idle');
   expect(idle.reminders).toHaveLength(0);
 });
+
+it('同一会话存在多条未读结束通知时始终取时间最新的一条，并以通知时间参与排序', () => {
+  const keyA = { source: 'antigravity' as const, installationId: 'i1', sessionId: 's-multi' };
+  const keyB = { source: 'codex' as const, installationId: 'i2', sessionId: 's-other' };
+  const snap: PetSnapshot = {
+    revision: 10,
+    sessions: [
+      { key: keyA, status: 'unknown', pending: [], unread: true, lastEventAtMs: 100 },
+      { key: keyB, turnId: 't1', status: 'ended', pending: [], unread: true, lastEventAtMs: 250 },
+    ],
+    notifications: [
+      {
+        id: 'n-a-new',
+        key: keyA,
+        turnId: 'execution-2',
+        kind: { type: 'turn_ended', outcome: 'completed' },
+        summary: '最新一轮完成',
+        occurredAtMs: 500,
+        read: false,
+      },
+      {
+        id: 'n-a-old',
+        key: keyA,
+        turnId: 'execution-1',
+        kind: { type: 'turn_ended', outcome: 'completed' },
+        summary: '旧一轮完成',
+        occurredAtMs: 150,
+        read: false,
+      },
+      {
+        id: 'n-b',
+        key: keyB,
+        turnId: 't1',
+        kind: { type: 'turn_ended', outcome: 'completed' },
+        summary: '其他会话完成',
+        occurredAtMs: 250,
+        read: false,
+      },
+    ],
+  };
+
+  const result = presentation(snap, []);
+  expect(result.reminders).toHaveLength(2);
+  expect(result.reminders[0].key.sessionId).toBe('s-multi');
+  expect(result.reminders[0].detail).toContain('最新一轮完成');
+  expect(result.reminders[0].lastEventAtMs).toBe(500);
+});
