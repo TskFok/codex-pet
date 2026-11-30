@@ -1,5 +1,5 @@
 import type { InteractionEffect } from '../animation/effects';
-import type { PetSnapshot, PetSoundCue } from '../types';
+import type { EdgeSide, PetSnapshot, PetSoundCue } from '../types';
 import { PET_STAGE_HEIGHT, PET_STAGE_WIDTH, PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH } from './pet';
 import { isSubagentSession } from './reminder';
 
@@ -122,6 +122,16 @@ const DIZZY_LINES = [
 const DRAG_LINES = [
   '换个舒服的新位置待着~',
   '新视野不错，这里很稳！',
+];
+
+const EDGE_DROP_LINES = [
+  '偷偷躲在屏幕边边观察你~',
+  '只探半个小脑袋，应该不会被发现吧…',
+];
+
+const EDGE_CLICK_LINES = [
+  '呜哇，被发现啦！拖我一下或者双击我就出来哦~',
+  '嘘——我只是偷偷瞄一眼！',
 ];
 
 const SHOWCASE_SEQUENCE: Array<{ state: string; label: string; durationMs?: number }> = [
@@ -430,7 +440,37 @@ export class PetInteractionController {
     };
   }
 
-  handleDragEnd(nowMs: number, context: InteractionContext): InteractionOutcome | undefined {
+  handleEdgeClick(event: PetClickEvent, nowMs: number, context: InteractionContext): InteractionOutcome {
+    this.recordInteraction(1, 0);
+    return {
+      effect: { x: event.x, y: event.y, kind: 'sparkle', bounce: 0, count: 3 },
+      sound: 'poke_body',
+      bubble: this.makeBubble(
+        context.petName,
+        this.pickLine('edge-click', EDGE_CLICK_LINES),
+        [],
+        nowMs + 3500,
+      ),
+    };
+  }
+
+  handleEdgeUndock(nowMs: number, context: InteractionContext): InteractionOutcome {
+    this.recordInteraction(1, 0);
+    return {
+      effect: { x: 0.5, y: 0.72, kind: 'heart', bounce: 0, count: 4 },
+      sound: 'double_click',
+      bubble: this.makeBubble(context.petName, '嘿咻，我出来啦！', [], nowMs + QUIP_DURATION_MS),
+    };
+  }
+
+  handleDragEnd(nowMs: number, context: InteractionContext, edge?: EdgeSide | null): InteractionOutcome | undefined {
+    if (edge) {
+      return {
+        effect: { x: edge === 'left' ? 0.08 : 0.92, y: 0.72, kind: 'sparkle', bounce: 0, count: 3 },
+        sound: 'drag_drop',
+        bubble: this.makeBubble(context.petName, this.pickLine('edge-drop', EDGE_DROP_LINES), [], nowMs + QUIP_DURATION_MS),
+      };
+    }
     if (nowMs - this.lastDragReactAtMs < DRAG_REACT_COOLDOWN_MS) return undefined;
     this.lastDragReactAtMs = nowMs;
     return {

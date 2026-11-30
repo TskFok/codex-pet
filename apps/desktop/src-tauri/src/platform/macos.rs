@@ -1,5 +1,6 @@
 use crate::placement::{
-    DesktopContext, HEIGHT, WIDTH, WindowPlacement, WorkArea, clamp_placement, desktop_context_for,
+    DesktopContext, EdgeSide, HEIGHT, WIDTH, WindowPlacement, WorkArea, desktop_context_for,
+    docked_placement,
 };
 use crate::windows::{
     AlphaMask, BubbleHit, BubbleInput, PointerButtons, PointerPosition, PointerSample,
@@ -100,15 +101,18 @@ define_class!(
                 if std::env::var_os("PET_DIAGNOSTICS_DIR").is_some() {
                     eprintln!("桌宠原生按下：{},{}", point.x, point.y);
                 }
-                window.performWindowDragWithEvent(event);
+                super::macos_power::with_native_drag(origin_before, || {
+                    window.performWindowDragWithEvent(event);
+                });
                 let origin_after = window.frame().origin;
                 let dx = origin_after.x - origin_before.x;
                 let dy = origin_after.y - origin_before.y;
-                if dx.hypot(dy) >= 3.0 {
+                if super::macos_power::take_pending_move() || dx.hypot(dy) >= 3.0 {
+                    let edge = super::finish_drag(&self.ivars().app);
                     let _ = self.ivars().app.emit_to(
                         "pet",
                         "pet:drag-end",
-                        serde_json::json!({ "dx": dx, "dy": dy }),
+                        serde_json::json!({ "dx": dx, "dy": dy, "edge": edge }),
                     );
                 } else if !in_backdrop && bounds.width > 0.0 && bounds.height > 0.0 {
                     let _ = self.ivars().app.emit_to(
@@ -454,7 +458,10 @@ fn area(screen: &NSScreen) -> WorkArea {
     }
 }
 
-pub(super) fn position(saved: Option<WindowPlacement>) -> tauri::Result<Option<WindowPlacement>> {
+pub(super) fn position(
+    saved: WindowPlacement,
+    edge: Option<EdgeSide>,
+) -> tauri::Result<Option<WindowPlacement>> {
     let mtm =
         MainThreadMarker::new().ok_or_else(|| std::io::Error::other("桌宠位置必须在主线程恢复"))?;
     let Some((proxy, renderer)) = PROXY.with(|s| {
@@ -469,21 +476,13 @@ pub(super) fn position(saved: Option<WindowPlacement>) -> tauri::Result<Option<W
         .map(|screen| area(&screen))
         .collect();
     let current = proxy.frame();
-    let requested = match saved {
-        Some(p) => p,
-        None => {
-            let Some(screen) = proxy.screen() else {
-                return Ok(None);
-            };
-            let area = area(&screen);
-            area.capture(
-                current.origin.x * area.scale_factor,
-                -(current.origin.y + current.size.height) * area.scale_factor,
-                current.size.width / WIDTH,
-            )
-        }
+    let Some(ctx) = desktop_context_for(saved, &areas) else {
+        return Ok(None);
     };
-    let fit = clamp_placement(requested, &areas);
+    let fit = match edge {
+        Some(side) => docked_placement(ctx, side),
+        None => ctx.placement,
+    };
     if let Some(area) = areas
         .iter()
         .find(|a| a.usable() && Some(&a.id) == fit.monitor_id.as_ref())
@@ -508,15 +507,16 @@ pub(super) fn position(saved: Option<WindowPlacement>) -> tauri::Result<Option<W
 }
 
 pub(super) fn desktop_context() -> tauri::Result<Option<DesktopContext>> {
-    let mtm = MainThreadMarker::new()
+    Ok(capture_placement()?
+        .and_then(|(position, area)| desktop_context_for(position, &[area])))
+}
+
+pub(super) fn capture_placement() -> tauri::Result<Option<(WindowPlacement, WorkArea)>> {
+    MainThreadMarker::new()
         .ok_or_else(|| std::io::Error::other("查询桌面工作区必须在主线程"))?;
     let Some(proxy) = PROXY.with(|s| s.borrow().as_ref().map(|p| p.proxy.clone())) else {
         return Ok(None);
     };
-    let areas: Vec<_> = NSScreen::screens(mtm)
-        .iter()
-        .map(|screen| area(&screen))
-        .collect();
     let current = proxy.frame();
     let Some(screen) = proxy.screen() else {
         return Ok(None);
@@ -527,5 +527,5 @@ pub(super) fn desktop_context() -> tauri::Result<Option<DesktopContext>> {
         -(current.origin.y + current.size.height) * current_area.scale_factor,
         current.size.width / WIDTH,
     );
-    Ok(desktop_context_for(placement, &areas))
+    Ok(Some((placement, current_area)))
 }

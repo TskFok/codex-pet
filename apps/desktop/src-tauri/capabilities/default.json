@@ -22,6 +22,8 @@
     "allow-copy-session-id",
     "allow-get-settings",
     "allow-get-playback",
+    "allow-get-edge-state",
+    "allow-undock-pet-edge",
     "allow-get-pet-asset",
     "allow-play-alert",
     "allow-play-pet-sound",

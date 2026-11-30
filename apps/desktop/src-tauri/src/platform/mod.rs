@@ -10,8 +10,31 @@ mod windows_power;
 mod playback;
 pub(crate) use playback::{Playback, PlaybackSignal};
 
+use crate::placement::{EdgePeekState, EdgeSide, PlacementState, WindowPlacement};
 use std::fmt;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use tauri::Emitter;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+#[derive(Default)]
+pub(crate) struct EdgeRuntime(std::sync::Mutex<EdgePeekState>);
+
+pub(crate) fn edge_state(app: &tauri::AppHandle) -> EdgePeekState {
+    *app.state::<EdgeRuntime>().0.lock().unwrap()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn set_edge_state(app: &tauri::AppHandle, side: Option<EdgeSide>, dragging: bool) {
+    let next = EdgePeekState { side, dragging };
+    let changed = {
+        let state = app.state::<EdgeRuntime>();
+        let mut current = state.0.lock().unwrap();
+        std::mem::replace(&mut *current, next) != next
+    };
+    if changed {
+        let _ = app.emit_to("pet", "pet:edge-state", next);
+    }
+}
 
 #[derive(Debug)]
 pub struct PlatformError(tauri::Error);
@@ -193,7 +216,7 @@ fn start_pointer_sampling(app: &tauri::AppHandle) {
 
 pub(crate) fn flush_placement(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
-    if macos_power::take_pending_move() {
+    if !macos_power::drag_active() && macos_power::take_pending_move() {
         finish_drag(app);
     }
     if let Some(state) = app.try_state::<crate::placement::PlacementState>() {
@@ -202,24 +225,61 @@ pub(crate) fn flush_placement(app: &tauri::AppHandle) {
 }
 
 pub(crate) fn restore_placement(app: &tauri::AppHandle) -> tauri::Result<()> {
-    let saved = app.state::<crate::placement::PlacementState>().current();
-    apply_placement(app, saved)
+    let (saved, side) = app.state::<PlacementState>().dock();
+    place_pet(app, saved, side)
 }
 
 pub(crate) fn apply_placement(
     app: &tauri::AppHandle,
-    saved: crate::placement::WindowPlacement,
+    saved: WindowPlacement,
 ) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
-    let position = macos::position(Some(saved))?;
-    #[cfg(target_os = "windows")]
-    let position = windows::position(app, Some(saved))?;
+    let (previous, side) = app.state::<PlacementState>().dock();
+    let side = side.filter(|_| previous.x == saved.x && previous.monitor_id == saved.monitor_id);
+    place_pet(app, saved, side)
+}
+
+fn place_pet(
+    app: &tauri::AppHandle,
+    saved: WindowPlacement,
+    side: Option<EdgeSide>,
+) -> tauri::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    if let Some(position) = position {
-        app.state::<crate::placement::PlacementState>()
-            .remember(position);
+    if let Some(position) = move_pet(app, saved, side)? {
+        app.state::<PlacementState>().remember(position, side);
+        set_edge_state(app, side, false);
     }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = (app, saved, side);
     Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn move_pet(
+    _app: &tauri::AppHandle,
+    saved: WindowPlacement,
+    side: Option<EdgeSide>,
+) -> tauri::Result<Option<WindowPlacement>> {
+    #[cfg(target_os = "macos")]
+    return macos::position(saved, side);
+    #[cfg(target_os = "windows")]
+    return windows_power::with_programmatic_move(|| windows::position(_app, saved, side));
+}
+
+pub(crate) fn undock_pet_edge(app: &tauri::AppHandle) -> tauri::Result<bool> {
+    let state = edge_state(app);
+    let Some(side) = state.side.filter(|_| !state.dragging) else {
+        return Ok(false);
+    };
+    #[cfg(target_os = "macos")]
+    let ctx = macos::desktop_context()?;
+    #[cfg(target_os = "windows")]
+    let ctx = windows::desktop_context(app)?;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let ctx = None;
+    let ctx = ctx.ok_or_else(|| std::io::Error::other("暂时无法获取桌宠所在的工作区"))?;
+    crate::autonomy::interrupt_user_activity(app);
+    place_pet(app, crate::placement::undocked_placement(ctx, side), None)?;
+    Ok(edge_state(app).side.is_none())
 }
 
 /// 查询当前显示器工作区和桌宠逻辑坐标，供自主活动规划使用。
@@ -272,46 +332,27 @@ pub(crate) async fn desktop_context(
 /// 移动结束时以 `persist = true` 写入最终位置。
 pub(crate) async fn step_placement(
     app: &tauri::AppHandle,
-    target: crate::placement::WindowPlacement,
+    target: WindowPlacement,
     persist: bool,
-) -> Option<crate::placement::WindowPlacement> {
-    #[cfg(target_os = "macos")]
+    activity_generation: u64,
+) -> Option<WindowPlacement> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let app_handle = app.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         if app
             .run_on_main_thread(move || {
-                let moved = macos::position(Some(target)).ok().flatten();
-                if persist
-                    && let Some(ref pos) = moved
-                    && let Some(state) = app_handle.try_state::<crate::placement::PlacementState>()
+                let edge = edge_state(&app_handle);
+                if tx.is_closed()
+                    || edge.dragging
+                    || edge.side.is_some()
+                    || !crate::autonomy::is_current_activity(&app_handle, activity_generation)
                 {
-                    state.remember(pos.clone());
+                    return;
                 }
-                let _ = tx.send(moved);
-            })
-            .is_err()
-        {
-            return None;
-        }
-        tokio::time::timeout(std::time::Duration::from_millis(500), rx)
-            .await
-            .ok()
-            .and_then(|res| res.ok())
-            .flatten()
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let app_handle = app.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        if app
-            .run_on_main_thread(move || {
-                let moved = windows::position(&app_handle, Some(target)).ok().flatten();
-                if persist
-                    && let Some(ref pos) = moved
-                    && let Some(state) = app_handle.try_state::<crate::placement::PlacementState>()
-                {
-                    state.remember(pos.clone());
+                let moved = move_pet(&app_handle, target, None).ok().flatten();
+                if persist && let Some(ref pos) = moved {
+                    app_handle.state::<PlacementState>().remember(pos.clone(), None);
                 }
                 let _ = tx.send(moved);
             })
@@ -327,24 +368,47 @@ pub(crate) async fn step_placement(
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = (app, target, persist);
+        let _ = (app, target, persist, activity_generation);
         None
     }
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(super) fn finish_drag(app: &tauri::AppHandle) {
+fn capture_drag(
+    _app: &tauri::AppHandle,
+) -> tauri::Result<Option<(WindowPlacement, crate::placement::WorkArea)>> {
     #[cfg(target_os = "macos")]
-    let result = macos::position(None);
+    return macos::capture_placement();
     #[cfg(target_os = "windows")]
-    let result = windows::position(app, None);
-    match result {
-        Ok(Some(position)) => app
-            .state::<crate::placement::PlacementState>()
-            .remember(position),
-        Err(error) => eprintln!("桌宠位置更新失败：{error}"),
-        _ => {}
+    return windows::capture_placement(_app);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn preview_drag(app: &tauri::AppHandle) {
+    let side = capture_drag(app)
+        .ok()
+        .flatten()
+        .and_then(|(raw, area)| crate::placement::snap_edge_placement(raw, &area))
+        .map(|(side, _)| side);
+    set_edge_state(app, side, true);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn finish_drag(app: &tauri::AppHandle) -> Option<EdgeSide> {
+    let result = (|| {
+        if let Some((raw, area)) = capture_drag(app)? {
+            let (side, target) = crate::placement::snap_edge_placement(raw.clone(), &area)
+                .map_or((None, raw), |(side, target)| (Some(side), target));
+            place_pet(app, target, side)?;
+        }
+        Ok::<(), tauri::Error>(())
+    })();
+    if let Err(error) = result {
+        eprintln!("桌宠位置更新失败：{error}");
     }
+    let (_, side) = app.state::<PlacementState>().dock();
+    set_edge_state(app, side, false);
+    side
 }
 
 pub(crate) fn update_hit_region(

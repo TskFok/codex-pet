@@ -6,6 +6,20 @@ use std::{fs::OpenOptions, io::Read};
 pub const WIDTH: f64 = 240.;
 pub const HEIGHT: f64 = 440.;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeSide {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgePeekState {
+    pub side: Option<EdgeSide>,
+    pub dragging: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowPlacement {
@@ -109,12 +123,69 @@ pub fn desktop_context_for(
     })
 }
 
+fn edge_threshold(ctx: &DesktopContext) -> f64 {
+    (24. * ctx.placement.scale).max(16.).min(ctx.max_x / 3.)
+}
+
+/// 先根据未裁剪的横坐标判定吸附，再用工作区内的位置对齐窗口。
+pub fn snap_edge_placement(
+    raw: WindowPlacement,
+    area: &WorkArea,
+) -> Option<(EdgeSide, WindowPlacement)> {
+    if raw.monitor_id.as_ref() != Some(&area.id) || !raw.x.is_finite() {
+        return None;
+    }
+    let x = raw.x;
+    let ctx = desktop_context_for(raw, std::slice::from_ref(area))?;
+    if ctx.max_x <= 0. {
+        return None;
+    }
+    let threshold = edge_threshold(&ctx);
+    let side = if x <= threshold {
+        EdgeSide::Left
+    } else if x >= ctx.max_x - threshold {
+        EdgeSide::Right
+    } else {
+        return None;
+    };
+    Some((side, docked_placement(ctx, side)))
+}
+
+pub(crate) fn docked_placement(mut ctx: DesktopContext, side: EdgeSide) -> WindowPlacement {
+    ctx.placement.x = match side {
+        EdgeSide::Left => 0.,
+        EdgeSide::Right => ctx.max_x,
+    };
+    ctx.placement
+}
+
+pub(crate) fn undocked_placement(mut ctx: DesktopContext, side: EdgeSide) -> WindowPlacement {
+    let offset = (edge_threshold(&ctx) + 40. * ctx.placement.scale).min(ctx.max_x / 2.);
+    ctx.placement.x = match side {
+        EdgeSide::Left => offset,
+        EdgeSide::Right => ctx.max_x - offset,
+    };
+    ctx.placement
+}
+
+#[derive(Default, Serialize, Deserialize, PartialEq)]
+pub(crate) struct SavedPlacement {
+    #[serde(flatten)]
+    pub position: WindowPlacement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<EdgeSide>,
+}
+
 pub(crate) fn load(paths: &AppPaths) -> Result<WindowPlacement, StorageError> {
+    Ok(load_saved(paths)?.position)
+}
+
+pub(crate) fn load_saved(paths: &AppPaths) -> Result<SavedPlacement, StorageError> {
     paths.prepare_root()?;
     let path = paths.root.join("placement.json");
     let file = match paths::open_regular(&path, OpenOptions::new().read(true)) {
         Err(StorageError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(WindowPlacement::default());
+            return Ok(SavedPlacement::default());
         }
         result => result?,
     };
@@ -126,7 +197,7 @@ pub(crate) fn load(paths: &AppPaths) -> Result<WindowPlacement, StorageError> {
     serde_json::from_slice(&data).map_err(|_| StorageError::InvalidData("窗口位置无效"))
 }
 
-pub(crate) fn save(paths: &AppPaths, value: &WindowPlacement) -> Result<(), StorageError> {
+fn save(paths: &AppPaths, value: &SavedPlacement) -> Result<(), StorageError> {
     paths.prepare_root()?;
     let data = serde_json::to_vec(value).map_err(|_| StorageError::InvalidData("窗口位置无效"))?;
     paths::atomic_write(&paths.root.join("placement.json"), ".placement-", &data)?;
@@ -134,32 +205,36 @@ pub(crate) fn save(paths: &AppPaths, value: &WindowPlacement) -> Result<(), Stor
 }
 
 struct StoredPlacement {
-    current: WindowPlacement,
+    current: SavedPlacement,
     dirty: bool,
 }
 pub(crate) struct PlacementState(std::sync::Mutex<StoredPlacement>);
 
-fn persist(value: &WindowPlacement) -> Result<(), StorageError> {
+fn persist(value: &SavedPlacement) -> Result<(), StorageError> {
     crate::notification_paths().and_then(|paths| save(&paths, value))
 }
 
 impl PlacementState {
-    pub fn new(value: WindowPlacement) -> Self {
+    pub fn new(value: SavedPlacement) -> Self {
         Self(std::sync::Mutex::new(StoredPlacement {
             current: value,
             dirty: false,
         }))
     }
     pub fn current(&self) -> WindowPlacement {
-        self.0.lock().unwrap().current.clone()
+        self.0.lock().unwrap().current.position.clone()
     }
-    pub fn remember(&self, value: WindowPlacement) {
-        self.remember_with(value, persist);
+    pub fn dock(&self) -> (WindowPlacement, Option<EdgeSide>) {
+        let state = self.0.lock().unwrap();
+        (state.current.position.clone(), state.current.edge)
+    }
+    pub fn remember(&self, position: WindowPlacement, edge: Option<EdgeSide>) {
+        self.remember_with(SavedPlacement { position, edge }, persist);
     }
     fn remember_with(
         &self,
-        value: WindowPlacement,
-        write: impl FnOnce(&WindowPlacement) -> Result<(), StorageError>,
+        value: SavedPlacement,
+        write: impl FnOnce(&SavedPlacement) -> Result<(), StorageError>,
     ) {
         let mut placement = self.0.lock().unwrap();
         if placement.current != value {
@@ -174,7 +249,7 @@ impl PlacementState {
 }
 
 impl StoredPlacement {
-    fn flush(&mut self, write: impl FnOnce(&WindowPlacement) -> Result<(), StorageError>) {
+    fn flush(&mut self, write: impl FnOnce(&SavedPlacement) -> Result<(), StorageError>) {
         if self.dirty {
             match write(&self.current) {
                 Ok(()) => self.dirty = false,
@@ -193,18 +268,41 @@ mod persistence_tests {
         let temp = tempfile::tempdir().unwrap();
         let paths = AppPaths::under(&temp.path().canonicalize().unwrap().join("app"));
         paths.prepare_root().unwrap();
-        let state = PlacementState::new(WindowPlacement::default());
+        let state = PlacementState::new(SavedPlacement::default());
         let target = WindowPlacement {
             x: 85.,
             ..WindowPlacement::default()
         };
         let path = paths.root.join("placement.json");
         std::fs::create_dir(&path).unwrap();
-        let write = |value: &WindowPlacement| save(&paths, value);
-        state.remember_with(target.clone(), write);
+        let write = |value: &SavedPlacement| save(&paths, value);
+        let saved = || SavedPlacement { position: target.clone(), edge: Some(EdgeSide::Left) };
+        state.remember_with(saved(), write);
         assert_eq!(state.current(), target);
         std::fs::remove_dir(&path).unwrap();
-        state.remember_with(target.clone(), write);
+        state.remember_with(saved(), write);
         assert_eq!(load(&paths).unwrap(), target);
+        assert_eq!(load_saved(&paths).unwrap().edge, Some(EdgeSide::Left));
+    }
+
+    #[test]
+    fn reads_legacy_placements_and_undocks_beyond_the_snap_zone() {
+        let saved: SavedPlacement = serde_json::from_str(
+            r#"{"x":0,"y":120,"scale":1,"monitorId":"display"}"#,
+        ).unwrap();
+        assert_eq!(saved.position.x, 0.);
+        assert_eq!(saved.edge, None);
+
+        for width in [242., 1920.] {
+            let area = WorkArea {
+                id: "display".into(), x: 0., y: 0., width, height: 1000., scale_factor: 1.,
+            };
+            for side in [EdgeSide::Left, EdgeSide::Right] {
+                let ctx = desktop_context_for(saved.position.clone(), std::slice::from_ref(&area)).unwrap();
+                let restored = docked_placement(ctx.clone(), side);
+                assert_eq!(snap_edge_placement(restored, &area).unwrap().0, side);
+                assert!(snap_edge_placement(undocked_placement(ctx, side), &area).is_none());
+            }
+        }
     }
 }

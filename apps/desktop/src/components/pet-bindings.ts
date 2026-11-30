@@ -3,9 +3,12 @@ import { api, observeSnapshot } from '../api';
 import { builtinPets, defaultPet } from '../assets/builtin-pets';
 import type { AlphaMask } from '../animation/hit-mask';
 import type {
+  EdgePeekState,
   FrameRect,
+  IdleActionId,
   NotificationRecord,
   PetActivityEvent,
+  PetDragEndEvent,
   PetPointerEvent,
   PetSnapshot,
   PetSoundCue,
@@ -13,6 +16,7 @@ import type {
   Settings,
 } from '../types';
 import type { mountPet } from './pet';
+import { IdleMurmurController } from './idle-murmurs';
 import { createNavigation } from './navigation';
 import { keyId } from './notifications';
 import {
@@ -190,6 +194,7 @@ export function bindReminder(
     stopped = false;
   const stops: (() => void)[] = [];
   const interactions = new PetInteractionController();
+  const idleMurmurs = new IdleMurmurController();
   let interactionQueue: InteractionStep[] = [];
   let interactionStep: { state: string; timed: boolean } | undefined;
   let interactionStepTimer: ReturnType<typeof setTimeout> | undefined;
@@ -199,6 +204,21 @@ export function bindReminder(
   let desiredState = 'idle';
   let mouseTaskBlocked = false;
   let idleChoreographyEnabled: boolean | undefined;
+  let edgeState: EdgePeekState = { side: null, dragging: false };
+  let edgeRevision = 0;
+  let undocking = false;
+
+  function applyEdgeState(next: EdgePeekState) {
+    if (stopped || validationState) return;
+    const entered = next.side !== null && edgeState.side === null;
+    edgeState = next;
+    const now = performance.now();
+    pet.renderer.setEdgePeek?.(next, now);
+    if (entered && (autonomousActivity || interactionStep)) {
+      clearAutonomousActivity();
+      restoreAfterInteraction(now);
+    }
+  }
 
   function mouseAllowed() {
     return !stopped && !validationState && !autonomousActivity &&
@@ -326,6 +346,10 @@ export function bindReminder(
     return settings?.notifySubagents ?? true;
   }
 
+  function isAutonomyActive(): boolean {
+    return Boolean(settings?.deepseekApiKeyConfigured && (settings?.deepseekEnabled ?? true));
+  }
+
   function hasUrgentAttention(): boolean {
     const allowSubagents = notifySubagentsEnabled();
     return Boolean(
@@ -410,19 +434,31 @@ export function bindReminder(
       scheduleEphemeralExpiry(created, delayMs);
       trimEphemeralBubbles();
     }
+    idleMurmurs.noteExternalSpeech(nowMs, isAutonomyActive());
     renderStack(true);
   }
 
-  function pushActivityBubble(event: PetActivityEvent, nowMs: number) {
+  function pushActivityBubble(
+    event: PetActivityEvent,
+    nowMs: number,
+    options?: { fromExternal?: boolean },
+  ) {
     if (!event.thought) return;
+    if (options?.fromExternal !== false) {
+      idleMurmurs.noteExternalSpeech(nowMs, isAutonomyActive());
+    }
     const bubbleId = `pet-activity:${event.id}`;
     const durationMs = Math.max(1200, Math.min(8000, event.thoughtDurationMs ?? 3600));
-    const existingIndex = ephemeralBubbles.findIndex((entry) => entry.id === bubbleId);
+    let existingIndex = ephemeralBubbles.findIndex((entry) => entry.id === bubbleId);
+    if (existingIndex === -1) {
+      existingIndex = ephemeralBubbles.findIndex((entry) => entry.kind === 'activity');
+    }
     if (existingIndex >= 0) {
       const previous = ephemeralBubbles[existingIndex];
       clearEphemeralTimer(previous);
       const updated: EphemeralBubble = {
         ...previous,
+        id: bubbleId,
         title: petName,
         detail: event.thought,
         createdAtMs: nowMs,
@@ -534,6 +570,21 @@ export function bindReminder(
     }
     const now = performance.now();
     pet.renderer.interruptIdleAction?.(now);
+    if (edgeState.side) {
+      if (edgeState.dragging || undocking) return;
+      if ((event.clickCount ?? 1) >= 2) {
+        undocking = true;
+        void api.undockPetEdge().then((moved) => {
+          if (!moved || stopped || edgeState.dragging) return;
+          const time = performance.now();
+          applyInteraction(interactions.handleEdgeUndock(time, { petName }), time, { fromClick: true });
+        }).catch(console.error).finally(() => { undocking = false; });
+      } else {
+        pet.renderer.triggerEdgePeekStartle?.(now);
+        applyInteraction(interactions.handleEdgeClick(event, now, { petName }), now, { fromClick: true });
+      }
+      return;
+    }
     const wasAutonomous = Boolean(autonomousActivity);
     if (wasAutonomous) {
       clearAutonomousActivity();
@@ -553,16 +604,20 @@ export function bindReminder(
   }
 
   function handlePointer(event: PetPointerEvent) {
-    if (!mouseAllowed() || interactionStep) return;
-    const zone = event.hoveringPet && !event.hoveringBubble ? classifyHitZone(event.x, event.y) : undefined;
+    if (stopped || (!edgeState.side && (!mouseAllowed() || interactionStep))) return;
+    const zone = !edgeState.side && event.hoveringPet && !event.hoveringBubble ? classifyHitZone(event.x, event.y) : undefined;
     const sound = pet.renderer.handlePointer?.(event, zone, performance.now());
     if (sound && (settings?.interactionSound ?? true)) {
       void Promise.resolve(api.playPetSound(sound)).catch(console.error);
     }
   }
 
-  function handleDragEnd() {
+  function handleDragEnd(event: PetDragEndEvent | undefined) {
     if (stopped) return;
+    if (event?.edge !== undefined && (edgeState.side !== event.edge || edgeState.dragging)) {
+      edgeRevision++;
+      applyEdgeState({ side: event.edge, dragging: false });
+    }
     const now = performance.now();
     pet.renderer.interruptIdleAction?.(now);
     const wasAutonomous = Boolean(autonomousActivity);
@@ -573,7 +628,7 @@ export function bindReminder(
         petName,
         snapshot,
         notifySubagents: notifySubagentsEnabled(),
-      }),
+      }, event?.edge),
       now,
     );
     if (wasAutonomous && !interactionStep) restoreAfterInteraction(now);
@@ -596,7 +651,25 @@ export function bindReminder(
       }
       return;
     }
-    if (interactionStep || hasUrgentAttention() || activeAnimation || (event.idleAction && desiredState !== 'idle')) return;
+    if (
+      edgeState.side || edgeState.dragging || interactionStep || hasUrgentAttention() ||
+      activeAnimation || (event.idleAction && desiredState !== 'idle')
+    ) return;
+    // 休息间隔中的纯碎碎念不抢占鼠标视线追踪与待机动作编排。
+    if (event.phase === 'update' && !event.state && !event.idleAction && !autonomousActivity) {
+      if (event.effect) {
+        pet.renderer.triggerInteractionEffect?.(event.effect, now);
+      }
+      if (event.thought) {
+        pushActivityBubble(event, now);
+      }
+      const ambientCue = ambientCueForActivity(event);
+      if (ambientCue && soundedActivityId !== event.id && (settings?.ambientSound ?? true)) {
+        soundedActivityId = event.id;
+        void Promise.resolve(api.playPetSound(ambientCue)).catch(console.error);
+      }
+      return;
+    }
     if (autonomousActivity && autonomousActivity.id !== event.id) {
       if (autonomousActivity.idleAction) pet.renderer.interruptIdleAction?.(now);
       clearAutonomousActivity();
@@ -1184,6 +1257,7 @@ export function bindReminder(
     if (!snapshot) return;
     const result = presentation(snapshot, settings?.mutedSources, notifySubagentsEnabled());
     const now = performance.now();
+    if (!validationState) pet.renderer.setEdgePeekUrgent?.(hasUrgentAttention(), now);
     const taskKey = JSON.stringify([result.state, result.animationKey ?? '', result.reminderId ?? '']);
     const taskChanged = taskKey !== lastTaskKey;
     lastTaskKey = taskKey;
@@ -1338,10 +1412,22 @@ export function bindReminder(
   );
   if (!validationState) {
     subscribe(listen<PetPointerEvent>('pet:pointer', (event) => handlePointer(event.payload)));
+    subscribe(listen<EdgePeekState>('pet:edge-state', (event) => {
+      edgeRevision++;
+      applyEdgeState(event.payload);
+    }).then((stop) => {
+      const revision = edgeRevision;
+      if (!stopped) {
+        void api.getEdgeState().then((state) => {
+          if (revision === edgeRevision) applyEdgeState(state);
+        }).catch(console.error);
+      }
+      return stop;
+    }));
   }
   subscribe(
-    listen('pet:drag-end', () => {
-      handleDragEnd();
+    listen<PetDragEndEvent>('pet:drag-end', (event) => {
+      handleDragEnd(event.payload);
     }),
   );
   subscribe(
@@ -1380,6 +1466,37 @@ export function bindReminder(
     click(event: PetClickEvent) {
       handlePetClick(event);
     },
+    idleActionStarted(actionId: IdleActionId, timestamp: number) {
+      if (
+        stopped ||
+        validationState ||
+        interactionStep ||
+        autonomousActivity ||
+        activeAnimation ||
+        hasUrgentAttention() ||
+        desiredState !== 'idle'
+      ) {
+        return;
+      }
+      const murmur = idleMurmurs.trySpeak(actionId, selectedPet, timestamp, {
+        autonomyActive: isAutonomyActive(),
+        hasVisibleEphemeral: ephemeralBubbles.length > 0,
+      });
+      if (!murmur) return;
+      pushActivityBubble(
+        {
+          id: 'idle-murmur',
+          phase: 'update',
+          thought: murmur.text,
+          thoughtDurationMs: murmur.durationMs,
+        },
+        timestamp,
+        { fromExternal: false },
+      );
+      if (settings?.ambientSound ?? true) {
+        void Promise.resolve(api.playPetSound('ambient_murmur')).catch(console.error);
+      }
+    },
     animationEnded(state: string, timestamp: number) {
       if (stopped || validationState) return;
       if (interactionStep && !interactionStep.timed && interactionStep.state === state) {
@@ -1415,6 +1532,7 @@ export function bindReminder(
       clearAllEphemeralBubbles();
       clearInteractionAnimation();
       clearAutonomousActivity();
+      idleMurmurs.reset();
       pet.renderer.interruptIdleAction?.(now);
       syncIdleChoreography(now);
       observer.disconnect();

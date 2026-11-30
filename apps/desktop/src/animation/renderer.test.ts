@@ -494,6 +494,76 @@ it('全局指针接管待机方向并复用姿态遮罩，回正后恢复待机�
   expect(renderer.getActiveIdleAction()).toBeDefined();
 });
 
+it('边缘热区随平滑姿态横移、裁切和回中，稳定姿态沿用缓存', async () => {
+  const { frame } = browser();
+  const onPose = vi.fn();
+  const onIdleActionStart = vi.fn();
+  const drawImage = vi.fn();
+  const getImageData = vi.fn((x: number, y: number, width: number, height: number) => {
+    const [, , , , , left, top, spriteWidth, spriteHeight] = drawImage.mock.lastCall!;
+    const alpha = new Uint8ClampedArray(width * height * 4);
+    for (let row = 0; row < height; row++) {
+      if (y + row < top || y + row >= top + spriteHeight) continue;
+      for (let col = 0; col < width; col++) {
+        if (x + col >= left && x + col < left + spriteWidth) alpha[(row * width + col) * 4 + 3] = 255;
+      }
+    }
+    return { data: alpha };
+  });
+  const context = { clearRect: vi.fn(), drawImage, getImageData };
+  const canvas = { width: 240, height: 440, getContext: () => context } as unknown as HTMLCanvasElement;
+  const renderer = new PetRenderer({
+    resolveAtlasUrl: (atlas) => atlas.path, onPose, onIdleActionStart,
+    viewport: () => ({ x: 40, y: 260, width: 160, height: 180 }),
+  });
+  await renderer.mount(canvas, {
+    ...manifest, animations: { idle: { loopStart: 0, frames: [manifest.animations.idle.frames[0]] } },
+  });
+  renderer.setVisible(true, 0);
+  frame(0);
+  const centered = onPose.mock.lastCall?.[0];
+  expect(centered.runs[0]).toEqual([270, 40, 200]);
+
+  renderer.setEdgePeek({ side: 'left', dragging: true }, 20);
+  frame(100);
+  frame(260);
+  const left = onPose.mock.lastCall?.[0];
+  expect(left.runs[0][1]).toBe(0);
+  expect(left.runs[0][2]).toBeLessThan(80);
+  const reads = getImageData.mock.calls.length;
+  [310, 360, 4000, 8000].forEach(frame);
+  expect(getImageData).toHaveBeenCalledTimes(reads);
+  expect(onIdleActionStart).not.toHaveBeenCalled();
+
+  renderer.setEdgePeek({ side: null, dragging: false }, 8010);
+  frame(8100);
+  const exiting = onPose.mock.lastCall?.[0];
+  expect(exiting.runs[0][1]).toBeGreaterThan(0);
+  expect(exiting.runs[0][1]).toBeLessThan(40);
+  frame(8250);
+  expect(onPose.mock.lastCall?.[0]).toBe(centered);
+
+  renderer.setEdgePeek({ side: 'right', dragging: true }, 8300);
+  frame(8550);
+  expect(onPose.mock.lastCall?.[0].runs[0][1]).toBeGreaterThan(160);
+  expect(onPose.mock.lastCall?.[0].runs[0][2]).toBe(240);
+});
+
+it('靠左探头时用偏移后的眼睛位置看向鼠标', async () => {
+  const { canvas, frame } = browser();
+  const onDraw = vi.fn();
+  const lookDirections = Array.from({ length: 16 }, (_, i) => ({ x: 30 + i * 10, y: 0, width: 10, height: 10 }));
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onDraw });
+  await renderer.mount(canvas().node, { ...manifest, lookDirections });
+  renderer.setVisible(true, 0);
+  renderer.setEdgePeek({ side: 'left', dragging: false }, 0);
+  frame(250);
+  // 鼠标在窗口中心以左，但在贴左边缘的眼睛右侧。
+  renderer.handlePointer({ x: 0.2, y: 0.28, dx: -30, dy: 0, hoveringPet: true, hoveringBubble: false, pressed: false }, undefined, 260);
+  frame(300);
+  expect(onDraw.mock.lastCall?.[2].rect).toBe(lookDirections[4]);
+});
+
 it('优先播放任务和自主活动，宠物点击只在短暂交互结束后补上朝向', async () => {
   const { canvas, frame } = browser();
   const lookDirections = Array.from({ length: 16 }, (_, i) => ({ x: 30 + i * 10, y: 0, width: 10, height: 10 }));
@@ -547,4 +617,28 @@ it('静态帧忽略指针事件和点击位置', async () => {
   renderer.handlePointerClick({ x: 1, y: 0.28 }, 10);
   frame(100);
   expect(onDraw).toHaveBeenLastCalledWith(100, 'idle', expect.objectContaining({ rect: manifest.animations.idle.frames[0].rect }));
+});
+
+it('仅自动待机动作开始时触发一次 onIdleActionStart，显式待机动作不重复触发', async () => {
+  const { canvas, frame } = browser();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const onIdleActionStart = vi.fn();
+  const renderer = new PetRenderer({ resolveAtlasUrl: (atlas) => atlas.path, onIdleActionStart });
+  await renderer.mount(canvas().node, manifest);
+  renderer.setVisible(true, 0);
+
+  // 显式播放（来自 DeepSeek）不触发本地自动待机碎碎念回调
+  renderer.playIdleAction('doze', 0, 1000);
+  frame(100);
+  expect(onIdleActionStart).not.toHaveBeenCalled();
+
+  // 中断后回到自动待机：首次达到冷却点时触发一次，同动作持续期间不重复触发
+  renderer.interruptIdleAction(1000);
+  frame(4750);
+  expect(onIdleActionStart).not.toHaveBeenCalled();
+  frame(4800);
+  expect(onIdleActionStart).toHaveBeenCalledTimes(1);
+  expect(onIdleActionStart).toHaveBeenLastCalledWith('glance-around', 4800);
+  frame(4900);
+  expect(onIdleActionStart).toHaveBeenCalledTimes(1);
 });

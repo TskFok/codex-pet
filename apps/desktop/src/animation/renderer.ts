@@ -1,11 +1,12 @@
 import { FrameCadence } from '../diagnostics/frame-cadence';
-import type { Animation, Atlas, FrameRect, IdleActionId, PetManifest, PetPointerEvent, PetSoundCue } from '../types';
+import type { Animation, Atlas, EdgePeekState, FrameRect, IdleActionId, PetManifest, PetPointerEvent, PetSoundCue } from '../types';
 import type { PetHitZone } from '../components/pet-interactions';
 import { AnimationClock, type AnimationSample } from './clock';
+import { EdgePeek, edgeMaskReference, edgeTransform } from './edge-peek';
 import { PetEffects, type InteractionEffect } from './effects';
 import { PoseMasks, type AlphaMask } from './hit-mask';
 import { composeTransforms, IDENTITY_TRANSFORM, IDLE_ACTIONS, IdleChoreographer, isIdentityTransform, type SpriteTransform } from './idle-actions';
-import { MouseReaction } from './mouse-reaction';
+import { lookDirection, MouseReaction } from './mouse-reaction';
 
 const CLICK_HANDOFF_MS = 1250;
 const IDLE_HANDOFF_MS = 150;
@@ -17,6 +18,7 @@ interface RendererOptions {
   staticFrame?: boolean;
   onDraw?: (timestamp: number, state: string, sample: AnimationSample) => void;
   onAnimationEnd?: (state: string, timestamp: number) => void;
+  onIdleActionStart?: (actionId: IdleActionId, timestamp: number) => void;
 }
 
 interface Mount {
@@ -25,6 +27,8 @@ interface Mount {
   manifest: PetManifest;
   ready: Promise<void>;
   masks: PoseMasks;
+  edgeMasks: PoseMasks;
+  edgeMaskActive?: boolean;
   poseMask?: AlphaMask;
   animationStates: ReadonlySet<string>;
   fallbackIdle?: Animation;
@@ -39,12 +43,16 @@ export class PetRenderer {
   private readonly idleChoreographer = new IdleChoreographer();
   private readonly mouseEffects = new PetEffects();
   private readonly mouseReaction = new MouseReaction();
+  private readonly edgePeek = new EdgePeek();
+  private edgeAnchorX = 0.5;
+  private edgePointer?: PetPointerEvent;
   private mouseReactionEnabled = true;
   private pendingPointerClick?: { x: number; y: number; time: number };
   private idleTransform: SpriteTransform = IDENTITY_TRANSFORM;
   private mouseHandoff?: { time: number; from: SpriteTransform };
   private idleChoreographyEnabled = true;
   private explicitIdleAction = false;
+  private lastAutoIdleAction?: IdleActionId;
   private idleSpriteState?: string;
   private idleSpriteStartedAt = 0;
   private mounted?: Mount;
@@ -92,7 +100,7 @@ export class PetRenderer {
       throw error;
     });
     const mount: Mount = {
-      canvas, context, manifest, ready, masks: new PoseMasks(), animationStates, fallbackIdle,
+      canvas, context, manifest, ready, masks: new PoseMasks(), edgeMasks: new PoseMasks(192), animationStates, fallbackIdle,
     };
     this.mounted = mount;
     return ready;
@@ -131,6 +139,24 @@ export class PetRenderer {
     if (!enabled) this.interruptIdleAction(nowMs);
   }
 
+  setEdgePeek(state: EdgePeekState, nowMs = performance.now()): void {
+    const previousSide = this.edgePeek.side;
+    this.edgePeek.setState(state, nowMs);
+    if (previousSide !== state.side) {
+      this.edgePointer = undefined;
+      this.resetPointer();
+      this.interruptIdleAction(nowMs);
+    }
+  }
+
+  setEdgePeekUrgent(urgent: boolean, nowMs = performance.now()): void {
+    this.edgePeek.setUrgent(urgent, nowMs);
+  }
+
+  triggerEdgePeekStartle(nowMs = performance.now()): void {
+    this.edgePeek.startle(nowMs);
+  }
+
   setMouseReactionEnabled(enabled: boolean, keepClick = false): void {
     if (!enabled) {
       if (this.mouseReactionEnabled) this.clearMouseReaction();
@@ -140,6 +166,16 @@ export class PetRenderer {
   }
 
   handlePointer(event: PetPointerEvent, zone: PetHitZone | undefined, nowMs = performance.now()): PetSoundCue | undefined {
+    if (this.edgePeek.side && this.visible && !this.options.staticFrame) {
+      const adjusted = this.edgePointerPosition(event);
+      const curious = !event.hoveringBubble && !event.pressed &&
+        (event.hoveringPet || Math.hypot(adjusted.dx, adjusted.dy) <= 30);
+      this.edgePeek.setHovered(curious, nowMs);
+      this.edgePointer = curious ? event : undefined;
+      this.mouseReaction.handlePointer(adjusted, undefined, nowMs);
+      return undefined;
+    }
+    if (this.edgePeek.isActive(nowMs)) return undefined;
     if (!this.canReactToMouse()) return undefined;
     const feedback = this.mouseReaction.handlePointer(event, zone, nowMs, this.mounted?.poseMask);
     if (feedback?.effect) this.mouseEffects.trigger(feedback.effect, nowMs);
@@ -152,7 +188,7 @@ export class PetRenderer {
   }
 
   playIdleAction(actionId: IdleActionId, nowMs = performance.now(), durationMs?: number): boolean {
-    if (this.options.staticFrame || !this.visible || !this.mounted) return false;
+    if (this.options.staticFrame || !this.visible || !this.mounted || this.edgePeek.isActive(nowMs)) return false;
     this.resetPointer();
     this.idleEffects.clear();
     this.idleSpriteState = undefined;
@@ -195,6 +231,8 @@ export class PetRenderer {
       this.effects.clear();
       this.resetIdleChoreography();
       this.resetPointer();
+      this.edgePointer = undefined;
+      this.edgePeek.setHovered(false, nowMs);
       return;
     }
     this.animationStartedAt = nowMs;
@@ -224,6 +262,7 @@ export class PetRenderer {
 
   private clearIdlePlayback(): void {
     this.explicitIdleAction = false;
+    this.lastAutoIdleAction = undefined;
     this.idleSpriteState = undefined;
     this.idleEffects.clear();
   }
@@ -248,6 +287,11 @@ export class PetRenderer {
   private resetPointer(): void {
     this.clearMouseReaction();
     this.pendingPointerClick = undefined;
+  }
+
+  private edgePointerPosition(event: PetPointerEvent): PetPointerEvent {
+    const width = this.mounted?.canvas.clientWidth || this.mounted?.canvas.width || 0;
+    return { ...event, dx: event.dx - (this.edgeAnchorX - 0.5) * width };
   }
 
   private applyPendingClick(canvas: HTMLCanvasElement, timestamp: number): void {
@@ -360,9 +404,18 @@ export class PetRenderer {
         }
       }
       let transform = IDENTITY_TRANSFORM;
+      const edge = staticFrame ? undefined : this.edgePeek.sample(timestamp);
       const hasLookDirections = mount.manifest.lookDirections?.length === 16;
       let mouse;
-      if (this.canReactToMouse()) {
+      if (edge) {
+        if (hasLookDirections && state === 'idle') {
+          const aim = this.edgePointer && this.edgePointerPosition(this.edgePointer);
+          const pointerLook = aim && edge.phase !== 'preview'
+            ? lookDirection(aim.dx, aim.dy, this.mouseReaction.sample(timestamp, true).lookDirectionIndex)
+            : undefined;
+          sample = this.sampleIdleSprite(mount, sample, timestamp, undefined, pointerLook ?? edge.lookDirectionIndex);
+        }
+      } else if (this.canReactToMouse()) {
         this.applyPendingClick(mount.canvas, timestamp);
         mouse = this.mouseReaction.sample(timestamp, hasLookDirections);
       }
@@ -372,21 +425,28 @@ export class PetRenderer {
       } else {
         this.mouseHandoff = undefined;
       }
-      if (!staticFrame && !mouse?.active && (this.explicitIdleAction || (state === 'idle' && this.idleChoreographyEnabled))) {
+      if (!staticFrame && !edge && !mouse?.active && (this.explicitIdleAction || (state === 'idle' && this.idleChoreographyEnabled))) {
         const choreography = this.idleChoreographer.update(timestamp, {
           enabled: true,
           hasLookDirections,
           availableStates: mount.animationStates,
         });
+        const wasExplicit = this.explicitIdleAction;
         this.explicitIdleAction &&= choreography.activeAction !== undefined;
+        const autoAction = !wasExplicit && !this.explicitIdleAction ? choreography.activeAction : undefined;
+        if (autoAction && autoAction !== this.lastAutoIdleAction) {
+          this.lastAutoIdleAction = autoAction;
+          this.options.onIdleActionStart?.(autoAction, timestamp);
+        } else if (!autoAction) {
+          this.lastAutoIdleAction = undefined;
+        }
         transform = choreography.transform;
         this.idleTransform = transform;
         sample = this.sampleIdleSprite(mount, sample, timestamp, choreography.spriteState, choreography.lookDirectionIndex);
         if (choreography.effect) this.idleEffects.trigger(choreography.effect, timestamp);
       }
-      const bounce = staticFrame ? undefined : this.effects.bounceAt(timestamp);
+      const bounce = staticFrame || edge ? undefined : this.effects.bounceAt(timestamp);
       if (bounce) transform = composeTransforms(transform, { ...bounce, offsetX: 0, rotation: 0 });
-      const transformed = !isIdentityTransform(transform);
       const canvas = mount.canvas;
       const context = mount.context;
       const rect = sample.rect;
@@ -401,26 +461,34 @@ export class PetRenderer {
       const drawHeight = rect.height * scale;
       const drawX = viewport.x + (viewport.width - drawWidth) / 2;
       const drawY = viewport.y + (viewport.height - drawHeight) / 2;
-      const drawSprite = (applyTransform: boolean) => {
+      if (edge && drawWidth > 0) {
+        transform = edgeTransform(edge, canvas.width, drawWidth);
+        const headX = drawX + drawWidth * (0.5 + transform.offsetX)
+          + drawHeight * 0.72 * transform.scaleY * Math.sin(transform.rotation);
+        this.edgeAnchorX = Math.max(0.015, Math.min(0.985, headX / canvas.width));
+      } else {
+        this.edgeAnchorX = 0.5;
+      }
+      const drawSprite = (pose: SpriteTransform = IDENTITY_TRANSFORM) => {
         context.clearRect(0, 0, canvas.width, canvas.height);
-        if (!applyTransform) {
+        if (isIdentityTransform(pose)) {
           context.drawImage(mount.image!, rect.x, rect.y, rect.width, rect.height, drawX, drawY, drawWidth, drawHeight);
           return;
         }
-        const footX = drawX + drawWidth / 2 + transform.offsetX * drawWidth;
-        const footY = drawY + drawHeight + transform.offsetY * drawHeight;
-        const bw = drawWidth * transform.scaleX;
-        const bh = drawHeight * transform.scaleY;
+        const footX = drawX + drawWidth / 2 + pose.offsetX * drawWidth;
+        const footY = drawY + drawHeight + pose.offsetY * drawHeight;
+        const bw = drawWidth * pose.scaleX;
+        const bh = drawHeight * pose.scaleY;
         if (
-          (transform.rotation !== 0 || transform.offsetX !== 0) &&
+          (pose.rotation !== 0 || pose.offsetX !== 0) &&
           typeof context.save === 'function' && typeof context.restore === 'function' &&
           typeof context.translate === 'function' && typeof context.rotate === 'function'
         ) {
           context.save();
           context.translate(footX, footY);
-          context.rotate(transform.rotation);
+          context.rotate(pose.rotation);
           if (typeof context.scale === 'function') {
-            context.scale(transform.scaleX, transform.scaleY);
+            context.scale(pose.scaleX, pose.scaleY);
             context.drawImage(mount.image!, rect.x, rect.y, rect.width, rect.height, -drawWidth / 2, -drawHeight, drawWidth, drawHeight);
           } else {
             context.drawImage(mount.image!, rect.x, rect.y, rect.width, rect.height, -bw / 2, -bh, bw, bh);
@@ -428,11 +496,29 @@ export class PetRenderer {
           context.restore();
           return;
         }
-        const bx = drawX + (drawWidth - bw) / 2 + transform.offsetX * drawWidth;
-        const by = drawY + (drawHeight - bh) + transform.offsetY * drawHeight;
+        const bx = footX - bw / 2;
+        const by = footY - bh;
         context.drawImage(mount.image!, rect.x, rect.y, rect.width, rect.height, bx, by, bw, bh);
       };
-      if (this.options.onPose) {
+      const transformed = !isIdentityTransform(transform);
+      if (this.options.onPose && edge && drawWidth > 0) {
+        if (!mount.edgeMaskActive) mount.edgeMasks.resetDelivery();
+        mount.edgeMaskActive = true;
+        const reference = edgeMaskReference(edge);
+        const top = Math.max(0, Math.floor(viewport.y - viewport.height * 0.2 - viewport.width * 0.07));
+        const region = { x: 0, y: top, width: canvas.width, height: canvas.height - top };
+        const mask = mount.edgeMasks.sample(rect, canvas.width, canvas.height, () => {
+          drawSprite(edgeTransform(reference.geometry, canvas.width, drawWidth));
+          return context.getImageData(0, top, region.width, region.height).data;
+        }, region, reference.key);
+        if (mask) {
+          mount.poseMask = mask;
+          this.options.onPose(mask, rect);
+        }
+        drawSprite(transform);
+      } else if (this.options.onPose) {
+        if (mount.edgeMaskActive) mount.masks.resetDelivery();
+        mount.edgeMaskActive = false;
         const left = Math.max(0, Math.floor(drawX));
         const top = Math.max(0, Math.floor(drawY));
         const region = {
@@ -442,7 +528,7 @@ export class PetRenderer {
           height: Math.max(0, Math.min(canvas.height, Math.ceil(drawY + drawHeight)) - top),
         };
         // 命中区域始终从原始帧计算。缓存命中时无需重画原始帧。
-        if (!transformed || !mount.masks.hasCached(rect, canvas.width, canvas.height, region)) drawSprite(false);
+        if (!transformed || !mount.masks.hasCached(rect, canvas.width, canvas.height, region)) drawSprite();
         const mask = mount.masks.sample(
           rect, canvas.width, canvas.height,
           () => context.getImageData(region.x, region.y, region.width, region.height).data,
@@ -452,9 +538,9 @@ export class PetRenderer {
           mount.poseMask = mask;
           this.options.onPose(mask, rect);
         }
-        if (transformed) drawSprite(true);
+        if (transformed) drawSprite(transform);
       } else {
-        drawSprite(transformed);
+        drawSprite(transform);
       }
       if (!staticFrame) {
         this.effects.drawParticles(context, canvas.width, canvas.height, timestamp);

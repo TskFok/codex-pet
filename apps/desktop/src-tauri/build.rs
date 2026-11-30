@@ -38,6 +38,7 @@ fn main() {
         "clear_history",
         "copy_session_id",
         "get_deepseek_activity_status",
+        "get_edge_state",
         "get_pet_asset",
         "get_playback",
         "get_settings",
@@ -60,6 +61,7 @@ fn main() {
         "show_pet_menu",
         "test_deepseek_connection",
         "trigger_pet_activity",
+        "undock_pet_edge",
         "update_hit_region",
         "update_settings",
     ]);

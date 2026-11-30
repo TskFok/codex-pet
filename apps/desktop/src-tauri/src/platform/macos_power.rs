@@ -5,9 +5,10 @@ use objc2_app_kit::{
     NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming,
+    NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming, NSPoint,
 };
 use std::cell::{Cell, RefCell};
+use tauri::Emitter;
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -20,10 +21,20 @@ define_class!(
             if let Err(error)=super::restore_placement(self.ivars()) {eprintln!("恢复桌宠位置失败：{error}");}
         }
         #[unsafe(method(petDidMove:))]
-        fn did_move(&self,_notification:&NSNotification) {
+        fn did_move(&self, notification: &NSNotification) {
             if !super::macos::is_visible() || PROGRAMMATIC_MOVE.get() { return; }
+            if let Some(start) = NATIVE_DRAG.get() {
+                let Some(window) = notification.object().and_then(|obj| obj.downcast::<NSWindow>().ok()) else {
+                    return;
+                };
+                let origin = window.frame().origin;
+                if !PENDING_MOVE.get() && (origin.x - start.x).hypot(origin.y - start.y) < 3.0 {
+                    return;
+                }
+            }
             PENDING_MOVE.set(true);
-            // WindowServer 接管拖动后 mouseUp 不一定送达。只在一批移动通知结束时保存。
+            super::preview_drag(self.ivars());
+            // 原生拖动由 mouseDown 结算。其余移动通知合并后结算。
             unsafe {
                 NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(self,sel!(petSave:),None);
                 self.performSelector_withObject_afterDelay(sel!(petSave:),None,0.18);
@@ -31,7 +42,10 @@ define_class!(
         }
         #[unsafe(method(petSave:))]
         fn save_position(&self, _unused:Option<&NSObject>) {
-            if take_pending_move() { super::finish_drag(self.ivars()); }
+            if !drag_active() && take_pending_move() {
+                let edge = super::finish_drag(self.ivars());
+                let _ = self.ivars().emit_to("pet", "pet:drag-end", serde_json::json!({ "edge": edge }));
+            }
         }
 
         #[unsafe(method(petWillSleep:))]
@@ -64,19 +78,35 @@ impl Drop for PowerWatch {
 
 thread_local! {
     static PENDING_MOVE: Cell<bool> = const { Cell::new(false) };
+    static NATIVE_DRAG: Cell<Option<NSPoint>> = const { Cell::new(None) };
     static PROGRAMMATIC_MOVE: Cell<bool> = const { Cell::new(false) };
     static WATCH: RefCell<Option<PowerWatch>> = const { RefCell::new(None) };
 }
 
 pub(super) fn with_programmatic_move<R>(f: impl FnOnce() -> R) -> R {
-    struct Guard(bool);
-    impl Drop for Guard {
+    with_value(&PROGRAMMATIC_MOVE, true, f)
+}
+
+pub(super) fn with_native_drag<R>(origin: NSPoint, f: impl FnOnce() -> R) -> R {
+    with_value(&NATIVE_DRAG, Some(origin), f)
+}
+
+pub(super) fn drag_active() -> bool {
+    NATIVE_DRAG.get().is_some()
+}
+
+fn with_value<T: Copy + 'static, R>(
+    cell: &'static std::thread::LocalKey<Cell<T>>,
+    value: T,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Guard<T: Copy + 'static>(&'static std::thread::LocalKey<Cell<T>>, T);
+    impl<T: Copy> Drop for Guard<T> {
         fn drop(&mut self) {
-            PROGRAMMATIC_MOVE.set(self.0);
+            self.0.set(self.1);
         }
     }
-    let previous = PROGRAMMATIC_MOVE.replace(true);
-    let _guard = Guard(previous);
+    let _guard = Guard(cell, cell.replace(value));
     f()
 }
 

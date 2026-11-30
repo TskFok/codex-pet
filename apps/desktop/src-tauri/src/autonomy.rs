@@ -39,7 +39,11 @@ const BASE_HOP_DURATION_MS: f64 = 760.0;
 const MIN_HOP_DURATION_MS: f64 = 450.0;
 const MAX_HOP_DURATION_MS: f64 = 1_200.0;
 const MAX_THOUGHT_CHARS: usize = 64;
+const MAX_THOUGHTS_PER_PLAN: usize = 3;
 const MAX_HISTORY_ITEMS: usize = 6;
+const MAX_RECENT_THOUGHTS: usize = 10;
+const MIN_PAUSE_THOUGHT_GAP_MS: u64 = 6_000;
+const MIN_PAUSE_TAIL_MS: u64 = 3_000;
 const INITIAL_RETRY_BACKOFF: Duration = Duration::from_secs(15);
 const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(300);
 
@@ -148,6 +152,7 @@ pub struct PetActivityPlan {
     pub pause_ms: u64,
     pub effect: Option<String>,
     pub thought: Option<String>,
+    pub follow_up_thoughts: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -191,6 +196,7 @@ pub struct ActivityPromptInput {
     pub activity_range: ActivityRange,
     pub active_minutes: u64,
     pub recent_actions: Vec<String>,
+    pub recent_thoughts: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -262,6 +268,8 @@ struct RawPlan {
     effect: Option<String>,
     #[serde(default)]
     thought: Option<String>,
+    #[serde(default)]
+    thoughts: Option<Vec<String>>,
 }
 
 pub struct DeepSeekClient {
@@ -379,7 +387,7 @@ impl DeepSeekClient {
             max_tokens: if is_reasoner {
                 1024
             } else if expect_json {
-                240
+                360
             } else {
                 64
             },
@@ -456,7 +464,7 @@ impl DeepSeekClient {
 }
 
 pub fn build_system_prompt() -> &'static str {
-    "你是桌面宠物的自主行为控制器，仅负责决定桌宠在电脑桌面上的自由活动和简短自言自语。\n\
+    "你是桌面宠物的自主行为控制器，仅负责决定桌宠在电脑桌面上的自由活动和活泼可爱的中文碎碎念。\n\
 请严格只输出一个 JSON 对象，不要包含额外解释，字段如下：\n\
 - action: 字符串，必须是 \"walk\" | \"patrol\" | \"hop\" | \"wave\" | \"rest\" | \"look_around\" | \"stretch\" | \"doze\" | \"hum\" | \"spin\" 之一。优先在允许活动范围内自由走动，并穿插招手、发呆、张望、伸懒腰、打盹、哼歌或转圈等原地动作。\n\
 - targetX: 0.00 到 1.00 之间的小数，表示目标横向位置比例（0 在桌面最左，1 在最右），请保持在用户给出的允许活动范围 x 区间内。\n\
@@ -464,7 +472,8 @@ pub fn build_system_prompt() -> &'static str {
 - durationMs: 动作持续毫秒数（1500 到 5000）。\n\
 - pauseMs: 本次活动结束后休息毫秒数（12000 到 30000）。\n\
 - effect: \"sparkle\" | \"heart\" | \"note\" | \"star\" | \"zzz\" | \"question\" | \"bubble\" | \"none\" 之一。原地动作已自带粒子，可选 none。\n\
-- thought: 可选的简短中文自言自语（不超过24字，语气可爱自然；偶尔可填空字符串 \"\" 保持安静不打扰）。"
+- thought: 动作开始时的中文碎碎念（10 到 32 字，语气自然俏皮、有画面感，尽量每次都说一句，不要留空）。\n\
+- thoughts: 字符串数组，提供 1 到 2 句紧接着的补充碎碎念（每句 10 到 32 字），用于在走路到达、动作后或休息间隙继续小声嘀咕；题材可轮换桌面角落见闻、幻想小零食、伸懒腰/打盹感叹、哼歌小脑洞、关心主人喝水眨眼放松等，避免和最近碎碎念重复。"
 }
 
 pub fn build_user_prompt(input: &ActivityPromptInput) -> String {
@@ -473,9 +482,17 @@ pub fn build_user_prompt(input: &ActivityPromptInput) -> String {
     } else {
         input.recent_actions.join(" -> ")
     };
+    let thoughts_line = if input.recent_thoughts.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n最近碎碎念（请换个新话题，不要重复）：{}",
+            input.recent_thoughts.join(" / ")
+        )
+    };
     let range = input.activity_range.normalized();
     format!(
-        "宠物名称：{}\n桌面活动区域：{}x{}（逻辑像素）\n允许活动范围：{}（x={:.2}..{:.2}, y={:.2}..{:.2}）\n当前位置比例：x={:.2}, y={:.2}\n已自由活动时长：{} 分钟\n最近活动记录：{}\n请规划下一次桌宠自由活动，targetX 与 targetY 需落在允许活动范围内，避免反复停留在相同位置或重复同一句话。",
+        "宠物名称：{}\n桌面活动区域：{}x{}（逻辑像素）\n允许活动范围：{}（x={:.2}..{:.2}, y={:.2}..{:.2}）\n当前位置比例：x={:.2}, y={:.2}\n已自由活动时长：{} 分钟\n最近活动记录：{}{}\n请规划下一次桌宠自由活动，targetX 与 targetY 需落在允许活动范围内，并写 2 到 3 句生动自然的中文碎碎念（thought + thoughts），避免反复停留在相同位置或重复同一句话。",
         input.pet_name,
         input.work_area_width,
         input.work_area_height,
@@ -487,7 +504,8 @@ pub fn build_user_prompt(input: &ActivityPromptInput) -> String {
         input.current_norm_x.clamp(0.0, 1.0),
         input.current_norm_y.clamp(0.0, 1.0),
         input.active_minutes,
-        history
+        history,
+        thoughts_line
     )
 }
 
@@ -627,7 +645,25 @@ pub fn parse_activity_plan(
         .unwrap_or(DEFAULT_PAUSE_MS)
         .clamp(MIN_PAUSE_MS, MAX_PAUSE_MS);
     let effect = normalize_effect(parsed.effect);
-    let thought = parsed.thought.as_deref().and_then(sanitize_thought);
+    let mut collected_thoughts = Vec::with_capacity(MAX_THOUGHTS_PER_PLAN);
+    if let Some(primary) = parsed.thought.as_deref().and_then(sanitize_thought) {
+        collected_thoughts.push(primary);
+    }
+    if let Some(extra) = parsed.thoughts {
+        for raw in extra {
+            if collected_thoughts.len() >= MAX_THOUGHTS_PER_PLAN {
+                break;
+            }
+            if let Some(clean) = sanitize_thought(&raw)
+                && !collected_thoughts.iter().any(|existing| existing == &clean)
+            {
+                collected_thoughts.push(clean);
+            }
+        }
+    }
+    let mut thought_iter = collected_thoughts.into_iter();
+    let thought = thought_iter.next();
+    let follow_up_thoughts: Vec<String> = thought_iter.collect();
     Ok(PetActivityPlan {
         action,
         target_x,
@@ -636,7 +672,172 @@ pub fn parse_activity_plan(
         pause_ms,
         effect,
         thought,
+        follow_up_thoughts,
     })
+}
+
+fn action_fallback_thoughts(action: ActivityAction) -> &'static [&'static str] {
+    match action {
+        ActivityAction::Walk => &[
+            "哒哒哒~ 换个桌面角落散散步，顺便活动活动小脚丫！",
+            "这边坐久啦，我去那边溜达一圈换换风景~",
+            "出发小漫步，看看桌面另一头有没有晒到阳光！",
+            "轻手轻脚走过去，绝对不会打扰你专心做事~",
+            "迈开小步子逛逛桌面，说不定能捡到好心情！",
+        ],
+        ActivityAction::Patrol => &[
+            "桌面巡逻小分队出发！例行检查各个角落安不安全~",
+            "认真巡逻中… 今天也要守好你的每一寸桌面领地！",
+            "我去那边巡视一圈，确保所有图标都乖乖站好队~",
+            "巡逻模式启动，脚步轻盈、眼神犀利！",
+            "沿线巡查一下，顺便看看哪里风景最适合发呆~",
+        ],
+        ActivityAction::Hop => &[
+            "嘿咻！原地起跳换个落脚点，今天弹性满分~",
+            "蹦哒一下！把困意和无聊全都震飞出去！",
+            "一二跳！感觉自己轻得像一小朵会飞的云~",
+            "跳一跳活动筋骨，顺便试试今天的跳跃高度！",
+            "噔噔！完美落地，给自己打个满分~",
+        ],
+        ActivityAction::Wave => &[
+            "挥挥手打个招呼！我一直都在屏幕边陪着你哦~",
+            "嗨呀~ 忙归忙，记得眨眨眼喝口温水呀！",
+            "悄悄招招手，给你送上一小份今日元气补给 ✨",
+            "哈喽~ 路过跟你说声加油，一切都会顺顺利利的！",
+            "招招手提醒一下：肩膀放松，别一直绷着哦~",
+        ],
+        ActivityAction::Rest => &[
+            "安静歇一会儿，脑子里飘过好多软乎乎的小点心…",
+            "先在原地发会儿呆，假装自己在听海风吹过~",
+            "放空三秒钟，发呆也是一种很认真的蓄力方式哦~",
+            "静静守在你旁边，桌面安安静静的真舒服呀~",
+            "仰头数数看不见的云朵，时间好像都变温柔了~",
+        ],
+        ActivityAction::LookAround => &[
+            "左瞧瞧右看看，桌面今天好像藏着什么新鲜事~",
+            "东张西望中… 咦，刚才是不是有个光标飞过去了？",
+            "四处打量一下四周，确认主人还在认真忙碌~",
+            "好奇雷达全开！这里看看那里瞅瞅，真有趣~",
+            "环顾一圈领地，嗯，一切井井有条！",
+        ],
+        ActivityAction::Stretch => &[
+            "呼——伸个大大的懒腰，全身瞬间松快好多呀！",
+            "拉拉筋骨咔哒响，你也顺便抬抬手活动肩膀吧~",
+            "伸个懒腰充充电，待会儿继续元气满满地值守！",
+            "嗯唔… 舒展一下好舒服，差点就要踮起脚尖了~",
+            "做套桌面伸展操，久坐可不能忘了放松腰背哦~",
+        ],
+        ActivityAction::Doze => &[
+            "呼噜… 趁现在风平浪静，偷偷眯一小会儿…",
+            "眼皮有点沉沉的，梦里好像飘来烤面包的香味…",
+            "zZ… 放心啦，只要有动静我一秒钟就能醒过来！",
+            "屏幕边暖洋洋的，蜷起来打个小盹太惬意啦…",
+            "充电 5% 小憩中，嘘——让我再赖两秒钟床~",
+        ],
+        ActivityAction::Hum => &[
+            "啦啦啦~ 哼一首只有桌面听得见的开心小调 ♪",
+            "跟着心里的小节拍摇摇晃晃，心情一下子亮起来！",
+            "哒哒哒~ 自带轻松 BGM，陪你把时间变轻快 ♪",
+            "即兴哼两句小曲，希望好运也跟着旋律溜进来~",
+            "左摇摇右摆摆，忙碌间隙也要保留一点好心情 ♪",
+        ],
+        ActivityAction::Spin => &[
+            "嗖地转个圈！360 度全方位巡查完毕，安全无虞~",
+            "原地转个漂亮的圈，刚刚有没有看到残影呀？",
+            "转一圈透透气，顺便展示一下今天的轻盈身法~",
+            "东南西北全部扫描一遍，发现可爱的主人一位！",
+            "转个身换个视角看桌面，感觉整片屏幕都更宽阔了~",
+        ],
+    }
+}
+
+const ARRIVAL_FOLLOW_UP_THOUGHTS: &[&str] = &[
+    "安全抵达！这边视野真开阔，先在这儿落脚吧~",
+    "到站啦~ 走动一下果然精神多了！",
+    "嗯嗯，这个角落刚刚好，既不挡视线又很舒服~",
+    "巡查完毕！一切正常，继续乖乖在这里陪你~",
+    "呼，走到这边感觉空气都清新了一点点，嘿嘿~",
+    "这里当临时观察哨不错，有新消息我立马提醒你！",
+    "站稳啦~ 要不要顺便休息一分钟喝口水呀？",
+    "走完这一小段路，感觉自己今天运动量达标了！",
+];
+
+const PAUSE_FOLLOW_UP_THOUGHTS: &[&str] = &[
+    "悄悄提醒一下：坐久了记得眨眨眼、喝口温水哦~",
+    "在想一个严肃的问题… 等会儿要不要去另一边逛逛呢？",
+    "待在你屏幕旁边听键盘敲打的声音，感觉好安心呀~",
+    "脑子里突然冒出热奶茶和小曲奇的画面，馋啦…",
+    "一切稳稳当当的，我就在这里安静给你打气 ✨",
+    "风平浪静的时候，摸摸头或者投喂点心我都超欢迎哦~",
+    "偷偷数了数今天走了几步，感觉自己是最勤快的小桌宠！",
+    "不知道窗外现在是什么天气呢，希望是个好心情的日子~",
+    "歇一会儿攒足元气，待会儿再去别处探险！",
+    "肩颈放松一下下吧，别一直低头盯着屏幕呀~",
+    "嘿嘿，安安静静陪着你度过这一小段时光真好~",
+    "感觉灵感正在悄悄靠近中，我先不出声打扰，轻轻挥挥爪~",
+];
+
+fn pick_fresh_thought(pool: &[&'static str], exclude: &[String], seed: u64) -> Option<String> {
+    if pool.is_empty() {
+        return None;
+    }
+    let fresh: Vec<&'static str> = pool
+        .iter()
+        .copied()
+        .filter(|line| !exclude.iter().any(|used| used == line))
+        .collect();
+    let candidates = if fresh.is_empty() { pool } else { &fresh };
+    let index = (seed as usize) % candidates.len();
+    Some(candidates[index].to_owned())
+}
+
+pub fn enrich_plan_thoughts(plan: &mut PetActivityPlan, recent_thoughts: &[String], seed: u64) {
+    let mut exclude = recent_thoughts.to_vec();
+    if let Some(existing) = &plan.thought {
+        exclude.push(existing.clone());
+    }
+    for line in &plan.follow_up_thoughts {
+        exclude.push(line.clone());
+    }
+
+    if plan.thought.is_none()
+        && let Some(line) =
+            pick_fresh_thought(action_fallback_thoughts(plan.action), &exclude, seed)
+    {
+        exclude.push(line.clone());
+        plan.thought = Some(line);
+    }
+
+    if plan.follow_up_thoughts.is_empty()
+        && (matches!(plan.action, ActivityAction::Walk | ActivityAction::Patrol)
+            || plan.pause_ms >= 15_000)
+    {
+        let pool = if matches!(plan.action, ActivityAction::Walk | ActivityAction::Patrol) {
+            ARRIVAL_FOLLOW_UP_THOUGHTS
+        } else {
+            PAUSE_FOLLOW_UP_THOUGHTS
+        };
+        if let Some(line) =
+            pick_fresh_thought(pool, &exclude, seed.wrapping_mul(31).wrapping_add(7))
+        {
+            plan.follow_up_thoughts.push(line);
+        }
+    }
+}
+
+pub fn pause_thought_delays_ms(pause_ms: u64, count: usize) -> Vec<u64> {
+    if count == 0 || pause_ms < MIN_PAUSE_THOUGHT_GAP_MS + MIN_PAUSE_TAIL_MS {
+        return Vec::new();
+    }
+    let max_fit = ((pause_ms - MIN_PAUSE_TAIL_MS) / MIN_PAUSE_THOUGHT_GAP_MS) as usize;
+    let deliver = count.min(max_fit);
+    if deliver == 0 {
+        return Vec::new();
+    }
+    let max_step = (pause_ms - MIN_PAUSE_TAIL_MS) / deliver as u64;
+    let even_step = pause_ms / (deliver as u64 + 1);
+    let step = even_step.max(MIN_PAUSE_THOUGHT_GAP_MS).min(max_step);
+    vec![step; deliver]
 }
 
 fn ease_in_out_cubic(t: f64) -> f64 {
@@ -735,6 +936,15 @@ pub(crate) fn interrupt_user_activity(app: &tauri::AppHandle) {
     }
 }
 
+pub(crate) fn is_current_activity(app: &tauri::AppHandle, generation: u64) -> bool {
+    app.state::<AutonomyRuntime>().interrupt_gen.load(Ordering::SeqCst) == generation
+}
+
+fn edge_blocks_activity(app: &tauri::AppHandle) -> bool {
+    let edge = platform::edge_state(app);
+    edge.dragging || edge.side.is_some()
+}
+
 pub(crate) fn shutdown(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<AutonomyRuntime>() {
         state.stop();
@@ -790,20 +1000,35 @@ fn is_pet_ready_for_autonomy(app: &tauri::AppHandle) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitOutcome {
+    Elapsed,
+    Woken,
+    Exited,
+}
+
+async fn wait_for_duration(
+    duration: Duration,
+    wake_rx: &mut watch::Receiver<u64>,
+    exit_rx: &mut watch::Receiver<bool>,
+) -> WaitOutcome {
+    if *exit_rx.borrow() {
+        return WaitOutcome::Exited;
+    }
+    tokio::select! {
+        biased;
+        _ = exit_rx.wait_for(|stopped| *stopped) => WaitOutcome::Exited,
+        _ = wake_rx.changed() => WaitOutcome::Woken,
+        _ = tokio::time::sleep(duration) => WaitOutcome::Elapsed,
+    }
+}
+
 async fn wait_interruptible(
     duration: Duration,
     wake_rx: &mut watch::Receiver<u64>,
     exit_rx: &mut watch::Receiver<bool>,
 ) -> bool {
-    if *exit_rx.borrow() {
-        return false;
-    }
-    tokio::select! {
-        biased;
-        _ = exit_rx.wait_for(|stopped| *stopped) => false,
-        _ = wake_rx.changed() => true,
-        _ = tokio::time::sleep(duration) => true,
-    }
+    wait_for_duration(duration, wake_rx, exit_rx).await != WaitOutcome::Exited
 }
 
 async fn wait_for_wake(
@@ -943,10 +1168,11 @@ async fn execute_plan(
     activity_id: &str,
     start_gen: u64,
     exit_rx: &mut watch::Receiver<bool>,
-) {
+) -> Vec<String> {
     let interrupted = |exit: &watch::Receiver<bool>| -> bool {
         *exit.borrow()
             || state.interrupt_gen.load(Ordering::SeqCst) != start_gen
+            || edge_blocks_activity(app)
             || !is_pet_ready_for_autonomy(app)
     };
 
@@ -962,6 +1188,17 @@ async fn execute_plan(
                 "running-left"
             };
             let walk_ms = compute_walk_duration_ms(dist, speed_multiplier);
+            let has_follow_up = !plan.follow_up_thoughts.is_empty();
+            let start_thought = if has_follow_up {
+                plan.thought.clone()
+            } else {
+                None
+            };
+            let arrival_thought = if has_follow_up {
+                plan.follow_up_thoughts.first().cloned()
+            } else {
+                plan.thought.clone()
+            };
 
             emit_activity(
                 app,
@@ -972,13 +1209,12 @@ async fn execute_plan(
                     idle_action: None,
                     idle_action_duration_ms: None,
                     effect: None,
-                    thought: None,
-                    thought_duration_ms: None,
+                    thought_duration_ms: thought_duration_ms(start_thought.as_deref(), 3_400),
+                    thought: start_thought,
                 },
             );
 
             let started = Instant::now();
-            let mut last_pos = ctx.placement.clone();
             loop {
                 if interrupted(exit_rx) {
                     emit_activity(
@@ -994,7 +1230,7 @@ async fn execute_plan(
                             thought_duration_ms: None,
                         },
                     );
-                    return;
+                    return Vec::new();
                 }
                 let elapsed_ms = started.elapsed().as_millis() as u64;
                 let progress = (elapsed_ms as f64 / walk_ms as f64).min(1.0);
@@ -1006,9 +1242,7 @@ async fn execute_plan(
                     monitor_id: ctx.placement.monitor_id.clone(),
                 };
                 let done = progress >= 1.0;
-                if let Some(moved) = platform::step_placement(app, next_pos, done).await {
-                    last_pos = moved;
-                }
+                let _ = platform::step_placement(app, next_pos, done, start_gen).await;
                 if done {
                     break;
                 }
@@ -1020,7 +1254,6 @@ async fn execute_plan(
             }
 
             if interrupted(exit_rx) {
-                let _ = platform::step_placement(app, last_pos, true).await;
                 emit_activity(
                     app,
                     &PetActivityEvent {
@@ -1034,7 +1267,7 @@ async fn execute_plan(
                         thought_duration_ms: None,
                     },
                 );
-                return;
+                return Vec::new();
             }
 
             let arrival_state = if plan.action == ActivityAction::Patrol {
@@ -1051,8 +1284,8 @@ async fn execute_plan(
                     idle_action: None,
                     idle_action_duration_ms: None,
                     effect: effect_payload(plan.effect.as_deref(), 0.85),
-                    thought: plan.thought.clone(),
-                    thought_duration_ms: thought_duration_ms(plan.thought.as_deref(), 3_800),
+                    thought_duration_ms: thought_duration_ms(arrival_thought.as_deref(), 3_800),
+                    thought: arrival_thought,
                 },
             );
             if plan.action == ActivityAction::Patrol {
@@ -1075,6 +1308,11 @@ async fn execute_plan(
                     thought_duration_ms: None,
                 },
             );
+            if has_follow_up && !interrupted(exit_rx) {
+                plan.follow_up_thoughts[1..].to_vec()
+            } else {
+                Vec::new()
+            }
         }
         ActivityAction::Hop => {
             let start_x = ctx.placement.x;
@@ -1111,7 +1349,7 @@ async fn execute_plan(
                     monitor_id: ctx.placement.monitor_id.clone(),
                 };
                 let done = t >= 1.0;
-                let _ = platform::step_placement(app, next_pos, done).await;
+                let _ = platform::step_placement(app, next_pos, done, start_gen).await;
                 if done {
                     break;
                 }
@@ -1134,6 +1372,11 @@ async fn execute_plan(
                     thought_duration_ms: None,
                 },
             );
+            if interrupted(exit_rx) {
+                Vec::new()
+            } else {
+                plan.follow_up_thoughts.clone()
+            }
         }
         ActivityAction::Wave
         | ActivityAction::Rest
@@ -1204,8 +1447,80 @@ async fn execute_plan(
                     thought_duration_ms: None,
                 },
             );
+            if interrupted(exit_rx) {
+                Vec::new()
+            } else {
+                plan.follow_up_thoughts.clone()
+            }
         }
     }
+}
+
+fn push_recent_thought(recent_thoughts: &mut VecDeque<String>, thought: String) {
+    if recent_thoughts.back().is_some_and(|last| last == &thought) {
+        return;
+    }
+    if recent_thoughts.len() >= MAX_RECENT_THOUGHTS {
+        recent_thoughts.pop_front();
+    }
+    recent_thoughts.push_back(thought);
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn deliver_pause_thoughts(
+    app: &tauri::AppHandle,
+    state: &AutonomyRuntime,
+    activity_id: &str,
+    pause_ms: u64,
+    follow_ups: &[String],
+    start_gen: u64,
+    recent_thoughts: &mut VecDeque<String>,
+    wake_rx: &mut watch::Receiver<u64>,
+    exit_rx: &mut watch::Receiver<bool>,
+) -> bool {
+    let delays = pause_thought_delays_ms(pause_ms, follow_ups.len());
+    let mut consumed_ms = 0u64;
+    for (index, (delay_ms, line)) in delays.into_iter().zip(follow_ups.iter()).enumerate() {
+        match wait_for_duration(Duration::from_millis(delay_ms), wake_rx, exit_rx).await {
+            WaitOutcome::Exited => return false,
+            WaitOutcome::Woken => return true,
+            WaitOutcome::Elapsed => {
+                consumed_ms = consumed_ms.saturating_add(delay_ms);
+            }
+        }
+        let (latest_prefs, _) = load_preferences_and_pet_name();
+        if !latest_prefs.deepseek_enabled || latest_prefs.deepseek_api_key.trim().is_empty() {
+            return true;
+        }
+        if state.interrupt_gen.load(Ordering::SeqCst) != start_gen
+            || !is_pet_ready_for_autonomy(app)
+        {
+            break;
+        }
+        emit_activity(
+            app,
+            &PetActivityEvent {
+                id: format!("{activity_id}:mutter:{}", index + 1),
+                phase: "update",
+                state: None,
+                idle_action: None,
+                idle_action_duration_ms: None,
+                effect: None,
+                thought: Some(line.clone()),
+                thought_duration_ms: thought_duration_ms(Some(line), 3_800),
+            },
+        );
+        push_recent_thought(recent_thoughts, line.clone());
+        let mut next = state.status();
+        next.last_thought = Some(line.clone());
+        next.last_updated_at_ms = Some(wall_clock_ms());
+        state.set_status(app, next);
+    }
+    let remaining_ms = pause_ms.saturating_sub(consumed_ms);
+    if remaining_ms == 0 {
+        return true;
+    }
+    wait_interruptible(Duration::from_millis(remaining_ms), wake_rx, exit_rx).await
 }
 
 async fn run_loop(app: tauri::AppHandle) {
@@ -1228,6 +1543,7 @@ async fn run_loop(app: tauri::AppHandle) {
 
     let started_at = Instant::now();
     let mut recent_actions: VecDeque<String> = VecDeque::with_capacity(MAX_HISTORY_ITEMS);
+    let mut recent_thoughts: VecDeque<String> = VecDeque::with_capacity(MAX_RECENT_THOUGHTS);
     let mut backoff = INITIAL_RETRY_BACKOFF;
     let mut blocked_auth_key_model: Option<(String, String)> = None;
     let mut seq = 0u64;
@@ -1291,6 +1607,19 @@ async fn run_loop(app: tauri::AppHandle) {
             continue;
         }
 
+        if edge_blocks_activity(&app) {
+            let mut next = state.status();
+            next.configured = true;
+            next.enabled = true;
+            next.running = false;
+            next.model = model.clone();
+            state.set_status(&app, next);
+            if !wait_interruptible(Duration::from_secs(3), &mut wake_rx, &mut exit_rx).await {
+                break;
+            }
+            continue;
+        }
+
         if !manual {
             let last_interaction = state.last_interaction_ms.load(Ordering::SeqCst);
             let since = wall_clock_ms().saturating_sub(last_interaction);
@@ -1303,12 +1632,16 @@ async fn run_loop(app: tauri::AppHandle) {
             }
         }
 
+        let start_gen = state.interrupt_gen.load(Ordering::SeqCst);
         let Some(ctx) = platform::desktop_context(&app).await else {
             if !wait_interruptible(Duration::from_secs(3), &mut wake_rx, &mut exit_rx).await {
                 break;
             }
             continue;
         };
+        if !is_current_activity(&app, start_gen) || edge_blocks_activity(&app) {
+            continue;
+        }
 
         let mut running_status = state.status();
         running_status.configured = true;
@@ -1336,9 +1669,9 @@ async fn run_loop(app: tauri::AppHandle) {
             activity_range: prefs.activity_range.clone(),
             active_minutes: started_at.elapsed().as_secs() / 60,
             recent_actions: recent_actions.iter().cloned().collect(),
+            recent_thoughts: recent_thoughts.iter().cloned().collect(),
         };
 
-        let start_gen = state.interrupt_gen.load(Ordering::SeqCst);
         let plan_result = tokio::select! {
             biased;
             _ = exit_rx.wait_for(|stopped| *stopped) => break,
@@ -1346,7 +1679,7 @@ async fn run_loop(app: tauri::AppHandle) {
         };
 
         match plan_result {
-            Ok(plan) => {
+            Ok(mut plan) => {
                 backoff = INITIAL_RETRY_BACKOFF;
                 blocked_auth_key_model = None;
                 let (latest_prefs, _) = load_preferences_and_pet_name();
@@ -1354,12 +1687,17 @@ async fn run_loop(app: tauri::AppHandle) {
                 {
                     continue;
                 }
+                let mut pause_follow_ups = Vec::new();
+                let mut activity_id = String::new();
                 if state.interrupt_gen.load(Ordering::SeqCst) == start_gen
                     && is_pet_ready_for_autonomy(&app)
+                    && !edge_blocks_activity(&app)
                 {
                     seq = seq.wrapping_add(1);
-                    let activity_id = format!("deepseek-activity:{seq}");
-                    execute_plan(
+                    let recent_list: Vec<String> = recent_thoughts.iter().cloned().collect();
+                    enrich_plan_thoughts(&mut plan, &recent_list, seq ^ wall_clock_ms());
+                    activity_id = format!("deepseek-activity:{seq}");
+                    pause_follow_ups = execute_plan(
                         &app,
                         &state,
                         &ctx,
@@ -1381,6 +1719,19 @@ async fn run_loop(app: tauri::AppHandle) {
                         recent_actions.pop_front();
                     }
                     recent_actions.push_back(summary);
+                    if let Some(thought) = &plan.thought {
+                        push_recent_thought(&mut recent_thoughts, thought.clone());
+                    }
+                    let displayed_thought =
+                        if matches!(plan.action, ActivityAction::Walk | ActivityAction::Patrol)
+                            && !plan.follow_up_thoughts.is_empty()
+                        {
+                            let arrival = plan.follow_up_thoughts[0].clone();
+                            push_recent_thought(&mut recent_thoughts, arrival.clone());
+                            Some(arrival)
+                        } else {
+                            plan.thought.clone()
+                        };
                     state.set_status(
                         &app,
                         DeepSeekActivityStatus {
@@ -1389,19 +1740,34 @@ async fn run_loop(app: tauri::AppHandle) {
                             running: true,
                             model: model.clone(),
                             last_action: Some(plan.action.label_zh().into()),
-                            last_thought: plan.thought.clone(),
+                            last_thought: displayed_thought,
                             last_updated_at_ms: Some(wall_clock_ms()),
                             last_error: None,
                         },
                     );
                 }
-                if !wait_interruptible(
-                    Duration::from_millis(plan.pause_ms),
-                    &mut wake_rx,
-                    &mut exit_rx,
-                )
-                .await
-                {
+                let keep_running = if !pause_follow_ups.is_empty() && !activity_id.is_empty() {
+                    deliver_pause_thoughts(
+                        &app,
+                        &state,
+                        &activity_id,
+                        plan.pause_ms,
+                        &pause_follow_ups,
+                        start_gen,
+                        &mut recent_thoughts,
+                        &mut wake_rx,
+                        &mut exit_rx,
+                    )
+                    .await
+                } else {
+                    wait_interruptible(
+                        Duration::from_millis(plan.pause_ms),
+                        &mut wake_rx,
+                        &mut exit_rx,
+                    )
+                    .await
+                };
+                if !keep_running {
                     break;
                 }
             }
@@ -1569,6 +1935,7 @@ mod tests {
             activity_range: ActivityRange::from_preset(ActivityRangePreset::Bottom),
             active_minutes: 12,
             recent_actions: vec!["walk(0.25,0.75)".into()],
+            recent_thoughts: vec!["去右边晒晒太阳~".into()],
         });
         assert!(prompt.contains(DEFAULT_PET_NAME));
         assert!(prompt.contains("1440x900"));
@@ -1576,6 +1943,7 @@ mod tests {
         assert!(prompt.contains("x=0.00..1.00, y=0.70..1.00"));
         assert!(prompt.contains("x=0.25, y=0.75"));
         assert!(prompt.contains("walk(0.25,0.75)"));
+        assert!(prompt.contains("去右边晒晒太阳~"));
     }
 
     #[test]
@@ -1591,6 +1959,7 @@ mod tests {
             activity_range: ActivityRange::default(),
             active_minutes: 0,
             recent_actions: Vec::new(),
+            recent_thoughts: Vec::new(),
         });
         assert!(prompt.contains("DeepSeek娘"));
     }
@@ -1717,6 +2086,7 @@ mod tests {
             activity_range: ActivityRange::default(),
             active_minutes: 3,
             recent_actions: vec![],
+            recent_thoughts: vec![],
         };
 
         // 1. deepseek-chat 请求带 response_format 和 temperature
@@ -1778,5 +2148,81 @@ mod tests {
         assert_eq!(thought_duration_ms(Some("出去逛逛~"), 3_600), Some(3_600));
         let long_ms = thought_duration_ms(Some(forty_five), 3_600).unwrap();
         assert!(long_ms > 3_600 && long_ms <= 6_500);
+    }
+
+    #[test]
+    fn parses_multi_beat_thoughts_with_dedup_and_cap() {
+        let payload = serde_json::json!({
+            "action": "patrol",
+            "targetX": 0.72,
+            "targetY": 0.65,
+            "thought": "出发巡逻左边角落啦~",
+            "thoughts": [
+                "出发巡逻左边角落啦~",
+                "  ",
+                "嗯嗯，这边风景很安静！",
+                "顺便提醒主人喝口水哦~",
+                "第四句超出上限会被忽略"
+            ]
+        });
+        let plan = parse_activity_plan(&payload.to_string(), 0.5, 0.5).unwrap();
+        assert_eq!(plan.thought.as_deref(), Some("出发巡逻左边角落啦~"));
+        assert_eq!(
+            plan.follow_up_thoughts,
+            vec!["嗯嗯，这边风景很安静！", "顺便提醒主人喝口水哦~"]
+        );
+
+        let array_only = serde_json::json!({
+            "action": "stretch",
+            "thoughts": ["呼——伸个懒腰！", "肩膀都松快了~"]
+        });
+        let plan2 = parse_activity_plan(&array_only.to_string(), 0.5, 0.5).unwrap();
+        assert_eq!(plan2.thought.as_deref(), Some("呼——伸个懒腰！"));
+        assert_eq!(plan2.follow_up_thoughts, vec!["肩膀都松快了~"]);
+    }
+
+    #[test]
+    fn enriches_missing_and_follow_up_thoughts_without_repeating_recent_lines() {
+        let mut plan = parse_activity_plan(
+            r#"{"action":"walk","targetX":0.8,"targetY":0.7,"pauseMs":20000,"thought":""}"#,
+            0.3,
+            0.7,
+        )
+        .unwrap();
+        assert!(plan.thought.is_none());
+        assert!(plan.follow_up_thoughts.is_empty());
+
+        let first_walk = action_fallback_thoughts(ActivityAction::Walk)[0].to_owned();
+        let first_arrival = ARRIVAL_FOLLOW_UP_THOUGHTS[0].to_owned();
+        let recent = vec![first_walk.clone(), first_arrival.clone()];
+
+        enrich_plan_thoughts(&mut plan, &recent, 0);
+        let primary = plan.thought.as_deref().expect("应补全主碎碎念");
+        assert_ne!(primary, first_walk);
+        assert_eq!(plan.follow_up_thoughts.len(), 1);
+        assert_ne!(plan.follow_up_thoughts[0], first_arrival);
+        assert_ne!(plan.follow_up_thoughts[0], primary);
+
+        // 已有 follow_up_thoughts 时保持模型原始输出，不再额外追加
+        let mut rich = parse_activity_plan(
+            r#"{"action":"hum","pauseMs":24000,"thought":"啦啦啦~","thoughts":["节拍不错♪"]}"#,
+            0.5,
+            0.5,
+        )
+        .unwrap();
+        enrich_plan_thoughts(&mut rich, &[], 5);
+        assert_eq!(rich.thought.as_deref(), Some("啦啦啦~"));
+        assert_eq!(rich.follow_up_thoughts, vec!["节拍不错♪"]);
+    }
+
+    #[test]
+    fn schedules_pause_thoughts_with_comfortable_spacing_and_tail_margin() {
+        assert!(pause_thought_delays_ms(16_000, 0).is_empty());
+        assert!(pause_thought_delays_ms(8_000, 1).is_empty());
+        assert_eq!(pause_thought_delays_ms(16_000, 1), vec![8_000]);
+        assert_eq!(pause_thought_delays_ms(24_000, 2), vec![8_000, 8_000]);
+        // 12 秒休息只容得下 1 句，避免紧挨下一次活动
+        assert_eq!(pause_thought_delays_ms(12_000, 2), vec![6_000]);
+        assert_eq!(pause_thought_delays_ms(10_000, 1), vec![6_000]);
     }
 }
