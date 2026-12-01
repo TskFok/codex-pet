@@ -1,3 +1,4 @@
+import type { PetExpressionId } from '../types';
 import type { InteractionEffect } from './effects';
 import { IDENTITY_TRANSFORM, type SpriteTransform } from './idle-actions';
 
@@ -22,6 +23,7 @@ export interface WorkFrame {
   transform: SpriteTransform;
   spriteState?: string;
   lookDirectionIndex?: number;
+  expression?: PetExpressionId;
   scroll: number;
   keyIndex: number;
   keyGlow: number;
@@ -94,6 +96,7 @@ export class WorkChoreographer {
     let keyGlow = 0;
     let completion = 0;
     let lookDirectionIndex: number | undefined;
+    let expression: PetExpressionId | undefined;
     let spriteState = ['idle', 'waiting', 'review', 'running'].find((state) => options.availableStates.has(state));
 
     if (typing) {
@@ -130,9 +133,12 @@ export class WorkChoreographer {
           lookDirectionIndex = Math.floor(phaseMs / 300) % 2 === 0 ? 12 : 13;
         } else if (phaseMs < REVIEW_END) {
           spriteMs -= REVIEW_AT;
+          expression = 'confused';
         } else {
           lookDirectionIndex = phaseMs < 1460 ? 13 : 12;
         }
+      } else if (phaseMs >= REVIEW_AT && phaseMs < REVIEW_END) {
+        expression = 'confused';
       }
     } else {
       const nod = Math.sin(Math.PI * clamp01(phaseMs / 200));
@@ -144,6 +150,7 @@ export class WorkChoreographer {
       keyIndex = 11;
       keyGlow = smoothstep(phaseMs / 85) * (1 - smoothstep((phaseMs - 175) / 310));
       completion = smoothstep((phaseMs - 75) / 115) * (1 - smoothstep((phaseMs - 390) / 490));
+      if (phaseMs >= 60) expression = 'excited';
       if (options.hasLookDirections) lookDirectionIndex = 11;
       else if (phaseMs < 215 && options.availableStates.has('running')) spriteState = 'running';
     }
@@ -158,7 +165,7 @@ export class WorkChoreographer {
     }
     this.lastElapsed = elapsedMs;
     return {
-      phase, phaseMs, spriteMs, elapsedMs, entrance, transform, spriteState, lookDirectionIndex,
+      phase, phaseMs, spriteMs, elapsedMs, entrance, transform, spriteState, lookDirectionIndex, expression,
       scroll, keyIndex, keyGlow, completion, effects: effects ?? NO_EFFECTS,
     };
   }

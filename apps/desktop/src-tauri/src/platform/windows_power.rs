@@ -60,6 +60,7 @@ unsafe extern "system" fn window_proc(
         WM_ENTERSIZEMOVE => {
             watch.moving.set(true);
             crate::autonomy::interrupt_user_activity(app);
+            super::preview_drag(app);
         }
         WM_MOVE if watch.moving.get() && !PROGRAMMATIC_MOVE.get() => {
             super::preview_drag(app);

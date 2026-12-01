@@ -16,11 +16,75 @@ use std::fmt;
 use tauri::Emitter;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+const DRAG_MOVE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(24);
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+const DRAG_MOVE_THRESHOLD: f64 = 1.0;
+
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct DragMoveEvent {
+    pub(crate) dx: f64,
+    pub(crate) dy: f64,
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 #[derive(Default)]
-pub(crate) struct EdgeRuntime(std::sync::Mutex<EdgePeekState>);
+struct DragMotionTracker {
+    monitor_id: Option<String>,
+    anchor: Option<(f64, f64)>,
+    last_emit: Option<std::time::Instant>,
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+impl DragMotionTracker {
+    fn record(
+        &mut self,
+        placement: &WindowPlacement,
+        now: std::time::Instant,
+    ) -> Option<DragMoveEvent> {
+        if !placement.x.is_finite() || !placement.y.is_finite() {
+            return None;
+        }
+        if self.anchor.is_none() || self.monitor_id != placement.monitor_id {
+            self.monitor_id = placement.monitor_id.clone();
+            self.anchor = Some((placement.x, placement.y));
+            self.last_emit = Some(now);
+            return None;
+        }
+        let (ax, ay) = self.anchor?;
+        let dx = placement.x - ax;
+        let dy = placement.y - ay;
+        if dx.hypot(dy) < DRAG_MOVE_THRESHOLD {
+            return None;
+        }
+        if self
+            .last_emit
+            .is_some_and(|last| now.saturating_duration_since(last) < DRAG_MOVE_INTERVAL)
+        {
+            return None;
+        }
+        self.anchor = Some((placement.x, placement.y));
+        self.last_emit = Some(now);
+        Some(DragMoveEvent { dx, dy })
+    }
+
+    fn reset(&mut self) {
+        self.monitor_id = None;
+        self.anchor = None;
+        self.last_emit = None;
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct EdgeRuntime {
+    state: std::sync::Mutex<EdgePeekState>,
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    drag: std::sync::Mutex<DragMotionTracker>,
+}
 
 pub(crate) fn edge_state(app: &tauri::AppHandle) -> EdgePeekState {
-    *app.state::<EdgeRuntime>().0.lock().unwrap()
+    *app.state::<EdgeRuntime>().state.lock().unwrap()
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -28,7 +92,7 @@ fn set_edge_state(app: &tauri::AppHandle, side: Option<EdgeSide>, dragging: bool
     let next = EdgePeekState { side, dragging };
     let changed = {
         let state = app.state::<EdgeRuntime>();
-        let mut current = state.0.lock().unwrap();
+        let mut current = state.state.lock().unwrap();
         std::mem::replace(&mut *current, next) != next
     };
     if changed {
@@ -96,6 +160,9 @@ pub fn set_pet_visible(app: &tauri::AppHandle, visible: bool) -> tauri::Result<(
     flush_placement(app);
     if visible {
         restore_placement(app)?;
+    } else {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        app.state::<EdgeRuntime>().drag.lock().unwrap().reset();
     }
     #[cfg(target_os = "macos")]
     {
@@ -385,16 +452,28 @@ fn capture_drag(
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn preview_drag(app: &tauri::AppHandle) {
-    let side = capture_drag(app)
-        .ok()
-        .flatten()
+    let captured = capture_drag(app).ok().flatten();
+    let motion = captured.as_ref().and_then(|(raw, _)| {
+        app.state::<EdgeRuntime>()
+            .drag
+            .lock()
+            .unwrap()
+            .record(raw, std::time::Instant::now())
+    });
+    let side = captured
         .and_then(|(raw, area)| crate::placement::snap_edge_placement(raw, &area))
         .map(|(side, _)| side);
     set_edge_state(app, side, true);
+    if side.is_none()
+        && let Some(event) = motion
+    {
+        let _ = app.emit_to("pet", "pet:drag-move", event);
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn finish_drag(app: &tauri::AppHandle) -> Option<EdgeSide> {
+    app.state::<EdgeRuntime>().drag.lock().unwrap().reset();
     let result = (|| {
         if let Some((raw, area)) = capture_drag(app)? {
             let (side, target) = crate::placement::snap_edge_placement(raw.clone(), &area)
@@ -432,5 +511,79 @@ pub(crate) fn update_hit_region(
     {
         let _ = (window, frame, mask, pet_mask, bubble_input);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn placement(x: f64, y: f64, monitor_id: &str) -> WindowPlacement {
+        WindowPlacement {
+            x,
+            y,
+            scale: 1.0,
+            monitor_id: Some(monitor_id.into()),
+        }
+    }
+
+    #[test]
+    fn drag_motion_tracker_anchors_throttles_accumulates_and_resets_across_monitors() {
+        let mut tracker = DragMotionTracker::default();
+        let start = Instant::now();
+
+        // 首次采样只建立锚点，不产生虚假位移。
+        assert_eq!(tracker.record(&placement(100.0, 200.0, "m1"), start), None);
+
+        // 节流窗口内的位移累积，窗口到达后一次性上报完整偏移。
+        assert_eq!(
+            tracker.record(
+                &placement(112.0, 204.0, "m1"),
+                start + Duration::from_millis(10)
+            ),
+            None
+        );
+        assert_eq!(
+            tracker.record(
+                &placement(130.0, 195.0, "m1"),
+                start + Duration::from_millis(25)
+            ),
+            Some(DragMoveEvent { dx: 30.0, dy: -5.0 })
+        );
+
+        // 小于最小距离阈值不发送。
+        assert_eq!(
+            tracker.record(
+                &placement(130.4, 195.4, "m1"),
+                start + Duration::from_millis(60)
+            ),
+            None
+        );
+
+        // 跨屏切换时重置锚点，避免不同显示器坐标系产生巨幅速度尖峰。
+        assert_eq!(
+            tracker.record(
+                &placement(12.0, 40.0, "m2"),
+                start + Duration::from_millis(90)
+            ),
+            None
+        );
+        assert_eq!(
+            tracker.record(
+                &placement(28.0, 46.0, "m2"),
+                start + Duration::from_millis(120)
+            ),
+            Some(DragMoveEvent { dx: 16.0, dy: 6.0 })
+        );
+
+        tracker.reset();
+        assert_eq!(
+            tracker.record(
+                &placement(500.0, 500.0, "m2"),
+                start + Duration::from_millis(160)
+            ),
+            None
+        );
     }
 }

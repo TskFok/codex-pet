@@ -1,5 +1,6 @@
 import type { InteractionEffect } from '../animation/effects';
-import type { EdgeSide, PetSnapshot, PetSoundCue } from '../types';
+import { EXPRESSION_IDS, EXPRESSION_LABELS, EXPRESSION_QUIPS } from '../animation/expressions';
+import type { EdgeSide, PetExpressionId, PetSnapshot, PetSoundCue } from '../types';
 import { PET_STAGE_HEIGHT, PET_STAGE_WIDTH, PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH } from './pet';
 import { isSubagentSession } from './reminder';
 
@@ -30,6 +31,8 @@ export interface InteractionBubble {
 
 export interface InteractionOutcome {
   steps?: InteractionStep[];
+  expression?: PetExpressionId;
+  expressionDurationMs?: number;
   effect?: InteractionEffect;
   sound?: PetSoundCue;
   bubble?: InteractionBubble;
@@ -134,13 +137,25 @@ const EDGE_CLICK_LINES = [
   '嘘——我只是偷偷瞄一眼！',
 ];
 
-const SHOWCASE_SEQUENCE: Array<{ state: string; label: string; durationMs?: number }> = [
-  { state: 'jumping', label: '开心跳跃' },
-  { state: 'waving', label: '招手打招呼' },
-  { state: 'running-right', label: '向右冲刺', durationMs: 1400 },
-  { state: 'running-left', label: '向左冲刺', durationMs: 1400 },
-  { state: 'review', label: '认真审阅', durationMs: 1600 },
-  { state: 'waiting', label: '乖巧等待', durationMs: 1600 },
+const SHOWCASE_SEQUENCE: Array<{
+  state?: string;
+  expression?: PetExpressionId;
+  label: string;
+  detail?: string;
+  durationMs?: number;
+}> = [
+  { state: 'jumping', expression: 'excited', label: '开心跳跃' },
+  { state: 'waving', expression: 'happy', label: '招手打招呼' },
+  { state: 'running-right', expression: 'excited', label: '向右冲刺', durationMs: 1400 },
+  { state: 'running-left', expression: 'happy', label: '向左冲刺', durationMs: 1400 },
+  { state: 'review', expression: 'confused', label: '认真审阅', durationMs: 1600 },
+  { state: 'waiting', expression: 'shy', label: '乖巧等待', durationMs: 1600 },
+  ...EXPRESSION_IDS.map((expression) => ({
+    expression,
+    label: `表情 · ${EXPRESSION_LABELS[expression]}`,
+    detail: EXPRESSION_QUIPS[expression],
+    durationMs: 2600,
+  })),
 ];
 
 function clamp(value: number, min: number, max: number): number {
@@ -218,6 +233,7 @@ export class PetInteractionController {
   private lineCounters = new Map<string, number>();
   private showcaseIndex = 0;
   private headAlternator = 0;
+  private centerAlternator = 0;
 
   constructor(initialStats?: PetInteractionStats) {
     this.stats = initialStats ? { ...initialStats } : loadStats();
@@ -236,6 +252,8 @@ export class PetInteractionController {
       this.recordInteraction(2, 1);
       return {
         steps: [{ state: 'jumping' }],
+        expression: 'excited',
+        expressionDurationMs: 2800,
         effect: { x, y, kind: 'snack', bounce: 1.15 },
         sound: 'feed',
         bubble: this.makeBubble(
@@ -247,18 +265,19 @@ export class PetInteractionController {
       };
     }
 
-    // 2. Shift + 单击：动作轮播展示
+    // 2. Shift + 单击：动作与表情轮播展示
     if (event.shiftKey) {
       this.recordInteraction(1, 0);
       const item = SHOWCASE_SEQUENCE[this.showcaseIndex % SHOWCASE_SEQUENCE.length];
       this.showcaseIndex += 1;
       return {
-        steps: [{ state: item.state, durationMs: item.durationMs }],
+        ...(item.state ? { steps: [{ state: item.state, durationMs: item.durationMs }] } : {}),
+        ...(item.expression ? { expression: item.expression, expressionDurationMs: item.durationMs ?? 2400 } : {}),
         effect: { x, y, kind: 'star', bounce: 0.9 },
         sound: 'showcase',
         bubble: this.makeBubble(
-          `${context.petName} · 动作演示`,
-          `正在表演：${item.label}`,
+          `${context.petName} · ${item.state ? '动作演示' : item.label}`,
+          item.detail ?? `正在表演：${item.label}`,
           [],
           nowMs + 2600,
         ),
@@ -268,6 +287,8 @@ export class PetInteractionController {
     // 3. 眩晕恢复冷却期内轻柔反馈
     if (nowMs < this.dizzyUntilMs) {
       return {
+        expression: 'angry',
+        expressionDurationMs: 2000,
         effect: { x, y, kind: 'dizzy', bounce: 0.5, count: 2 },
         sound: 'dizzy_recover',
         bubble: this.makeBubble(
@@ -289,6 +310,8 @@ export class PetInteractionController {
       this.recordInteraction(0, 0);
       return {
         steps: [{ state: 'failed' }],
+        expression: 'dizzy',
+        expressionDurationMs: 3200,
         effect: { x, y, kind: 'dizzy', bounce: 1.3 },
         sound: 'dizzy',
         bubble: this.makeBubble(
@@ -314,6 +337,8 @@ export class PetInteractionController {
       this.recordInteraction(2, 0);
       return {
         steps: [{ state: 'running-right', durationMs: 650 }, { state: 'jumping' }],
+        expression: 'excited',
+        expressionDurationMs: 2800,
         effect: { x, y, kind: 'star', bounce: 1.2, count: 6 },
         sound: 'triple_combo',
         bubble: this.makeBubble(
@@ -330,6 +355,8 @@ export class PetInteractionController {
       this.recordInteraction(1, 0);
       return {
         steps: [{ state: 'jumping' }],
+        expression: 'happy',
+        expressionDurationMs: 2400,
         effect: { x, y, kind: 'sparkle', bounce: 1.05, count: 6 },
         sound: 'double_click',
         bubble: this.makePanelBubble(
@@ -344,9 +371,13 @@ export class PetInteractionController {
     const zone = classifyHitZone(x, y);
     if (zone === 'head') {
       this.recordInteraction(1, 0);
-      const state = this.headAlternator++ % 2 === 0 ? 'waving' : 'jumping';
+      const turn = this.headAlternator++;
+      const state = turn % 2 === 0 ? 'waving' : 'jumping';
+      const expression: PetExpressionId = turn % 2 === 0 ? 'happy' : 'shy';
       return {
         steps: [{ state }],
+        expression,
+        expressionDurationMs: 2400,
         effect: { x, y, kind: 'heart', bounce: 0.85 },
         sound: 'pet_head',
         bubble: this.makeBubble(
@@ -361,6 +392,8 @@ export class PetInteractionController {
       this.recordInteraction(1, 0);
       return {
         steps: [{ state: 'running-right', durationMs: 950 }],
+        expression: 'shy',
+        expressionDurationMs: 2000,
         effect: { x, y, kind: 'note', bounce: 0.95 },
         sound: 'dodge',
         bubble: this.makeBubble(
@@ -375,6 +408,8 @@ export class PetInteractionController {
       this.recordInteraction(1, 0);
       return {
         steps: [{ state: 'running-left', durationMs: 950 }],
+        expression: 'shy',
+        expressionDurationMs: 2000,
         effect: { x, y, kind: 'note', bounce: 0.95 },
         sound: 'dodge',
         bubble: this.makeBubble(
@@ -389,6 +424,8 @@ export class PetInteractionController {
       this.recordInteraction(1, 0);
       return {
         steps: [{ state: 'jumping' }],
+        expression: 'surprised',
+        expressionDurationMs: 2200,
         effect: { x, y, kind: 'star', bounce: 1.2 },
         sound: 'tickle_feet',
         bubble: this.makeBubble(
@@ -401,8 +438,11 @@ export class PetInteractionController {
     }
 
     this.recordInteraction(1, 0);
+    const centerExpression: PetExpressionId = this.centerAlternator++ % 2 === 0 ? 'happy' : 'confused';
     return {
       steps: [{ state: 'waving' }],
+      expression: centerExpression,
+      expressionDurationMs: 2200,
       effect: { x, y, kind: 'sparkle', bounce: 1.0 },
       sound: 'poke_body',
       bubble: this.makeBubble(
@@ -422,6 +462,8 @@ export class PetInteractionController {
       this.recordInteraction(2, 1);
       return {
         steps: [{ state: 'jumping' }],
+        expression: 'excited',
+        expressionDurationMs: 2800,
         effect: { x: 0.5, y: 0.68, kind: 'snack', bounce: 1.15, count: 6 },
         sound: 'feed',
         bubble: this.makePanelBubble(context.petName, this.pickLine('feed', FEED_LINES), nowMs),
@@ -434,6 +476,8 @@ export class PetInteractionController {
         { state: 'running-left', durationMs: 700 },
         { state: 'jumping' },
       ],
+      expression: 'excited',
+      expressionDurationMs: 2800,
       effect: { x: 0.5, y: 0.66, kind: 'note', bounce: 1.1, count: 6 },
       sound: 'play',
       bubble: this.makePanelBubble(context.petName, this.pickLine('play', PLAY_LINES), nowMs),
@@ -443,6 +487,8 @@ export class PetInteractionController {
   handleEdgeClick(event: PetClickEvent, nowMs: number, context: InteractionContext): InteractionOutcome {
     this.recordInteraction(1, 0);
     return {
+      expression: 'surprised',
+      expressionDurationMs: 1800,
       effect: { x: event.x, y: event.y, kind: 'sparkle', bounce: 0, count: 3 },
       sound: 'poke_body',
       bubble: this.makeBubble(
@@ -457,6 +503,8 @@ export class PetInteractionController {
   handleEdgeUndock(nowMs: number, context: InteractionContext): InteractionOutcome {
     this.recordInteraction(1, 0);
     return {
+      expression: 'happy',
+      expressionDurationMs: 2000,
       effect: { x: 0.5, y: 0.72, kind: 'heart', bounce: 0, count: 4 },
       sound: 'double_click',
       bubble: this.makeBubble(context.petName, '嘿咻，我出来啦！', [], nowMs + QUIP_DURATION_MS),
@@ -466,6 +514,8 @@ export class PetInteractionController {
   handleDragEnd(nowMs: number, context: InteractionContext, edge?: EdgeSide | null): InteractionOutcome | undefined {
     if (edge) {
       return {
+        expression: 'shy',
+        expressionDurationMs: 2000,
         effect: { x: edge === 'left' ? 0.08 : 0.92, y: 0.72, kind: 'sparkle', bounce: 0, count: 3 },
         sound: 'drag_drop',
         bubble: this.makeBubble(context.petName, this.pickLine('edge-drop', EDGE_DROP_LINES), [], nowMs + QUIP_DURATION_MS),
@@ -475,6 +525,8 @@ export class PetInteractionController {
     this.lastDragReactAtMs = nowMs;
     return {
       steps: [{ state: 'jumping' }],
+      expression: 'happy',
+      expressionDurationMs: 2200,
       effect: { x: 0.5, y: 0.72, kind: 'sparkle', bounce: 0.9, count: 4 },
       sound: 'drag_drop',
       bubble: this.makeBubble(

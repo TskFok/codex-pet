@@ -2634,3 +2634,65 @@ it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，�
     vi.unstubAllGlobals();
   }
 });
+
+it('拖拽移动桌宠时转发 pet:drag-move、暂停待机编排与指针反应，并打断自主活动与在松手后恢复', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(api, 'settings').mockResolvedValue({
+    revision: 1, fps: 30, sound: false, interactionSound: false, ambientSound: false, autostart: false,
+    mutedSources: [], petId: 'yueying-cape-dancer', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  });
+  vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
+  vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
+  const renderer = {
+    setState: vi.fn(),
+    setFps: vi.fn(),
+    setEdgePeek: vi.fn(),
+    setEdgePeekUrgent: vi.fn(),
+    setIdleChoreographyEnabled: vi.fn(),
+    setMouseReactionEnabled: vi.fn(),
+    interruptIdleAction: vi.fn(),
+    handlePointer: vi.fn(),
+    handleDragMove: vi.fn(),
+    triggerInteractionEffect: vi.fn(),
+  };
+  const handle = bindReminder(
+    document.querySelector('canvas')!,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
+  const deliver = (name: string, payload: unknown) => {
+    const listener = [...vi.mocked(listen).mock.calls].reverse().find(([event]) => event === name);
+    if (!listener) throw new Error(`缺少 ${name} 监听`);
+    listener[1]({ event: name, id: 1, payload });
+  };
+  try {
+    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)));
+
+    // 自主漫步进行中被用户抓起拖拽：应立刻切入拖拽提起并打断自主活动
+    deliver('pet:activity', { id: 'act-1', phase: 'start', state: 'running-right' });
+    expect(renderer.setState).toHaveBeenLastCalledWith('running-right', expect.any(Number), true);
+
+    deliver('pet:edge-state', { side: null, dragging: true });
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: null, dragging: true }, expect.any(Number));
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
+    expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(false, false);
+
+    // 拖拽中转发速度位移并忽略悬停指针事件
+    deliver('pet:drag-move', { dx: 24, dy: -4 });
+    expect(renderer.handleDragMove).toHaveBeenLastCalledWith({ dx: 24, dy: -4 }, expect.any(Number));
+    deliver('pet:pointer', { x: 0.5, y: 0.7, dx: 0, dy: 0, hoveringPet: true, hoveringBubble: false, pressed: true });
+    expect(renderer.handlePointer).not.toHaveBeenCalled();
+
+    // 即使 drag-end 未携带 edge 字段也应可靠复位 dragging=false
+    deliver('pet:drag-end', {});
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: null, dragging: false }, expect.any(Number));
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

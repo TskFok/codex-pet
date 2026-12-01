@@ -3,8 +3,22 @@ use pet_core::{
     decode_event,
 };
 use serde_json::Value;
+use std::{
+    env,
+    ffi::OsStr,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+};
 
 pub type AdapterError = String;
+
+const MAX_MESSAGE_FILES: usize = 32;
+const MAX_MESSAGE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_MESSAGE_PREFIX_BYTES: usize = 16 * 1024;
+const MAX_TRANSCRIPT_LINES: usize = 8;
+const MAX_TRANSCRIPT_READ_BYTES: u64 = 512 * 1024;
+const ANTIGRAVITY_PRODUCTS: [&str; 3] = ["antigravity", "antigravity-cli", "antigravity-ide"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
@@ -81,18 +95,13 @@ pub fn normalize_antigravity(
             (turn_id, EventKind::TurnEnded { outcome })
         }
     };
-    let is_subagent = input.get("isSubagent").and_then(Value::as_bool) == Some(true)
-        || input
-            .get("parentConversationId")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .is_some_and(|parent| !parent.is_empty() && parent != session_id);
+    let (is_subagent, parent_session_id) = detect_subagent(input, session_id);
     let envelope = EventEnvelope {
         schema_version: SCHEMA_VERSION,
         event_id: uuid::Uuid::new_v4().to_string(),
         identity: identity.clone(),
         session_id: session_id.into(),
-        parent_session_id: None,
+        parent_session_id,
         is_subagent,
         turn_id,
         upstream_event_id: None,
@@ -109,6 +118,353 @@ pub fn normalize_antigravity(
     let bytes = serde_json::to_vec(&envelope).map_err(|_| "统一事件序列化失败")?;
     decode_event(&bytes).map_err(|_| "统一事件不符合协议限制")?;
     Ok(vec![envelope])
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TranscriptCheck {
+    Subagent(Option<String>),
+    Root,
+    Unknown,
+}
+
+/// Antigravity 当前公共 Hook stdin 仅携带通用元数据，不含 `isSubagent` / `parentConversationId`。
+/// 因此按以下优先级识别子代理（绝不把任何提示词、transcript 或本机路径写入事件）：
+/// 1. 显式载荷字段（`isSubagent` / `parentConversationId` 等，兼容未来宿主）；
+/// 2. 会话 `.system_generated/messages/`（含 `undelivered/`）中由父会话 `invoke_subagent` 派发的消息元数据；
+/// 3. 会话 `transcriptPath` 首段在 `USER_INPUT` / `PLANNER_RESPONSE` 之前出现的父会话 `[Message]` 系统消息。
+fn detect_subagent(input: &Value, session_id: &str) -> (bool, Option<String>) {
+    let explicit_parent = input
+        .get("parentConversationId")
+        .or_else(|| input.get("parent_conversation_id"))
+        .and_then(Value::as_str)
+        .and_then(|value| sanitize_parent_id(value, session_id));
+    let explicit_flag = input
+        .get("isSubagent")
+        .or_else(|| input.get("is_subagent"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if explicit_flag || explicit_parent.is_some() {
+        return (true, explicit_parent);
+    }
+
+    let mut system_dirs = Vec::new();
+    let mut transcript_paths = Vec::new();
+
+    if let Some(artifact_dir) = absolute_path_field(input, "artifactDirectoryPath") {
+        push_unique(&mut system_dirs, artifact_dir.join(".system_generated"));
+    }
+    if let Some(transcript_path) = absolute_path_field(input, "transcriptPath") {
+        if let Some(system_dir) = find_system_generated_ancestor(&transcript_path) {
+            push_unique(&mut system_dirs, system_dir);
+        }
+        push_unique(&mut transcript_paths, transcript_path);
+    }
+
+    let has_existing_input_path = system_dirs.iter().any(|dir| is_regular_dir(dir))
+        || transcript_paths
+            .iter()
+            .any(|path| is_regular_file(path).is_some());
+    if !has_existing_input_path && is_safe_path_segment(session_id) {
+        for gemini_root in antigravity_gemini_roots() {
+            for product in ANTIGRAVITY_PRODUCTS {
+                let candidate = gemini_root
+                    .join(product)
+                    .join("brain")
+                    .join(session_id)
+                    .join(".system_generated");
+                if is_regular_dir(&candidate) {
+                    push_unique(&mut system_dirs, candidate);
+                }
+            }
+        }
+    }
+
+    for system_dir in &system_dirs {
+        if let Some(parent) = inspect_messages_dir(&system_dir.join("messages"), session_id)
+            .or_else(|| {
+                inspect_messages_dir(&system_dir.join("messages").join("undelivered"), session_id)
+            })
+        {
+            return (true, parent);
+        }
+        let logs = system_dir.join("logs");
+        push_unique(&mut transcript_paths, logs.join("transcript.jsonl"));
+        push_unique(&mut transcript_paths, logs.join("transcript_full.jsonl"));
+    }
+
+    for transcript_path in &transcript_paths {
+        match inspect_transcript(transcript_path, session_id) {
+            TranscriptCheck::Subagent(parent) => return (true, parent),
+            TranscriptCheck::Root => return (false, None),
+            TranscriptCheck::Unknown => {}
+        }
+    }
+
+    (false, None)
+}
+
+fn sanitize_parent_id(raw: &str, session_id: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed == session_id
+        || trimmed.eq_ignore_ascii_case("system")
+        || trimmed.contains(['/', '\\'])
+        || trimmed.chars().any(char::is_control)
+        || trimmed.chars().count() > 256
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn is_safe_path_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn absolute_path_field(input: &Value, field: &str) -> Option<PathBuf> {
+    let raw = input.get(field).and_then(Value::as_str)?.trim();
+    if raw.is_empty() || raw.contains('\0') {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    path.is_absolute().then_some(path)
+}
+
+fn find_system_generated_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut current = path.parent();
+    for _ in 0..3 {
+        let dir = current?;
+        if dir.file_name() == Some(OsStr::new(".system_generated")) {
+            return Some(dir.to_path_buf());
+        }
+        current = dir.parent();
+    }
+    None
+}
+
+fn antigravity_gemini_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(config_home) = env::var_os("ANTIGRAVITY_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        && let Some(parent) = config_home.parent()
+    {
+        push_unique(&mut roots, parent.to_path_buf());
+    }
+    if let Some(home) = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    {
+        push_unique(&mut roots, home.join(".gemini"));
+    }
+    roots
+}
+
+fn push_unique(list: &mut Vec<PathBuf>, item: PathBuf) {
+    if !list.iter().any(|existing| existing == &item) {
+        list.push(item);
+    }
+}
+
+fn is_regular_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn is_regular_file(path: &Path) -> Option<u64> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    (meta.is_file() && !meta.file_type().is_symlink()).then_some(meta.len())
+}
+
+fn inspect_messages_dir(dir: &Path, session_id: &str) -> Option<Option<String>> {
+    if !is_regular_dir(dir) {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    let mut scanned = 0usize;
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if name == "read.json" || !name.ends_with(".json") {
+            continue;
+        }
+        let path = entry.path();
+        let Some(len) = is_regular_file(&path) else {
+            continue;
+        };
+        scanned += 1;
+        if scanned > MAX_MESSAGE_FILES {
+            break;
+        }
+        if let Some(parent) = inspect_message_file(&path, len, session_id) {
+            return Some(parent);
+        }
+    }
+    None
+}
+
+fn inspect_message_file(path: &Path, len: u64, session_id: &str) -> Option<Option<String>> {
+    let file = File::open(path).ok()?;
+    if len <= MAX_MESSAGE_BYTES {
+        let mut bytes = Vec::with_capacity(len.min(64 * 1024) as usize);
+        file.take(MAX_MESSAGE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > MAX_MESSAGE_BYTES {
+            return inspect_message_prefix(
+                &bytes[..bytes.len().min(MAX_MESSAGE_PREFIX_BYTES)],
+                session_id,
+            );
+        }
+        let value: Value = serde_json::from_slice(&bytes).ok()?;
+        if value
+            .get("recipient")
+            .and_then(Value::as_str)
+            .is_some_and(|recipient| recipient != session_id)
+        {
+            return None;
+        }
+        let invoked = value
+            .pointer("/sourceMetadata/tool/toolCall/name")
+            .and_then(Value::as_str)
+            == Some("invoke_subagent");
+        let from_parent = value
+            .pointer("/renderDetails/messageTitle")
+            .and_then(Value::as_str)
+            == Some("Message from Parent Agent");
+        if invoked || from_parent {
+            let parent = value
+                .pointer("/sourceMetadata/tool/conversationId")
+                .and_then(Value::as_str)
+                .and_then(|raw| sanitize_parent_id(raw, session_id))
+                .or_else(|| {
+                    value
+                        .get("sender")
+                        .and_then(Value::as_str)
+                        .and_then(|raw| sanitize_parent_id(raw, session_id))
+                });
+            return Some(parent);
+        }
+        return None;
+    }
+
+    let mut prefix = Vec::with_capacity(MAX_MESSAGE_PREFIX_BYTES);
+    file.take(MAX_MESSAGE_PREFIX_BYTES as u64)
+        .read_to_end(&mut prefix)
+        .ok()?;
+    inspect_message_prefix(&prefix, session_id)
+}
+
+fn inspect_message_prefix(bytes: &[u8], session_id: &str) -> Option<Option<String>> {
+    let text = String::from_utf8_lossy(bytes);
+    if let Some(recipient) = extract_json_string_field(&text, "recipient")
+        && recipient != session_id
+    {
+        return None;
+    }
+    if extract_json_string_field(&text, "messageTitle").as_deref()
+        == Some("Message from Parent Agent")
+    {
+        let parent = extract_json_string_field(&text, "sender")
+            .and_then(|raw| sanitize_parent_id(&raw, session_id));
+        return Some(parent);
+    }
+    None
+}
+
+fn extract_json_string_field(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let start = text.find(&needle)? + needle.len();
+    let rest = text[start..].trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in rest.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '"' => return Some(out),
+            _ => out.push(ch),
+        }
+        if out.len() > 256 {
+            return None;
+        }
+    }
+    None
+}
+
+fn inspect_transcript(path: &Path, session_id: &str) -> TranscriptCheck {
+    if is_regular_file(path).is_none() {
+        return TranscriptCheck::Unknown;
+    }
+    let Ok(file) = File::open(path) else {
+        return TranscriptCheck::Unknown;
+    };
+    let mut reader = BufReader::new(file.take(MAX_TRANSCRIPT_READ_BYTES));
+    let mut line = String::new();
+    for _ in 0..MAX_TRANSCRIPT_LINES {
+        line.clear();
+        let Ok(read) = reader.read_line(&mut line) else {
+            return TranscriptCheck::Unknown;
+        };
+        if read == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            return TranscriptCheck::Unknown;
+        };
+        let source = value.get("source").and_then(Value::as_str);
+        let step_type = value.get("type").and_then(Value::as_str);
+        if source == Some("USER_EXPLICIT")
+            || matches!(step_type, Some("USER_INPUT" | "PLANNER_RESPONSE"))
+        {
+            return TranscriptCheck::Root;
+        }
+        if source == Some("SYSTEM")
+            && step_type == Some("SYSTEM_MESSAGE")
+            && let Some(content) = value.get("content").and_then(Value::as_str)
+            && let Some(parent) = extract_parent_from_system_message(content, session_id)
+        {
+            return TranscriptCheck::Subagent(Some(parent));
+        }
+    }
+    TranscriptCheck::Unknown
+}
+
+fn extract_parent_from_system_message(content: &str, session_id: &str) -> Option<String> {
+    for line in content.lines().take(16) {
+        let Some(rest) = line.trim_start().strip_prefix("[Message]") else {
+            continue;
+        };
+        if !rest.contains("timestamp=") {
+            continue;
+        }
+        for token in rest.split_whitespace() {
+            if let Some(sender) = token.strip_prefix("sender=") {
+                return sanitize_parent_id(sender, session_id);
+            }
+        }
+    }
+    None
 }
 
 fn required<'a>(input: &'a Value, field: &str) -> Result<&'a str, AdapterError> {

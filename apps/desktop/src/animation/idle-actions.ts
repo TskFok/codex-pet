@@ -1,4 +1,4 @@
-import type { IdleActionId } from '../types';
+import type { IdleActionId, PetExpressionId } from '../types';
 import type { InteractionEffect } from './effects';
 
 export interface SpriteTransform {
@@ -37,11 +37,12 @@ export interface IdleChoreographyFrame {
   transform: SpriteTransform;
   spriteState?: string;
   lookDirectionIndex?: number;
+  expression?: PetExpressionId;
   effect?: InteractionEffect;
   activeAction?: IdleActionId;
 }
 
-type ActionPose = Pick<IdleChoreographyFrame, 'transform' | 'lookDirectionIndex' | 'spriteState'>;
+type ActionPose = Pick<IdleChoreographyFrame, 'transform' | 'lookDirectionIndex' | 'spriteState' | 'expression'>;
 type ActionContext = Omit<IdleChoreographyOptions, 'enabled'> & { side: number };
 type Keyframe = readonly [progress: number, pose?: Partial<SpriteTransform>];
 type EffectPulse = { at: number; effect: InteractionEffect };
@@ -176,7 +177,10 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
   },
   stretch: {
     label: '伸懒腰', durationMs: 2400, weight: 13,
-    pose: (t, ctx) => ({ transform: interpolate(t, STRETCH_POSES, ctx.side) }),
+    pose: (t, ctx) => ({
+      transform: interpolate(t, STRETCH_POSES, ctx.side),
+      expression: t >= 0.14 && t < 0.56 ? 'sleepy' : t >= 0.56 && t < 0.9 ? 'happy' : undefined,
+    }),
     pulses: [pulse(0.56, 'sparkle', 2)],
   },
   doze: {
@@ -184,7 +188,11 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     pose: (t, ctx) => {
       const transform = interpolate(t, DOZE_POSES, ctx.side);
       transform.scaleY += 0.008 * Math.sin(2 * TAU * t) * envelope(t, 0.2, 0.22);
-      return { transform, spriteState: t >= 0.1 && t < 0.86 ? state(ctx, 'waiting') : undefined };
+      return {
+        transform,
+        spriteState: t >= 0.1 && t < 0.86 ? state(ctx, 'waiting') : undefined,
+        expression: t >= 0.1 && t < 0.84 ? 'sleepy' : t >= 0.84 && t < 0.95 ? 'surprised' : undefined,
+      };
     },
     pulses: [pulse(0.25, 'zzz', 1, 0.59), pulse(0.46, 'zzz', 1, 0.55), pulse(0.69, 'zzz', 1, 0.61)],
   },
@@ -198,6 +206,7 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
         transform: { rotation: 0.1 * swing, offsetX: 0.038 * swing, offsetY: -0.018 * beat,
           scaleX: 1 + 0.014 * beat, scaleY: 1 - 0.022 * beat },
         spriteState: t >= 0.36 && t < 0.66 ? state(ctx, 'waving') : undefined,
+        expression: t >= 0.1 && t < 0.9 ? 'happy' : undefined,
       };
     },
     pulses: [pulse(0.2, 'note', 1, 0.42), pulse(0.4, 'note', 1, 0.58), pulse(0.6, 'note', 1, 0.48)],
@@ -207,6 +216,7 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     pose: (t, ctx) => ({
       transform: interpolate(t, HOP_POSES, ctx.side),
       spriteState: t >= 0.13 && t < 0.83 ? state(ctx, 'jumping') : undefined,
+      expression: t >= 0.1 && t < 0.92 ? 'excited' : undefined,
     }),
     pulses: [pulse(0.16, 'star', 2, 0.56, 0.78), pulse(0.48, 'sparkle', 1, 0.44, 0.78)],
   },
@@ -233,9 +243,10 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     pose: (t, ctx) => {
       const transform = interpolate(t, PEEK_POSES, ctx.side);
       if (t < 0.11 || t >= 0.9) return { transform };
+      const expression: PetExpressionId | undefined = t >= 0.22 && t < 0.8 ? 'confused' : undefined;
       return ctx.hasLookDirections
-        ? { transform, lookDirectionIndex: direction((t < 0.64 ? 2 : -2) * ctx.side) }
-        : { transform, spriteState: state(ctx, 'review') };
+        ? { transform, lookDirectionIndex: direction((t < 0.64 ? 2 : -2) * ctx.side), expression }
+        : { transform, spriteState: state(ctx, 'review'), expression };
     },
     pulses: [pulse(0.33, 'question', 1, 0.61)],
   },
@@ -250,6 +261,7 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
         transform: { rotation: 0.13 * wiggle * ctx.side, offsetX: 0.018 * wiggle * ctx.side,
           offsetY: -0.046 * hop, scaleX: 1 + 0.065 * jelly, scaleY: 1 - 0.065 * jelly + 0.028 * hop },
         spriteState: t >= 0.08 && t < 0.55 ? state(ctx, 'waving') : undefined,
+        expression: t >= 0.06 && t < 0.94 ? 'happy' : undefined,
       };
     },
     pulses: [pulse(0.42, 'heart', 3)],
@@ -284,9 +296,10 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
       const transform = { ...IDENTITY_TRANSFORM, offsetY: (-0.04 + 0.015 * Math.cos(2 * TAU * t)) * strength,
         rotation: 0.05 * Math.sin(TAU * t) * strength * ctx.side };
       if (t < 0.12 || t >= 0.94) return { transform };
+      const expression: PetExpressionId | undefined = t >= 0.42 && t < 0.84 ? 'shy' : undefined;
       return ctx.hasLookDirections
-        ? { transform, lookDirectionIndex: direction((t < 0.28 ? -1 : t >= 0.59 && t < 0.78 ? 1 : 0) * ctx.side) }
-        : { transform, spriteState: state(ctx, 'waiting') };
+        ? { transform, lookDirectionIndex: direction((t < 0.28 ? -1 : t >= 0.59 && t < 0.78 ? 1 : 0) * ctx.side), expression }
+        : { transform, spriteState: state(ctx, 'waiting'), expression };
     },
     pulses: [pulse(0.25, 'bubble', 2, 0.58), pulse(0.48, 'bubble', 1, 0.42), pulse(0.68, 'bubble', 2, 0.55)],
   },

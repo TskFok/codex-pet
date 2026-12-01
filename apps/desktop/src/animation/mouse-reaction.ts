@@ -1,4 +1,4 @@
-import type { PetPointerEvent, PetSoundCue } from '../types';
+import type { PetExpressionId, PetPointerEvent, PetSoundCue } from '../types';
 import type { PetHitZone } from '../components/pet-interactions';
 import type { InteractionEffect } from './effects';
 import { segmentAlphaHit, type AlphaMask } from './hit-mask';
@@ -18,7 +18,12 @@ type Vector = { x: number; y: number };
 type Aim = { from: Vector; to: Vector; startedAt: number; expiresAt: number };
 type Gesture = 'enter' | 'rub' | 'swipe' | 'outside-click' | 'pet-click' | 'feet' | 'side';
 type Pulse = { gesture: Gesture; startedAt: number; duration: number; direction: Vector };
-type Feedback = { effect?: InteractionEffect; sound?: PetSoundCue };
+type Feedback = {
+  effect?: InteractionEffect;
+  sound?: PetSoundCue;
+  expression?: PetExpressionId;
+  expressionDurationMs?: number;
+};
 type PointerFrame = { active: boolean; transform: SpriteTransform; lookDirectionIndex?: number };
 type Cooldown = 'enter' | 'rub' | 'swipe' | 'outside-click' | 'sound';
 
@@ -93,6 +98,7 @@ export class MouseReaction {
   private last?: { event: PetPointerEvent; zone?: PetHitZone };
   private lastMovedAt = -Infinity;
   private rub?: { direction: number; anchor: number; extreme: number; reversals: number; startedAt: number };
+  private rubCount = 0;
   private cooldowns: Partial<Record<Cooldown, number>> = {};
 
   handlePointer(event: PetPointerEvent, zone: PetHitZone | undefined, now: number, mask?: AlphaMask): Feedback | undefined {
@@ -112,7 +118,11 @@ export class MouseReaction {
       this.startAim(event.dx, event.dy, now, 680);
       this.gesture = { gesture: 'outside-click', startedAt: now, duration: 410, direction: direction(event.dx, event.dy, 75) };
       if (range <= 260 && this.cooled('outside-click', now, 1300)) {
-        return { effect: { kind: 'question', x: 0.5 + 0.16 * Math.sign(event.dx), y: 0.66, count: 1, bounce: 0 } };
+        return {
+          effect: { kind: 'question', x: 0.5 + 0.16 * Math.sign(event.dx), y: 0.66, count: 1, bounce: 0 },
+          expression: 'confused',
+          expressionDurationMs: 1300,
+        };
       }
       return;
     }
@@ -131,8 +141,11 @@ export class MouseReaction {
     if (zone === 'head' && previous?.zone === 'head' && elapsed <= HEAD_STROKE_MS && this.stroke(previous.event.dx, event.dx, now)) {
       if (this.cooled('rub', now, 1100)) {
         this.gesture = { gesture: 'rub', startedAt: now, duration: 560, direction: CENTER };
+        const expression: PetExpressionId = this.rubCount++ % 2 === 0 ? 'shy' : 'happy';
         return {
           effect: { kind: 'heart', x: event.x, y: event.y, count: 3, bounce: 0 },
+          expression,
+          expressionDurationMs: 1600,
           ...(this.cooled('sound', now, 7500) ? { sound: 'pet_head' } : {}),
         };
       }
@@ -145,7 +158,11 @@ export class MouseReaction {
       if (hit) {
         if (!this.cooled('swipe', now, 680)) return;
         this.gesture = { gesture: 'swipe', startedAt: now, duration: 360, direction: direction(mx, my, 1) };
-        return { effect: { kind: 'note', x: hit.x, y: hit.y, count: 2, bounce: 0 } };
+        return {
+          effect: { kind: 'note', x: hit.x, y: hit.y, count: 2, bounce: 0 },
+          expression: 'surprised',
+          expressionDurationMs: 1100,
+        };
       }
     }
 
@@ -157,7 +174,11 @@ export class MouseReaction {
     }
     if (overPet && !wasOverPet && this.cooled('enter', now, 900)) {
       this.gesture = { gesture: 'enter', startedAt: now, duration: 290, direction: direction(event.dx, event.dy, 88) };
-      return { effect: { kind: 'sparkle', x: event.x, y: Math.min(event.y, 0.76), count: 2, bounce: 0 } };
+      return {
+        effect: { kind: 'sparkle', x: event.x, y: Math.min(event.y, 0.76), count: 2, bounce: 0 },
+        expression: 'happy',
+        expressionDurationMs: 1000,
+      };
     }
   }
 

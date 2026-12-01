@@ -12,12 +12,12 @@ import {
   type PlaybackSignal,
 } from './pet';
 
-it('DeepSeek 娘清单保留九行动作与两行共十六个方向矩形', () => {
+it('DeepSeek 娘清单保留九行动作、十六个方向矩形与八种表情矩形', () => {
   expect(whaleMaidManifest).toMatchObject({
     version: 1,
     id: 'deepseek-whale-maid',
     name: 'DeepSeek娘',
-    atlas: { path: 'atlas.webp', width: 1536, height: 2288, cellWidth: 192, cellHeight: 208 },
+    atlas: { path: 'atlas.webp', width: 1536, height: 2496, cellWidth: 192, cellHeight: 208 },
   });
   expect(Object.keys(whaleMaidManifest.animations)).toHaveLength(9);
   expect(whaleMaidManifest.animations).toEqual(defaultManifest.animations);
@@ -27,6 +27,16 @@ it('DeepSeek 娘清单保留九行动作与两行共十六个方向矩形', () =
     width: 192,
     height: 208,
   })));
+  expect(whaleMaidManifest.expressions).toEqual({
+    happy: { x: 0, y: 2288, width: 192, height: 208 },
+    excited: { x: 192, y: 2288, width: 192, height: 208 },
+    confused: { x: 384, y: 2288, width: 192, height: 208 },
+    angry: { x: 576, y: 2288, width: 192, height: 208 },
+    shy: { x: 768, y: 2288, width: 192, height: 208 },
+    sleepy: { x: 960, y: 2288, width: 192, height: 208 },
+    surprised: { x: 1152, y: 2288, width: 192, height: 208 },
+    dizzy: { x: 1344, y: 2288, width: 192, height: 208 },
+  });
 });
 
 it('拒绝晚到的旧可见状态，跨过休眠恢复事件也会重开动作并切断测量连续性', () => {

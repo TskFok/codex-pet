@@ -1,4 +1,5 @@
 use crate::{
+    autonomy,
     commands::{self, PetChoice},
     notification_paths,
     placement::PlacementState,
@@ -27,6 +28,18 @@ const MENU_AUTONOMY_ON_ID: &str = "pet-menu:autonomy:on";
 const MENU_AUTONOMY_OFF_ID: &str = "pet-menu:autonomy:off";
 const MENU_SCALE_PREFIX: &str = "pet-menu:scale:";
 const MENU_PET_PREFIX: &str = "pet-menu:pet:";
+const MENU_EXPRESSION_PREFIX: &str = "pet-menu:expression:";
+
+const EXPRESSION_PRESETS: &[(&str, &str, &str)] = &[
+    ("happy", "开心", "嘿嘿，今天心情超好呀~"),
+    ("excited", "兴奋", "哇塞！闪闪发光，干劲满满 ✨"),
+    ("confused", "疑惑", "嗯…？让我歪着头仔细想想~"),
+    ("angry", "生气", "哼！再这样我可要鼓起脸生气啦！"),
+    ("shy", "害羞", "唔… 突然这么看着人家会害羞的啦…"),
+    ("sleepy", "困倦", "呼噜… 有点困了，稍微眯一小会儿…"),
+    ("surprised", "惊讶", "呜哇！吓了我一大跳！"),
+    ("dizzy", "晕乎", "天旋地转… 眼前全是小星星…"),
+];
 
 #[derive(Debug, PartialEq)]
 enum MenuAction {
@@ -40,6 +53,7 @@ enum MenuAction {
     SetAutonomy(bool),
     SetScale(f64),
     SelectPet(String),
+    TriggerExpression(&'static str),
     Quit,
 }
 
@@ -69,6 +83,13 @@ impl MenuAction {
                     && pet_core::pet_package::valid_pet_id(pet_id)
                 {
                     return Some(Self::SelectPet(pet_id.to_owned()));
+                }
+                if let Some(expr) = id.strip_prefix(MENU_EXPRESSION_PREFIX)
+                    && let Some(&(code, _, _)) = EXPRESSION_PRESETS
+                        .iter()
+                        .find(|&&(code, _, _)| code == expr)
+                {
+                    return Some(Self::TriggerExpression(code));
                 }
                 None
             }
@@ -221,6 +242,24 @@ fn build_pet_context_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::W
         .collect();
     let pet_submenu = Submenu::with_items(app, "切换宠物", true, &pet_refs)?;
 
+    let expression_items: Vec<MenuItem<tauri::Wry>> = EXPRESSION_PRESETS
+        .iter()
+        .map(|&(code, label, _)| {
+            MenuItem::with_id(
+                app,
+                format!("{MENU_EXPRESSION_PREFIX}{code}"),
+                label,
+                true,
+                None::<&str>,
+            )
+        })
+        .collect::<tauri::Result<_>>()?;
+    let expression_refs: Vec<&dyn IsMenuItem<tauri::Wry>> = expression_items
+        .iter()
+        .map(|item| item as &dyn IsMenuItem<tauri::Wry>)
+        .collect();
+    let expression_submenu = Submenu::with_items(app, "表情互动", true, &expression_refs)?;
+
     let scale_items: Vec<CheckMenuItem<tauri::Wry>> = SCALE_PRESETS
         .iter()
         .map(|&(percent, scale)| {
@@ -288,6 +327,7 @@ fn build_pet_context_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::W
             &settings,
             &separator_top,
             &pet_submenu,
+            &expression_submenu,
             &scale_submenu,
             &interaction_sound,
             &sound,
@@ -394,6 +434,14 @@ fn handle_menu_event(app: &tauri::AppHandle, id: &str) {
         )
         .map(|_| ())
         .map_err(|e| e.message),
+        MenuAction::TriggerExpression(code) => {
+            if let Some(&(_, _, thought)) =
+                EXPRESSION_PRESETS.iter().find(|&&(id, _, _)| id == code)
+            {
+                autonomy::emit_menu_expression(app, code, thought);
+            }
+            Ok(())
+        }
         MenuAction::Quit => {
             app.exit(0);
             Ok(())
@@ -513,6 +561,13 @@ mod tests {
             MenuAction::parse("pet-menu:pet:deepseek-whale-maid"),
             Some(MenuAction::SelectPet("deepseek-whale-maid".into()))
         );
+        for &(code, _, _) in EXPRESSION_PRESETS {
+            assert_eq!(
+                MenuAction::parse(&format!("{MENU_EXPRESSION_PREFIX}{code}")),
+                Some(MenuAction::TriggerExpression(code))
+            );
+        }
+        assert_eq!(MenuAction::parse("pet-menu:expression:invalid"), None);
         assert_eq!(MenuAction::parse("pet-menu:pet:../escape"), None);
         assert_eq!(MenuAction::parse("pet-menu:pet:"), None);
         assert_eq!(MenuAction::parse("unknown-action"), None);

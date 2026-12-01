@@ -939,3 +939,23 @@ fn subagent_flag_persists_across_subsequent_session_events() {
     assert!(snapshot.sessions[0].is_subagent_session());
     assert_eq!(snapshot.sessions[0].parent_session_id, None);
 }
+
+#[test]
+fn subagent_identity_from_unsequenced_different_turn_end_updates_session() {
+    let mut store = SessionStore::default();
+    let start = started("ag-start", None, None);
+    store.apply(&start);
+    let mut end = ended("ag-end", Some("execution-1"), None, "completed");
+    end.is_subagent = true;
+    end.parent_session_id = Some("parent-conv".into());
+    assert!(store.apply(&end).should_notify);
+
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.sessions.len(), 1);
+    assert!(snapshot.sessions[0].is_subagent);
+    assert!(snapshot.sessions[0].is_subagent_session());
+    assert_eq!(
+        snapshot.sessions[0].parent_session_id.as_deref(),
+        Some("parent-conv")
+    );
+}
