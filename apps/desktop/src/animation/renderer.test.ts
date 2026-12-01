@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PetManifest } from '../types';
 import { PetEffects } from './effects';
+import * as dragLiftDrawing from './drag-lift';
 import { PetRenderer } from './renderer';
 import * as workSceneDrawing from './work-scene';
 
@@ -905,4 +906,88 @@ it('静态帧保留 running 首帧，不绘制工作场景或切换工作遮罩'
   expect(context.createRadialGradient).not.toHaveBeenCalled();
   expect(context.fillText).not.toHaveBeenCalled();
   expect(callbacks.size).toBe(0);
+});
+
+it('拖拽提起时按投影、后层虚拟手、顶部支点摆动精灵、前层虚拟手顺序绘制，并缓存手部包络遮罩与抑制工位', async () => {
+  const { frame } = browser();
+  const { target, context } = workCanvas();
+  const shadow = vi.spyOn(dragLiftDrawing, 'drawDragGroundShadow');
+  const handBack = vi.spyOn(dragLiftDrawing, 'drawDragHandBack');
+  const handFront = vi.spyOn(dragLiftDrawing, 'drawDragHandFront');
+  const workBackdrop = vi.spyOn(workSceneDrawing, 'drawWorkBackdrop');
+  const onPose = vi.fn();
+  const onDraw = vi.fn();
+  const dragManifest: PetManifest = {
+    ...workManifest,
+    animations: {
+      ...workManifest.animations,
+      waving: {
+        frames: [
+          { rect: { x: 0, y: 20, width: 10, height: 10 }, durationMs: 140 },
+          { rect: { x: 10, y: 20, width: 10, height: 10 }, durationMs: 140 },
+          { rect: { x: 20, y: 20, width: 10, height: 10 }, durationMs: 140 },
+        ],
+      },
+      jumping: {
+        frames: [
+          { rect: { x: 0, y: 10, width: 10, height: 10 }, durationMs: 140 },
+          { rect: { x: 10, y: 10, width: 10, height: 10 }, durationMs: 140 },
+          { rect: { x: 20, y: 10, width: 10, height: 10 }, durationMs: 140 },
+          { rect: { x: 30, y: 10, width: 10, height: 10 }, durationMs: 140 },
+        ],
+      },
+    },
+  };
+  const renderer = new PetRenderer({
+    resolveAtlasUrl: (atlas) => atlas.path, viewport: workViewport, onPose, onDraw,
+  });
+  await renderer.mount(target, dragManifest);
+  renderer.setVisible(true, 0);
+  renderer.setIdleChoreographyEnabled(false, 0);
+  frame(0);
+  const originalMask = onPose.mock.lastCall![0];
+  expect(context.getImageData).toHaveBeenCalledTimes(1);
+
+  // 工作态中被抓起时：工位暂停，切换至虚拟手提起模式
+  renderer.setState('running', 20);
+  frame(240);
+  const workCallsBeforeDrag = workBackdrop.mock.calls.length;
+  expect(workCallsBeforeDrag).toBeGreaterThan(0);
+
+  renderer.setEdgePeek({ side: null, dragging: true }, 260);
+  renderer.handleDragMove({ dx: 40, dy: -6 }, 280);
+  frame(320);
+
+  // 绘制顺序：投影 < 后层手 < 顶部支点精灵 < 前层手，且未绘制工位后景
+  expect(workBackdrop).toHaveBeenCalledTimes(workCallsBeforeDrag);
+  const spriteDrawOrder = context.drawImage.mock.invocationCallOrder.slice(-1)[0]!;
+  expect(shadow.mock.invocationCallOrder.slice(-1)[0]!).toBeLessThan(handBack.mock.invocationCallOrder.slice(-1)[0]!);
+  expect(handBack.mock.invocationCallOrder.slice(-1)[0]!).toBeLessThan(spriteDrawOrder);
+  expect(handFront.mock.invocationCallOrder.slice(-1)[0]!).toBeGreaterThan(spriteDrawOrder);
+
+  // 精灵应使用脑后偏右上支点绘制，且播放 waving 挥手挣扎帧
+  const lastDraw = context.drawImage.mock.lastCall!;
+  expect(lastDraw[5]).toBeCloseTo(-160 * dragLiftDrawing.DRAG_PINCH_PIVOT_X, 4);
+  expect(lastDraw[6]).toBeCloseTo(-160 * dragLiftDrawing.DRAG_PINCH_PIVOT_Y, 4);
+  expect(onDraw.mock.lastCall?.[2].rect).toEqual(dragManifest.animations.waving.frames[1].rect);
+
+  // 拖拽遮罩覆盖头顶手部区域，且持续拖拽换帧时不重复读回 getImageData
+  const maskReads = context.getImageData.mock.calls.length;
+  const lastMaskCall = context.getImageData.mock.lastCall!;
+  expect(lastMaskCall[1]).toBeLessThan(210);
+  frame(460);
+  frame(640);
+  expect(context.getImageData).toHaveBeenCalledTimes(maskReads);
+
+  // 拖至屏幕边缘时切回边缘探头预览，不再绘制虚拟手
+  const frontCallsBeforeEdge = handFront.mock.calls.length;
+  renderer.setEdgePeek({ side: 'left', dragging: true }, 660);
+  frame(720);
+  expect(handFront).toHaveBeenCalledTimes(frontCallsBeforeEdge);
+
+  // 回到空闲态并松手结束过渡后，恢复原始普通遮罩
+  renderer.setState('idle', 740);
+  renderer.setEdgePeek({ side: null, dragging: false }, 740);
+  frame(1050);
+  expect(onPose.mock.lastCall?.[0]).toBe(originalMask);
 });

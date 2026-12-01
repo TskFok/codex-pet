@@ -174,14 +174,272 @@ fn multi_turn_antigravity_stops_notify_once_per_execution_and_dedupe_retries() {
 #[test]
 fn antigravity_subagent_markers_set_is_subagent_flag() {
     let (event, mut input) = fixture("stop-completed");
-    assert!(!normalize_antigravity(event, &input, &identity(), 100).unwrap()[0].is_subagent);
+    let plain = &normalize_antigravity(event, &input, &identity(), 100).unwrap()[0];
+    assert!(!plain.is_subagent);
+    assert_eq!(plain.parent_session_id, None);
 
     input["isSubagent"] = json!(true);
-    assert!(normalize_antigravity(event, &input, &identity(), 101).unwrap()[0].is_subagent);
+    let flagged = &normalize_antigravity(event, &input, &identity(), 101).unwrap()[0];
+    assert!(flagged.is_subagent);
+    assert_eq!(flagged.parent_session_id, None);
 
     let (event2, mut input2) = fixture("stop-completed");
     input2["parentConversationId"] = json!("parent-conversation-id");
-    assert!(normalize_antigravity(event2, &input2, &identity(), 102).unwrap()[0].is_subagent);
+    let with_parent = &normalize_antigravity(event2, &input2, &identity(), 102).unwrap()[0];
+    assert!(with_parent.is_subagent);
+    assert_eq!(
+        with_parent.parent_session_id.as_deref(),
+        Some("parent-conversation-id")
+    );
+}
+
+#[test]
+fn antigravity_detects_subagent_from_messages_metadata_and_keeps_privacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let child_id = "445e4336-8671-48c4-815b-f9fa00cfb26e";
+    let parent_id = "57099cf3-e790-447b-aa36-0e4cdb4979f1";
+    let artifact_dir = dir.path().join(child_id);
+    let messages_dir = artifact_dir.join(".system_generated/messages");
+    std::fs::create_dir_all(&messages_dir).unwrap();
+    std::fs::write(
+        messages_dir.join("msg-1.json"),
+        serde_json::to_vec(&json!({
+            "id": "msg-1",
+            "recipient": child_id,
+            "sender": parent_id,
+            "renderDetails": {
+                "messageTitle": "Message from Parent Agent"
+            },
+            "content": "绝密子代理任务提示词",
+            "sourceMetadata": {
+                "tool": {
+                    "conversationId": parent_id,
+                    "toolCall": {
+                        "name": "invoke_subagent",
+                        "argumentsJson": "{\"Prompt\":\"绝密参数\"}"
+                    }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    for (fixture_name, event_kind) in [
+        ("pre-invocation", HookEvent::PreInvocation),
+        ("stop-completed", HookEvent::Stop),
+    ] {
+        let (_, mut input) = fixture(fixture_name);
+        input["conversationId"] = json!(child_id);
+        input["artifactDirectoryPath"] = json!(artifact_dir.to_str().unwrap());
+        input["transcriptPath"] = json!(
+            artifact_dir
+                .join(".system_generated/logs/transcript.jsonl")
+                .to_str()
+                .unwrap()
+        );
+        let events = normalize_antigravity(event_kind, &input, &identity(), 200).unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(events[0].is_subagent);
+        assert_eq!(events[0].parent_session_id.as_deref(), Some(parent_id));
+        let encoded = serde_json::to_string(&events[0]).unwrap();
+        assert!(!encoded.contains("绝密"));
+        assert!(!encoded.contains(".system_generated"));
+    }
+
+    // 未投递队列 messages/undelivered 中的 invoke_subagent 同样可识别
+    let undelivered_id = "091a41f9-29ff-4374-b013-07831347522a";
+    let undelivered_dir = dir
+        .path()
+        .join(undelivered_id)
+        .join(".system_generated/messages/undelivered");
+    std::fs::create_dir_all(&undelivered_dir).unwrap();
+    std::fs::write(
+        undelivered_dir.join("pending.json"),
+        serde_json::to_vec(&json!({
+            "recipient": undelivered_id,
+            "sender": parent_id,
+            "sourceMetadata": {
+                "tool": {
+                    "conversationId": parent_id,
+                    "toolCall": { "name": "invoke_subagent" }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (_, mut pending_input) = fixture("pre-invocation");
+    pending_input["conversationId"] = json!(undelivered_id);
+    pending_input["artifactDirectoryPath"] =
+        json!(dir.path().join(undelivered_id).to_str().unwrap());
+    let pending_event =
+        &normalize_antigravity(HookEvent::PreInvocation, &pending_input, &identity(), 201).unwrap()
+            [0];
+    assert!(pending_event.is_subagent);
+    assert_eq!(pending_event.parent_session_id.as_deref(), Some(parent_id));
+}
+
+#[test]
+fn antigravity_detects_subagent_from_transcript_and_never_misclassifies_parent_or_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let child_id = "39ae1525-b785-4d37-849d-dad354323fa5";
+    let parent_id = "57099cf3-e790-447b-aa36-0e4cdb4979f1";
+
+    // 1. 仅存在 transcriptPath（无 messages 目录），且第 0 步为 SessionStart 注入，第 1 步为父会话消息
+    let child_transcript = dir.path().join("child-transcript.jsonl");
+    std::fs::write(
+        &child_transcript,
+        format!(
+            "{}\n{}\n",
+            json!({
+                "step_index": 0,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "content": "Welcome from SessionStart hook"
+            }),
+            json!({
+                "step_index": 1,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "content": format!(
+                    "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T07:25:43Z sender={parent_id} priority=MESSAGE_PRIORITY_HIGH content=Do work"
+                )
+            })
+        ),
+    )
+    .unwrap();
+    let (_, mut child_input) = fixture("stop-completed");
+    child_input["conversationId"] = json!(child_id);
+    child_input["transcriptPath"] = json!(child_transcript.to_str().unwrap());
+    let child_event =
+        &normalize_antigravity(HookEvent::Stop, &child_input, &identity(), 300).unwrap()[0];
+    assert!(child_event.is_subagent);
+    assert_eq!(child_event.parent_session_id.as_deref(), Some(parent_id));
+
+    // 2. 父会话：第 0 步为 USER_INPUT，后续收到子代理 send_message 和后台任务完成消息，绝不误判为子代理
+    let parent_dir = dir.path().join(parent_id);
+    let parent_messages = parent_dir.join(".system_generated/messages");
+    let parent_logs = parent_dir.join(".system_generated/logs");
+    std::fs::create_dir_all(&parent_messages).unwrap();
+    std::fs::create_dir_all(&parent_logs).unwrap();
+    std::fs::write(
+        parent_messages.join("reply.json"),
+        serde_json::to_vec(&json!({
+            "recipient": parent_id,
+            "sender": child_id,
+            "renderDetails": {
+                "messageTitle": "Message from Codebase Researcher (research)"
+            },
+            "sourceMetadata": {
+                "tool": {
+                    "conversationId": child_id,
+                    "toolCall": { "name": "send_message" }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        parent_messages.join("task.json"),
+        serde_json::to_vec(&json!({
+            "recipient": parent_id,
+            "sender": format!("{parent_id}/task-242"),
+            "renderDetails": { "messageTitle": "Unit tests finished" },
+            "sourceMetadata": {
+                "tool": {
+                    "conversationId": parent_id,
+                    "toolCall": { "name": "run_command" }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let parent_transcript = parent_logs.join("transcript.jsonl");
+    std::fs::write(
+        &parent_transcript,
+        format!(
+            "{}\n{}\n",
+            json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "content": "请帮我排查 bug"
+            }),
+            json!({
+                "step_index": 2,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "content": format!(
+                    "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T07:26:16Z sender={child_id} priority=MESSAGE_PRIORITY_HIGH content=Done"
+                )
+            })
+        ),
+    )
+    .unwrap();
+    let (_, mut parent_input) = fixture("stop-completed");
+    parent_input["conversationId"] = json!(parent_id);
+    parent_input["artifactDirectoryPath"] = json!(parent_dir.to_str().unwrap());
+    parent_input["transcriptPath"] = json!(parent_transcript.to_str().unwrap());
+    let parent_event =
+        &normalize_antigravity(HookEvent::Stop, &parent_input, &identity(), 301).unwrap()[0];
+    assert!(!parent_event.is_subagent);
+    assert_eq!(parent_event.parent_session_id, None);
+
+    // 3. 后台任务消息 sender=<id>/task-1 即使出现在首步也不应误判为子代理
+    let task_transcript = dir.path().join("task-transcript.jsonl");
+    std::fs::write(
+        &task_transcript,
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 0,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "content": format!(
+                    "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T07:26:16Z sender={parent_id}/task-1 priority=MESSAGE_PRIORITY_HIGH content=Timer"
+                )
+            })
+        ),
+    )
+    .unwrap();
+    let (_, mut task_input) = fixture("stop-completed");
+    task_input["conversationId"] = json!("88888888-8888-4888-8888-888888888888");
+    task_input["transcriptPath"] = json!(task_transcript.to_str().unwrap());
+    let task_event =
+        &normalize_antigravity(HookEvent::Stop, &task_input, &identity(), 302).unwrap()[0];
+    assert!(!task_event.is_subagent);
+    assert_eq!(task_event.parent_session_id, None);
+}
+
+#[test]
+fn antigravity_stop_subagent_flag_upgrades_existing_session_in_store() {
+    let mut store = SessionStore::default();
+    let (_, pre_input) = fixture("pre-invocation");
+    let start = normalize_antigravity(HookEvent::PreInvocation, &pre_input, &identity(), 1)
+        .unwrap()
+        .remove(0);
+    assert!(!start.is_subagent);
+    store.apply(&start);
+
+    let (_, mut stop_input) = fixture("stop-completed");
+    stop_input["parentConversationId"] = json!("parent-session-from-stop");
+    let stop = normalize_antigravity(HookEvent::Stop, &stop_input, &identity(), 2)
+        .unwrap()
+        .remove(0);
+    assert!(stop.is_subagent);
+    assert!(store.apply(&stop).should_notify);
+
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.sessions.len(), 1);
+    assert!(snapshot.sessions[0].is_subagent);
+    assert!(snapshot.sessions[0].is_subagent_session());
+    assert_eq!(
+        snapshot.sessions[0].parent_session_id.as_deref(),
+        Some("parent-session-from-stop")
+    );
 }
 
 #[test]

@@ -52,6 +52,8 @@ pub struct PetManifest {
     pub animations: BTreeMap<String, Animation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub look_directions: Option<Vec<FrameRect>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expressions: Option<BTreeMap<String, FrameRect>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,6 +266,7 @@ fn import_into(
                 })
                 .collect()
         }),
+        expressions: None,
     };
     manifest.validate()?;
     validate_image(&image, format, &manifest.atlas)?;
@@ -372,6 +375,17 @@ impl PetManifest {
                 return Err(PetError::InvalidManifest("视线姿态必须有 16 个方向"));
             }
             for rect in directions {
+                rect.validate(atlas)?;
+            }
+        }
+        if let Some(expressions) = &self.expressions {
+            if expressions.is_empty() {
+                return Err(PetError::InvalidManifest("表情列表不能为空"));
+            }
+            for (name, rect) in expressions {
+                if name.trim().is_empty() {
+                    return Err(PetError::InvalidManifest("表情名称不能为空"));
+                }
                 rect.validate(atlas)?;
             }
         }

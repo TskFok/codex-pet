@@ -25,6 +25,16 @@ export interface Atlas {
   cellHeight: number;
 }
 
+export type PetExpressionId =
+  | 'happy'
+  | 'excited'
+  | 'confused'
+  | 'angry'
+  | 'shy'
+  | 'sleepy'
+  | 'surprised'
+  | 'dizzy';
+
 export interface PetManifest {
   version: 1;
   id: string;
@@ -32,6 +42,7 @@ export interface PetManifest {
   atlas: Atlas;
   animations: Record<string, Animation>;
   lookDirections?: FrameRect[];
+  expressions?: Record<string, FrameRect>;
 }
 
 export type Source = 'codex' | 'deepseek' | 'antigravity';
@@ -103,6 +114,11 @@ export type EdgeSide = 'left' | 'right';
 export interface EdgePeekState {
   side: EdgeSide | null;
   dragging: boolean;
+}
+
+export interface PetDragMoveEvent {
+  dx: number;
+  dy: number;
 }
 
 export interface PetDragEndEvent {
@@ -195,6 +211,8 @@ export interface PetActivityEvent {
   state?: string;
   idleAction?: IdleActionId;
   idleActionDurationMs?: number;
+  expression?: PetExpressionId;
+  expressionDurationMs?: number;
   effect?: InteractionEffect;
   thought?: string;
   thoughtDurationMs?: number;

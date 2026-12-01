@@ -150,6 +150,7 @@ pub struct PetActivityPlan {
     pub target_y: f64,
     pub duration_ms: u64,
     pub pause_ms: u64,
+    pub expression: Option<String>,
     pub effect: Option<String>,
     pub thought: Option<String>,
     pub follow_up_thoughts: Vec<String>,
@@ -178,6 +179,10 @@ pub struct PetActivityEvent {
     pub idle_action: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_action_duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expression_duration_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActivityEffectPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -264,6 +269,8 @@ struct RawPlan {
     duration_ms: Option<u64>,
     #[serde(default)]
     pause_ms: Option<u64>,
+    #[serde(default)]
+    expression: Option<String>,
     #[serde(default)]
     effect: Option<String>,
     #[serde(default)]
@@ -472,6 +479,7 @@ pub fn build_system_prompt() -> &'static str {
 - durationMs: 动作持续毫秒数（1500 到 5000）。\n\
 - pauseMs: 本次活动结束后休息毫秒数（12000 到 30000）。\n\
 - effect: \"sparkle\" | \"heart\" | \"note\" | \"star\" | \"zzz\" | \"question\" | \"bubble\" | \"none\" 之一。原地动作已自带粒子，可选 none。\n\
+- expression: 可选字符串，必须是 \"happy\" | \"excited\" | \"confused\" | \"angry\" | \"shy\" | \"sleepy\" | \"surprised\" | \"dizzy\" | \"none\" 之一，按心情搭配面部表情。\n\
 - thought: 动作开始时的中文碎碎念（10 到 32 字，语气自然俏皮、有画面感，尽量每次都说一句，不要留空）。\n\
 - thoughts: 字符串数组，提供 1 到 2 句紧接着的补充碎碎念（每句 10 到 32 字），用于在走路到达、动作后或休息间隙继续小声嘀咕；题材可轮换桌面角落见闻、幻想小零食、伸懒腰/打盹感叹、哼歌小脑洞、关心主人喝水眨眼放松等，避免和最近碎碎念重复。"
 }
@@ -588,6 +596,20 @@ fn normalize_effect(raw: Option<String>) -> Option<String> {
     }
 }
 
+fn normalize_expression(raw: Option<String>) -> Option<String> {
+    match raw
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some(
+            expr @ ("happy" | "excited" | "confused" | "angry" | "shy" | "sleepy" | "surprised"
+            | "dizzy"),
+        ) => Some(expr.into()),
+        _ => None,
+    }
+}
+
 pub fn parse_activity_plan(
     raw_content: &str,
     fallback_x: f64,
@@ -644,6 +666,7 @@ pub fn parse_activity_plan(
         .pause_ms
         .unwrap_or(DEFAULT_PAUSE_MS)
         .clamp(MIN_PAUSE_MS, MAX_PAUSE_MS);
+    let expression = normalize_expression(parsed.expression);
     let effect = normalize_effect(parsed.effect);
     let mut collected_thoughts = Vec::with_capacity(MAX_THOUGHTS_PER_PLAN);
     if let Some(primary) = parsed.thought.as_deref().and_then(sanitize_thought) {
@@ -670,6 +693,7 @@ pub fn parse_activity_plan(
         target_y,
         duration_ms,
         pause_ms,
+        expression,
         effect,
         thought,
         follow_up_thoughts,
@@ -937,7 +961,10 @@ pub(crate) fn interrupt_user_activity(app: &tauri::AppHandle) {
 }
 
 pub(crate) fn is_current_activity(app: &tauri::AppHandle, generation: u64) -> bool {
-    app.state::<AutonomyRuntime>().interrupt_gen.load(Ordering::SeqCst) == generation
+    app.state::<AutonomyRuntime>()
+        .interrupt_gen
+        .load(Ordering::SeqCst)
+        == generation
 }
 
 fn edge_blocks_activity(app: &tauri::AppHandle) -> bool {
@@ -1047,6 +1074,33 @@ async fn wait_for_wake(
 
 fn emit_activity(app: &tauri::AppHandle, event: &PetActivityEvent) {
     let _ = app.emit_to("pet", "pet:activity", event);
+}
+
+pub(crate) fn emit_menu_expression(
+    app: &tauri::AppHandle,
+    expression: &'static str,
+    thought: &'static str,
+) {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let id = format!(
+        "menu-expression:{}",
+        SEQ.fetch_add(1, Ordering::Relaxed) + 1
+    );
+    emit_activity(
+        app,
+        &PetActivityEvent {
+            id,
+            phase: "update",
+            state: None,
+            idle_action: None,
+            idle_action_duration_ms: None,
+            expression: Some(expression.into()),
+            expression_duration_ms: Some(3_000),
+            effect: None,
+            thought: Some(thought.into()),
+            thought_duration_ms: Some(2_800),
+        },
+    );
 }
 
 fn thought_duration_ms(thought: Option<&str>, base_ms: u64) -> Option<u64> {
@@ -1208,6 +1262,8 @@ async fn execute_plan(
                     state: Some(run_state),
                     idle_action: None,
                     idle_action_duration_ms: None,
+                    expression: None,
+                    expression_duration_ms: None,
                     effect: None,
                     thought_duration_ms: thought_duration_ms(start_thought.as_deref(), 3_400),
                     thought: start_thought,
@@ -1225,6 +1281,8 @@ async fn execute_plan(
                             state: None,
                             idle_action: None,
                             idle_action_duration_ms: None,
+                            expression: None,
+                            expression_duration_ms: None,
                             effect: None,
                             thought: None,
                             thought_duration_ms: None,
@@ -1262,6 +1320,8 @@ async fn execute_plan(
                         state: None,
                         idle_action: None,
                         idle_action_duration_ms: None,
+                        expression: None,
+                        expression_duration_ms: None,
                         effect: None,
                         thought: None,
                         thought_duration_ms: None,
@@ -1283,6 +1343,8 @@ async fn execute_plan(
                     state: arrival_state,
                     idle_action: None,
                     idle_action_duration_ms: None,
+                    expression: plan.expression.clone(),
+                    expression_duration_ms: plan.expression.as_ref().map(|_| 2_400),
                     effect: effect_payload(plan.effect.as_deref(), 0.85),
                     thought_duration_ms: thought_duration_ms(arrival_thought.as_deref(), 3_800),
                     thought: arrival_thought,
@@ -1303,6 +1365,8 @@ async fn execute_plan(
                     state: None,
                     idle_action: None,
                     idle_action_duration_ms: None,
+                    expression: None,
+                    expression_duration_ms: None,
                     effect: None,
                     thought: None,
                     thought_duration_ms: None,
@@ -1328,6 +1392,8 @@ async fn execute_plan(
                     state: Some("jumping"),
                     idle_action: None,
                     idle_action_duration_ms: None,
+                    expression: plan.expression.clone().or_else(|| Some("excited".into())),
+                    expression_duration_ms: Some(2_400),
                     effect: effect_payload(plan.effect.as_deref().or(Some("star")), 1.05),
                     thought: plan.thought.clone(),
                     thought_duration_ms: thought_duration_ms(plan.thought.as_deref(), 3_400),
@@ -1367,6 +1433,8 @@ async fn execute_plan(
                     state: None,
                     idle_action: None,
                     idle_action_duration_ms: None,
+                    expression: None,
+                    expression_duration_ms: None,
                     effect: None,
                     thought: None,
                     thought_duration_ms: None,
@@ -1418,6 +1486,8 @@ async fn execute_plan(
                     state: Some(anim_state),
                     idle_action,
                     idle_action_duration_ms: idle_action.map(|_| wait_ms),
+                    expression: plan.expression.clone(),
+                    expression_duration_ms: plan.expression.as_ref().map(|_| wait_ms),
                     effect: effect_payload(plan.effect.as_deref().or(default_effect), bounce),
                     thought: plan.thought.clone(),
                     thought_duration_ms: thought_duration_ms(plan.thought.as_deref(), 3_600),
@@ -1442,6 +1512,8 @@ async fn execute_plan(
                     state: None,
                     idle_action: None,
                     idle_action_duration_ms: None,
+                    expression: None,
+                    expression_duration_ms: None,
                     effect: None,
                     thought: None,
                     thought_duration_ms: None,
@@ -1505,6 +1577,8 @@ async fn deliver_pause_thoughts(
                 state: None,
                 idle_action: None,
                 idle_action_duration_ms: None,
+                expression: None,
+                expression_duration_ms: None,
                 effect: None,
                 thought: Some(line.clone()),
                 thought_duration_ms: thought_duration_ms(Some(line), 3_800),
@@ -1808,13 +1882,14 @@ mod tests {
 
     #[test]
     fn parses_standard_and_reasoner_outputs_with_strict_clamping() {
-        let standard = r#"{"action":"walk","targetX":1.4,"targetY":-0.2,"durationMs":9000,"pauseMs":2000,"effect":"HEART","thought":"去右边晒晒太阳呀~"}"#;
+        let standard = r#"{"action":"walk","targetX":1.4,"targetY":-0.2,"durationMs":9000,"pauseMs":2000,"expression":"EXCITED","effect":"HEART","thought":"去右边晒晒太阳呀~"}"#;
         let plan = parse_activity_plan(standard, 0.5, 0.5).unwrap();
         assert_eq!(plan.action, ActivityAction::Walk);
         assert!((plan.target_x - 0.97).abs() < 1e-9);
         assert!((plan.target_y - 0.05).abs() < 1e-9);
         assert_eq!(plan.duration_ms, 6_000);
         assert_eq!(plan.pause_ms, MIN_PAUSE_MS);
+        assert_eq!(plan.expression.as_deref(), Some("excited"));
         assert_eq!(plan.effect.as_deref(), Some("heart"));
         assert_eq!(plan.thought.as_deref(), Some("去右边晒晒太阳呀~"));
 
@@ -1905,6 +1980,8 @@ mod tests {
             state: Some("waiting"),
             idle_action: Some("doze"),
             idle_action_duration_ms: Some(4_400),
+            expression: None,
+            expression_duration_ms: None,
             effect: None,
             thought: None,
             thought_duration_ms: None,

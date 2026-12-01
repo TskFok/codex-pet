@@ -674,6 +674,16 @@ impl SessionStore {
                         && entry.has_turn_fact))
         });
         let mut entry = existing.unwrap_or_else(|| SessionEntry::new(event));
+        // 子代理身份与父会话属于会话级元数据，先于各分支早退路径合并，避免后续回合（如 Antigravity Stop）携带的子代理标记丢失。
+        if event.is_subagent {
+            entry.projection.is_subagent = true;
+        }
+        if event.parent_session_id.is_some() {
+            entry
+                .projection
+                .parent_session_id
+                .clone_from(&event.parent_session_id);
+        }
         let order = entry.comparable_sequence(event);
         let different_turn = entry.projection.turn_id != event.turn_id;
         // 跨回合请求独立于运行回合；显式解除先于终态/旧回合守卫处理。
@@ -712,15 +722,6 @@ impl SessionStore {
                 *reason,
                 RequestLifetime::UntilResolved,
             );
-            if event.is_subagent {
-                entry.projection.is_subagent = true;
-            }
-            if event.parent_session_id.is_some() {
-                entry
-                    .projection
-                    .parent_session_id
-                    .clone_from(&event.parent_session_id);
-            }
             entry.projection.last_event_at_ms =
                 entry.projection.last_event_at_ms.max(event.occurred_at_ms);
             self.sessions.insert(key, entry);
@@ -876,15 +877,6 @@ impl SessionStore {
         entry.observe_sequence(event);
         entry.projection.last_event_at_ms =
             entry.projection.last_event_at_ms.max(event.occurred_at_ms);
-        if event.parent_session_id.is_some() {
-            entry
-                .projection
-                .parent_session_id
-                .clone_from(&event.parent_session_id);
-        }
-        if event.is_subagent {
-            entry.projection.is_subagent = true;
-        }
         if event.summary.is_some() {
             entry.projection.summary.clone_from(&event.summary);
         }

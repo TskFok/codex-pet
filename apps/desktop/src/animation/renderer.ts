@@ -1,9 +1,17 @@
 import { FrameCadence } from '../diagnostics/frame-cadence';
-import type { Animation, Atlas, EdgePeekState, FrameRect, IdleActionId, PetManifest, PetPointerEvent, PetSoundCue } from '../types';
+import type { Animation, Atlas, EdgePeekState, FrameRect, IdleActionId, PetDragMoveEvent, PetExpressionId, PetManifest, PetPointerEvent, PetSoundCue } from '../types';
 import type { PetHitZone } from '../components/pet-interactions';
 import { AnimationClock, type AnimationSample } from './clock';
+import {
+  DRAG_PINCH_PIVOT_X, DRAG_PINCH_PIVOT_Y, DragLift, dragLiftExpression, dragLiftMaskBounds, dragLiftSpriteFrame, dragLiftTransform,
+  drawDragGroundShadow, drawDragHandBack, drawDragHandFront, drawDragMaskSilhouette,
+} from './drag-lift';
 import { EdgePeek, edgeMaskReference, edgeTransform } from './edge-peek';
 import { PetEffects, type InteractionEffect } from './effects';
+import {
+  drawExpressionAccent, expressionTransform, PetExpressionController,
+  type ExpressionOptions, type ExpressionSample,
+} from './expressions';
 import { PoseMasks, type AlphaMask } from './hit-mask';
 import { composeTransforms, IDENTITY_TRANSFORM, IDLE_ACTIONS, IdleChoreographer, isIdentityTransform, type SpriteTransform } from './idle-actions';
 import { lookDirection, MouseReaction } from './mouse-reaction';
@@ -33,7 +41,9 @@ interface Mount {
   ready: Promise<void>;
   masks: PoseMasks;
   edgeMasks: PoseMasks;
+  dragMasks: PoseMasks;
   edgeMaskActive?: boolean;
+  dragMaskActive?: boolean;
   workSceneDrawn?: boolean;
   workSpriteLayer?: CanvasRenderingContext2D;
   poseMask?: AlphaMask;
@@ -53,6 +63,10 @@ export class PetRenderer {
   private readonly workEffects = new PetEffects(true);
   private readonly workChoreographer = new WorkChoreographer();
   private readonly edgePeek = new EdgePeek();
+  private readonly dragLift = new DragLift();
+  private readonly expressions = new PetExpressionController();
+  private idleExpressionId?: PetExpressionId;
+  private idleExpressionStartedAt = 0;
   private edgeAnchorX = 0.5;
   private edgePointer?: PetPointerEvent;
   private mouseReactionEnabled = true;
@@ -88,6 +102,8 @@ export class PetRenderer {
     this.resetWorkAction();
     this.resetIdleChoreography();
     this.resetPointer();
+    this.dragLift.reset();
+    this.expressions.clear();
 
     const animationStates = new Set(Object.keys(manifest.animations));
     const firstState = animationStates.values().next().value!;
@@ -112,7 +128,9 @@ export class PetRenderer {
       throw error;
     });
     const mount: Mount = {
-      canvas, context, manifest, ready, masks: new PoseMasks(), edgeMasks: new PoseMasks(192), animationStates, fallbackIdle,
+      canvas, context, manifest, ready,
+      masks: new PoseMasks(), edgeMasks: new PoseMasks(192), dragMasks: new PoseMasks(8),
+      animationStates, fallbackIdle,
     };
     this.mounted = mount;
     return ready;
@@ -131,6 +149,19 @@ export class PetRenderer {
 
   hasAnimation(state: string): boolean {
     return this.stateAnimation(this.mounted, state) !== undefined;
+  }
+
+  setExpression(expression: PetExpressionId, nowMs = performance.now(), options?: ExpressionOptions): boolean {
+    if (this.options.staticFrame || !this.mounted) return false;
+    return this.expressions.trigger(expression, nowMs, options);
+  }
+
+  clearExpression(): void {
+    this.expressions.clear();
+  }
+
+  getActiveExpression(): PetExpressionId | undefined {
+    return this.expressions.currentId;
   }
 
   triggerInteractionEffect(effect: InteractionEffect, nowMs = performance.now(), duringIdleAction = false): void {
@@ -153,13 +184,21 @@ export class PetRenderer {
 
   setEdgePeek(state: EdgePeekState, nowMs = performance.now()): void {
     const previousSide = this.edgePeek.side;
+    const wasLifting = this.dragLift.isDragging;
+    const lifting = state.dragging && state.side === null;
     this.edgePeek.setState(state, nowMs);
-    if (previousSide !== state.side) {
+    this.dragLift.setDragging(lifting, nowMs);
+    if (previousSide !== state.side || (!wasLifting && lifting)) {
       this.edgePointer = undefined;
       this.resetWorkAction();
       this.resetPointer();
       this.interruptIdleAction(nowMs);
     }
+  }
+
+  handleDragMove(event: PetDragMoveEvent, nowMs = performance.now()): void {
+    if (this.options.staticFrame || !this.visible || this.edgePeek.side !== null) return;
+    this.dragLift.pushMotion(event.dx, event.dy, nowMs);
   }
 
   setEdgePeekUrgent(urgent: boolean, nowMs = performance.now()): void {
@@ -188,10 +227,16 @@ export class PetRenderer {
       this.mouseReaction.handlePointer(adjusted, undefined, nowMs);
       return undefined;
     }
-    if (this.edgePeek.isActive(nowMs)) return undefined;
+    if (this.edgePeek.isActive(nowMs) || this.dragLift.isActive(nowMs)) return undefined;
     if (!this.canReactToMouse()) return undefined;
     const feedback = this.mouseReaction.handlePointer(event, zone, nowMs, this.mounted?.poseMask);
     if (feedback?.effect) this.mouseEffects.trigger(feedback.effect, nowMs);
+    if (feedback?.expression) {
+      this.expressions.trigger(feedback.expression, nowMs, {
+        durationMs: feedback.expressionDurationMs,
+        priority: 2,
+      });
+    }
     return feedback?.sound;
   }
 
@@ -201,7 +246,10 @@ export class PetRenderer {
   }
 
   playIdleAction(actionId: IdleActionId, nowMs = performance.now(), durationMs?: number): boolean {
-    if (this.options.staticFrame || !this.visible || !this.mounted || this.edgePeek.isActive(nowMs)) return false;
+    if (
+      this.options.staticFrame || !this.visible || !this.mounted ||
+      this.edgePeek.isActive(nowMs) || this.dragLift.isActive(nowMs)
+    ) return false;
     this.resetPointer();
     this.idleEffects.clear();
     this.idleSpriteState = undefined;
@@ -254,6 +302,8 @@ export class PetRenderer {
       this.resetPointer();
       this.edgePointer = undefined;
       this.edgePeek.setHovered(false, nowMs);
+      this.dragLift.reset();
+      this.expressions.clear();
       return;
     }
     this.animationStartedAt = nowMs;
@@ -277,6 +327,8 @@ export class PetRenderer {
     this.resetIdleChoreography();
     this.resetPointer();
     this.mouseReaction.reset();
+    this.dragLift.reset();
+    this.expressions.clear();
     this.mounted = undefined;
     this.visible = false;
     this.state = 'idle';
@@ -288,6 +340,7 @@ export class PetRenderer {
     this.explicitIdleAction = false;
     this.lastAutoIdleAction = undefined;
     this.idleSpriteState = undefined;
+    this.idleExpressionId = undefined;
     this.idleEffects.clear();
   }
 
@@ -298,7 +351,9 @@ export class PetRenderer {
 
   private startWorkAction(nowMs: number): void {
     if (this.state === 'running' && this.visible && this.mounted?.image &&
-      !this.options.staticFrame && !this.edgePeek.isActive(nowMs)) this.workChoreographer.start(nowMs);
+      !this.options.staticFrame && !this.edgePeek.isActive(nowMs) && !this.dragLift.isActive(nowMs)) {
+      this.workChoreographer.start(nowMs);
+    }
   }
 
   private resetWorkAction(): void {
@@ -317,7 +372,7 @@ export class PetRenderer {
 
   private canReactToMouse(): boolean {
     return !this.options.staticFrame && this.visible && this.mounted?.image !== undefined &&
-      this.state === 'idle' && this.mouseReactionEnabled && !this.explicitIdleAction;
+      this.state === 'idle' && this.mouseReactionEnabled && !this.explicitIdleAction && !this.dragLift.isDragging;
   }
 
   private clearMouseReaction(): void {
@@ -383,6 +438,13 @@ export class PetRenderer {
     }
     const animation = spriteState && this.animation(mount.manifest, spriteState);
     return animation ? this.clock.sample(animation, timestamp - this.idleSpriteStartedAt) : sample;
+  }
+
+  private expressionRect(manifest: PetManifest | undefined, expression: PetExpressionId | undefined): FrameRect | undefined {
+    if (!manifest?.expressions || !expression) return undefined;
+    return Object.prototype.hasOwnProperty.call(manifest.expressions, expression)
+      ? manifest.expressions[expression]
+      : undefined;
   }
 
   private animation(manifest: PetManifest | undefined, state: string): Animation | undefined {
@@ -466,10 +528,14 @@ export class PetRenderer {
     }
     let transform = IDENTITY_TRANSFORM;
     const edge = staticFrame ? undefined : this.edgePeek.sample(timestamp);
+    const drag = staticFrame || edge ? undefined : this.dragLift.sample(timestamp);
     const hasLookDirections = mount.manifest.lookDirections?.length === 16;
-    const work = !staticFrame && !edge && state === 'running'
+    const explicitExpression = staticFrame ? undefined : this.expressions.sample(timestamp);
+    const work = !staticFrame && !edge && !drag && state === 'running'
       ? this.workChoreographer.update(timestamp, { hasLookDirections, availableStates: mount.animationStates })
       : undefined;
+    let activeExpression: ExpressionSample | undefined;
+    let usedExpressionSprite = false;
     let mouse;
     if (edge) {
       if (hasLookDirections && state === 'idle') {
@@ -479,7 +545,29 @@ export class PetRenderer {
           : undefined;
         sample = this.sampleIdleSprite(mount, sample, timestamp, undefined, pointerLook ?? edge.lookDirectionIndex);
       }
-    } else if (this.canReactToMouse()) {
+      if (edge.lift > 0.08) {
+        activeExpression = {
+          id: 'surprised',
+          elapsedMs: Math.max(0, (1 - edge.lift) * 420),
+          durationMs: 420,
+          progress: 1 - edge.lift,
+          alpha: Math.min(1, edge.lift * 1.4),
+          priority: 4,
+        };
+        const edgeExprRect = this.expressionRect(mount.manifest, 'surprised');
+        if (edgeExprRect && state === 'idle') {
+          sample = { rect: edgeExprRect, frameIndex: sample.frameIndex, finished: false };
+          usedExpressionSprite = true;
+        }
+      } else if (explicitExpression) {
+        activeExpression = explicitExpression;
+        const edgeExprRect = this.expressionRect(mount.manifest, explicitExpression.id);
+        if (edgeExprRect && state === 'idle' && explicitExpression.priority >= 3) {
+          sample = { rect: edgeExprRect, frameIndex: sample.frameIndex, finished: false };
+          usedExpressionSprite = true;
+        }
+      }
+    } else if (!drag && this.canReactToMouse()) {
       this.applyPendingClick(mount.canvas, timestamp);
       mouse = this.mouseReaction.sample(timestamp, hasLookDirections);
     }
@@ -489,11 +577,46 @@ export class PetRenderer {
     } else {
       this.mouseHandoff = undefined;
     }
-    if (work) {
+    if (drag) {
+      transform = dragLiftTransform(drag);
+      const dragExprId = dragLiftExpression(drag);
+      const dragExprRect = this.expressionRect(mount.manifest, dragExprId);
+      if (dragExprId) {
+        activeExpression = {
+          id: dragExprId,
+          elapsedMs: dragExprId === 'angry' ? Math.max(0, drag.heldMs - 2200) : drag.heldMs,
+          durationMs: 2400,
+          progress: 0.5,
+          alpha: drag.accentAlpha,
+          priority: 4,
+        };
+      }
+      if (dragExprRect) {
+        sample = { rect: dragExprRect, frameIndex: sample.frameIndex, finished: false };
+        usedExpressionSprite = true;
+      } else {
+        const dragRect = dragLiftSpriteFrame(drag, mount.manifest);
+        if (dragRect) sample = { rect: dragRect, frameIndex: sample.frameIndex, finished: false };
+      }
+    } else if (work) {
       transform = work.transform;
       const look = work.lookDirectionIndex === undefined ? undefined : mount.manifest.lookDirections?.[work.lookDirectionIndex];
       const animation = work.spriteState && this.animation(mount.manifest, work.spriteState);
-      if (look && work.lookDirectionIndex !== undefined) {
+      const workExprRect = work.expression ? this.expressionRect(mount.manifest, work.expression) : undefined;
+      if (work.expression) {
+        activeExpression = {
+          id: work.expression,
+          elapsedMs: work.phaseMs,
+          durationMs: work.phase === 'confirm' ? 900 : 1200,
+          progress: 0.5,
+          alpha: work.entrance,
+          priority: 2,
+        };
+      }
+      if (workExprRect && (work.phase === 'confirm' || (work.phase === 'thinking' && look === undefined))) {
+        sample = { rect: workExprRect, frameIndex: sample.frameIndex, finished: false };
+        usedExpressionSprite = true;
+      } else if (look && work.lookDirectionIndex !== undefined) {
         sample = { rect: look, frameIndex: work.lookDirectionIndex, finished: false };
       } else if (animation) {
         sample = this.clock.sample(animation, work.spriteMs);
@@ -517,8 +640,44 @@ export class PetRenderer {
       this.idleTransform = transform;
       sample = this.sampleIdleSprite(mount, sample, timestamp, choreography.spriteState, choreography.lookDirectionIndex);
       if (choreography.effect) this.idleEffects.trigger(choreography.effect, timestamp);
+      if (choreography.expression && !explicitExpression) {
+        if (choreography.expression !== this.idleExpressionId) {
+          this.idleExpressionId = choreography.expression;
+          this.idleExpressionStartedAt = timestamp;
+        }
+        const idleExprElapsed = Math.max(0, timestamp - this.idleExpressionStartedAt);
+        activeExpression = {
+          id: choreography.expression,
+          elapsedMs: idleExprElapsed,
+          durationMs: 2400,
+          progress: Math.min(1, idleExprElapsed / 2400),
+          alpha: Math.min(1, idleExprElapsed / 140),
+          priority: 1,
+        };
+        const idleExprRect = this.expressionRect(mount.manifest, choreography.expression);
+        if (idleExprRect) {
+          sample = { rect: idleExprRect, frameIndex: sample.frameIndex, finished: false };
+          usedExpressionSprite = true;
+        }
+      } else {
+        this.idleExpressionId = undefined;
+      }
+    } else {
+      this.idleExpressionId = undefined;
     }
-    const bounce = staticFrame || edge || work ? undefined : this.effects.bounceAt(timestamp);
+
+    if (!staticFrame && !edge && !drag && !work && explicitExpression) {
+      activeExpression = explicitExpression;
+      const exprRect = this.expressionRect(mount.manifest, explicitExpression.id);
+      if (state === 'idle' && exprRect && (!mouse?.active || explicitExpression.priority >= 2)) {
+        sample = { rect: exprRect, frameIndex: sample.frameIndex, finished: false };
+        usedExpressionSprite = true;
+      }
+      if (state === 'idle' && !this.idleChoreographer.activeAction) {
+        transform = composeTransforms(transform, expressionTransform(explicitExpression));
+      }
+    }
+    const bounce = staticFrame || edge || work || drag?.active ? undefined : this.effects.bounceAt(timestamp);
     if (bounce) transform = composeTransforms(transform, { ...bounce, offsetX: 0, rotation: 0 });
     const canvas = mount.canvas;
     const context = mount.context;
@@ -545,8 +704,8 @@ export class PetRenderer {
     } else {
       this.edgeAnchorX = 0.5;
     }
-    const drawSprite = (pose: SpriteTransform, bounds = normalBounds, target = context) => {
-      this.drawSprite(mount.image!, rect, bounds, pose, target);
+    const drawSprite = (pose: SpriteTransform, bounds = normalBounds, target = context, pivotX = 0.5, pivotY = 1) => {
+      this.drawSprite(mount.image!, rect, bounds, pose, target, pivotX, pivotY);
     };
     const clear = () => context.clearRect(0, 0, canvas.width, canvas.height);
     const onPose = typeof context.getImageData === 'function' ? this.options.onPose : undefined;
@@ -554,6 +713,7 @@ export class PetRenderer {
     if (onPose && edge && drawWidth > 0) {
       if (!mount.edgeMaskActive) mount.edgeMasks.resetDelivery();
       mount.edgeMaskActive = true;
+      mount.dragMaskActive = false;
       const top = Math.max(0, Math.floor(viewport.y - viewport.height * 0.2 - viewport.width * 0.07));
       const region = { x: 0, y: top, width: canvas.width, height: canvas.height - top };
       const reference = edgeMaskReference(edge);
@@ -566,9 +726,25 @@ export class PetRenderer {
         mount.poseMask = mask;
         onPose(mask, rect);
       }
-    } else if (onPose) {
-      if (mount.edgeMaskActive) mount.masks.resetDelivery();
+    } else if (onPose && drag && drawWidth > 0) {
+      if (!mount.dragMaskActive) mount.dragMasks.resetDelivery();
+      mount.dragMaskActive = true;
       mount.edgeMaskActive = false;
+      const region = dragLiftMaskBounds(normalBounds, canvas.width, canvas.height);
+      const mask = mount.dragMasks.sample(region, canvas.width, canvas.height, () => {
+        clear();
+        drawDragMaskSilhouette(context, normalBounds);
+        drawSprite(IDENTITY_TRANSFORM);
+        return context.getImageData(region.x, region.y, region.width, region.height).data;
+      }, region, 'drag-lift');
+      if (mask) {
+        mount.poseMask = mask;
+        onPose(mask, rect);
+      }
+    } else if (onPose) {
+      if (mount.edgeMaskActive || mount.dragMaskActive) mount.masks.resetDelivery();
+      mount.edgeMaskActive = false;
+      mount.dragMaskActive = false;
       // 全宽工作裁剪包含普通精灵和右侧入座范围，读回时再与精灵边界取并集。
       const stage = showWork ? scene.clip : undefined;
       const left = Math.max(0, Math.floor(Math.min(drawX, stage?.x ?? drawX)));
@@ -604,7 +780,19 @@ export class PetRenderer {
       }
     }
 
-    if (scene && work) {
+    if (drag) {
+      clear();
+      drawDragGroundShadow(context, normalBounds, drag);
+      drawDragHandBack(context, normalBounds, drag, { petId: mount.manifest.id });
+      drawSprite(transform, normalBounds, context, DRAG_PINCH_PIVOT_X, DRAG_PINCH_PIVOT_Y);
+      if (activeExpression) {
+        drawExpressionAccent(
+          context, normalBounds, transform, activeExpression, usedExpressionSprite,
+          DRAG_PINCH_PIVOT_X, DRAG_PINCH_PIVOT_Y,
+        );
+      }
+      drawDragHandFront(context, normalBounds, drag);
+    } else if (scene && work) {
       clear();
       drawWorkBackdrop(context, scene, work);
       context.save();
@@ -622,6 +810,9 @@ export class PetRenderer {
       } else {
         drawSprite(transform, bounds);
       }
+      if (activeExpression) {
+        drawExpressionAccent(context, bounds, transform, activeExpression, usedExpressionSprite);
+      }
       context.restore();
       drawWorkForeground(context, scene, work);
       for (const effect of work.effects) this.workEffects.trigger(effect, timestamp);
@@ -635,6 +826,11 @@ export class PetRenderer {
     } else if (!drewReference || !isIdentityTransform(transform)) {
       clear();
       drawSprite(transform);
+      if (activeExpression) {
+        drawExpressionAccent(context, normalBounds, transform, activeExpression, usedExpressionSprite);
+      }
+    } else if (activeExpression) {
+      drawExpressionAccent(context, normalBounds, transform, activeExpression, usedExpressionSprite);
     }
     mount.workSceneDrawn = Boolean(showWork);
     if (!staticFrame) {
@@ -652,7 +848,7 @@ export class PetRenderer {
 
   private drawSprite(
     image: HTMLImageElement, rect: FrameRect, bounds: FrameRect, pose: SpriteTransform,
-    context: CanvasRenderingContext2D,
+    context: CanvasRenderingContext2D, pivotX = 0.5, pivotY = 1,
   ): void {
     const x = bounds.x;
     const y = bounds.y;
@@ -662,26 +858,26 @@ export class PetRenderer {
       context.drawImage(image, rect.x, rect.y, rect.width, rect.height, x, y, width, height);
       return;
     }
-    const footX = x + width * (0.5 + pose.offsetX);
-    const footY = y + height * (1 + pose.offsetY);
+    const anchorX = x + width * (pivotX + pose.offsetX);
+    const anchorY = y + height * (pivotY + pose.offsetY);
     const bw = width * pose.scaleX;
     const bh = height * pose.scaleY;
-    if ((pose.rotation !== 0 || pose.offsetX !== 0) &&
+    if ((pose.rotation !== 0 || pose.offsetX !== 0 || pivotX !== 0.5 || pivotY !== 1) &&
       typeof context.save === 'function' && typeof context.restore === 'function' &&
       typeof context.translate === 'function' && typeof context.rotate === 'function') {
       context.save();
-      context.translate(footX, footY);
+      context.translate(anchorX, anchorY);
       context.rotate(pose.rotation);
       if (typeof context.scale === 'function') {
         context.scale(pose.scaleX, pose.scaleY);
-        context.drawImage(image, rect.x, rect.y, rect.width, rect.height, -width / 2, -height, width, height);
+        context.drawImage(image, rect.x, rect.y, rect.width, rect.height, -width * pivotX, -height * pivotY, width, height);
       } else {
-        context.drawImage(image, rect.x, rect.y, rect.width, rect.height, -bw / 2, -bh, bw, bh);
+        context.drawImage(image, rect.x, rect.y, rect.width, rect.height, -bw * pivotX, -bh * pivotY, bw, bh);
       }
       context.restore();
       return;
     }
-    context.drawImage(image, rect.x, rect.y, rect.width, rect.height, footX - bw / 2, footY - bh, bw, bh);
+    context.drawImage(image, rect.x, rect.y, rect.width, rect.height, anchorX - bw * pivotX, anchorY - bh * pivotY, bw, bh);
   }
 
   private workLightLayer(mount: Mount, scene: WorkScene): CanvasRenderingContext2D | undefined {

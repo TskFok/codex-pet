@@ -278,6 +278,24 @@ fn rejects_invalid_frame_bounds_and_timing_in_explicit_manifest() {
         write_manifest(&root, &manifest);
         assert!(matches!(load_pet(&root), Err(PetError::InvalidManifest(_))));
     }
+    for invalid in [
+        json!({}),
+        json!({" ": {"x": 0, "y": 0, "width": 1, "height": 1}}),
+        json!({"happy": {"x": 0, "y": 0, "width": 6, "height": 1}}),
+    ] {
+        let mut manifest = original.clone();
+        manifest["expressions"] = invalid;
+        write_manifest(&root, &manifest);
+        assert!(matches!(load_pet(&root), Err(PetError::InvalidManifest(_))));
+    }
+    let mut valid_expr = original.clone();
+    valid_expr["expressions"] = json!({
+        "happy": {"x": 0, "y": 0, "width": 2, "height": 2},
+        "angry": {"x": 2, "y": 0, "width": 2, "height": 2}
+    });
+    write_manifest(&root, &valid_expr);
+    let loaded = load_pet(&root).unwrap();
+    assert_eq!(loaded.expressions.as_ref().unwrap().len(), 2);
 }
 
 #[test]

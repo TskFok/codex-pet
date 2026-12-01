@@ -1,5 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, observeSnapshot } from '../api';
+import { isPetExpressionId } from '../animation/expressions';
 import { builtinPets, defaultPet } from '../assets/builtin-pets';
 import type { AlphaMask } from '../animation/hit-mask';
 import type {
@@ -9,6 +10,7 @@ import type {
   NotificationRecord,
   PetActivityEvent,
   PetDragEndEvent,
+  PetDragMoveEvent,
   PetPointerEvent,
   PetSnapshot,
   PetSoundCue,
@@ -221,22 +223,26 @@ export function bindReminder(
   function applyEdgeState(next: EdgePeekState) {
     if (stopped || validationState) return;
     const entered = next.side !== null && edgeState.side === null;
+    const dragChanged = next.dragging !== edgeState.dragging;
+    const startedDrag = next.dragging && !edgeState.dragging;
     edgeState = next;
     const now = performance.now();
     pet.renderer.setEdgePeek?.(next, now);
-    if (entered && (autonomousActivity || interactionStep)) {
+    if ((entered || startedDrag) && (autonomousActivity || interactionStep)) {
       clearAutonomousActivity();
       restoreAfterInteraction(now);
+    } else if (dragChanged) {
+      syncIdleChoreography(now);
     }
   }
 
   function mouseAllowed() {
-    return !stopped && !validationState && !autonomousActivity &&
+    return !stopped && !validationState && !edgeState.dragging && !autonomousActivity &&
       !activeAnimation && !mouseTaskBlocked && desiredState === 'idle';
   }
 
   function syncIdleChoreography(nowMs: number) {
-    const enabled = !stopped && !validationState && !interactionStep && !autonomousActivity &&
+    const enabled = !stopped && !validationState && !edgeState.dragging && !interactionStep && !autonomousActivity &&
       !activeAnimation && desiredState === 'idle';
     const mouseEnabled = mouseAllowed();
     pet.renderer.setMouseReactionEnabled?.(mouseEnabled && !interactionStep, mouseEnabled && Boolean(interactionStep));
@@ -543,6 +549,12 @@ export function bindReminder(
     if (outcome.effect) {
       pet.renderer.triggerInteractionEffect?.(outcome.effect, nowMs);
     }
+    if (!validationState && outcome.expression) {
+      pet.renderer.setExpression?.(outcome.expression, nowMs, {
+        durationMs: outcome.expressionDurationMs,
+        priority: 3,
+      });
+    }
     if (outcome.openNotifications) {
       void api.openNotifications().catch(console.error);
     }
@@ -614,7 +626,7 @@ export function bindReminder(
   }
 
   function handlePointer(event: PetPointerEvent) {
-    if (stopped || (!edgeState.side && (!mouseAllowed() || interactionStep))) return;
+    if (stopped || edgeState.dragging || (!edgeState.side && (!mouseAllowed() || interactionStep))) return;
     const zone = !edgeState.side && event.hoveringPet && !event.hoveringBubble ? classifyHitZone(event.x, event.y) : undefined;
     const sound = pet.renderer.handlePointer?.(event, zone, performance.now());
     if (sound && (settings?.interactionSound ?? true)) {
@@ -622,11 +634,17 @@ export function bindReminder(
     }
   }
 
+  function handleDragMove(event: PetDragMoveEvent) {
+    if (stopped || validationState) return;
+    pet.renderer.handleDragMove?.(event, performance.now());
+  }
+
   function handleDragEnd(event: PetDragEndEvent | undefined) {
     if (stopped) return;
-    if (event?.edge !== undefined && (edgeState.side !== event.edge || edgeState.dragging)) {
+    const nextEdge = event?.edge !== undefined ? event.edge : edgeState.side;
+    if (edgeState.side !== nextEdge || edgeState.dragging) {
       edgeRevision++;
-      applyEdgeState({ side: event.edge, dragging: false });
+      applyEdgeState({ side: nextEdge, dragging: false });
     }
     const now = performance.now();
     pet.renderer.interruptIdleAction?.(now);
@@ -661,12 +679,20 @@ export function bindReminder(
       }
       return;
     }
+    const isMenuExpression = event.id.startsWith('menu-expression:') && event.expression !== undefined;
     if (
-      edgeState.side || edgeState.dragging || interactionStep || hasUrgentAttention() ||
-      activeAnimation || (event.idleAction && desiredState !== 'idle')
+      !isMenuExpression &&
+      (edgeState.side || edgeState.dragging || interactionStep || hasUrgentAttention() ||
+        activeAnimation || (event.idleAction && desiredState !== 'idle'))
     ) return;
-    // 休息间隔中的纯碎碎念不抢占鼠标视线追踪与待机动作编排。
-    if (event.phase === 'update' && !event.state && !event.idleAction && !autonomousActivity) {
+    // 休息间隔中的纯碎碎念或右键触发的纯表情演示不抢占鼠标视线追踪与待机动作编排。
+    if (event.phase === 'update' && !event.state && !event.idleAction && (!autonomousActivity || event.expression)) {
+      if (event.expression && isPetExpressionId(event.expression)) {
+        pet.renderer.setExpression?.(event.expression, now, {
+          durationMs: event.expressionDurationMs,
+          priority: isMenuExpression ? 4 : 2,
+        });
+      }
       if (event.effect) {
         pet.renderer.triggerInteractionEffect?.(event.effect, now);
       }
@@ -698,6 +724,12 @@ export function bindReminder(
       if (autonomousActivity.idleAction) pet.renderer.interruptIdleAction?.(now);
       autonomousActivity.idleAction = false;
       pet.renderer.setState(event.state, now, true);
+    }
+    if (event.expression && isPetExpressionId(event.expression)) {
+      pet.renderer.setExpression?.(event.expression, now, {
+        durationMs: event.expressionDurationMs,
+        priority: 2,
+      });
     }
     if (event.effect) {
       if (autonomousActivity.idleAction) {
@@ -1450,6 +1482,15 @@ export function bindReminder(
       pet.renderer.interruptIdleAction?.(now);
       if (urgentTask) clearInteractionAnimation();
       clearAutonomousActivity();
+      if (!validationState) {
+        if (desiredState === 'failed') {
+          pet.renderer.setExpression?.('angry', now, { durationMs: 2800, priority: 3 });
+        } else if (desiredState === 'waving') {
+          pet.renderer.setExpression?.('excited', now, { durationMs: 2600, priority: 3 });
+        } else if (desiredState === 'review' || desiredState === 'waiting') {
+          pet.renderer.setExpression?.('confused', now, { durationMs: 2400, priority: 2 });
+        }
+      }
     }
     if (validationState) {
       clearInteractionAnimation();
@@ -1590,6 +1631,7 @@ export function bindReminder(
   );
   if (!validationState) {
     subscribe(listen<PetPointerEvent>('pet:pointer', (event) => handlePointer(event.payload)));
+    subscribe(listen<PetDragMoveEvent>('pet:drag-move', (event) => handleDragMove(event.payload)));
     subscribe(listen<EdgePeekState>('pet:edge-state', (event) => {
       edgeRevision++;
       applyEdgeState(event.payload);
