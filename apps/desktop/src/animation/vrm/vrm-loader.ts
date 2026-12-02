@@ -10,6 +10,36 @@ import {
 import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
 import type { PetManifest } from '../../types';
 
+export interface WorkRigMetrics {
+  /** 站立归一化髋部 Y（DeepSeek娘 ≈ 0.405，小蓝精灵 ≈ 0.51） */
+  hipsY: number;
+  /** 站立归一化胸部 Y */
+  chestY: number;
+  /** 站立归一化肩关节 Y */
+  shoulderY: number;
+  /** 站立归一化头骨（下巴）Y */
+  headY: number;
+  /** 站立归一化脚踝 Y */
+  footY: number;
+  /** 上臂长度（世界单位） */
+  upperArmLen: number;
+  /** 前臂长度（世界单位） */
+  forearmLen: number;
+  /** 膝盖到脚底长度（世界单位） */
+  shinLen: number;
+}
+
+export const DEFAULT_WORK_RIG_METRICS: Readonly<WorkRigMetrics> = {
+  hipsY: 0.405,
+  chestY: 0.502,
+  shoulderY: 0.535,
+  headY: 0.613,
+  footY: 0.072,
+  upperArmLen: 0.142,
+  forearmLen: 0.1,
+  shinLen: 0.17,
+};
+
 export interface LoadedVrmAsset {
   vrm: VRM;
   /** 归一化根节点：脚底严格对齐 y = 0，角色默认高度归一化为 1.0 * manifest.model.scale */
@@ -18,6 +48,8 @@ export interface LoadedVrmAsset {
   clips: Map<VrmClipId, THREE.AnimationClip>;
   /** 归一化后的模型整体高度（世界单位） */
   normalizedHeight: number;
+  /** 归一化后的站立关键骨骼度量，用于工位道具零遮挡动态标定 */
+  metrics?: WorkRigMetrics;
   dispose: () => void;
 }
 
@@ -117,6 +149,71 @@ function disposeObject3D(root: THREE.Object3D): void {
   for (const geo of geometries) geo.dispose();
 }
 
+function measureWorkRigMetrics(vrm: VRM, normalizedHeight: number): WorkRigMetrics {
+  const humanoid = vrm.humanoid;
+  if (!humanoid) return { ...DEFAULT_WORK_RIG_METRICS };
+
+  const bonePos = (name: Parameters<typeof humanoid.getNormalizedBoneNode>[0]): THREE.Vector3 | undefined => {
+    const node = humanoid.getNormalizedBoneNode(name) ?? humanoid.getRawBoneNode(name);
+    if (!node) return undefined;
+    return node.getWorldPosition(new THREE.Vector3());
+  };
+
+  const clampMetric = (value: number | undefined, min: number, max: number, fallback: number): number =>
+    value !== undefined && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+
+  const hips = bonePos('hips');
+  const chest = bonePos('chest') ?? bonePos('spine');
+  const leftUpperArm = bonePos('leftUpperArm');
+  const rightUpperArm = bonePos('rightUpperArm');
+  const leftLowerArm = bonePos('leftLowerArm');
+  const leftHand = bonePos('leftHand');
+  const head = bonePos('head');
+  const leftLowerLeg = bonePos('leftLowerLeg');
+  const leftFoot = bonePos('leftFoot');
+
+  const scaleRatio = Math.max(0.6, Math.min(1.6, normalizedHeight));
+  const hipsY = clampMetric(hips?.y, 0.25, 0.85, DEFAULT_WORK_RIG_METRICS.hipsY * scaleRatio);
+  const chestY = clampMetric(chest?.y, hipsY + 0.05, 1.05, Math.max(hipsY + 0.095, DEFAULT_WORK_RIG_METRICS.chestY * scaleRatio));
+  const rawShoulderY =
+    leftUpperArm && rightUpperArm
+      ? (leftUpperArm.y + rightUpperArm.y) * 0.5
+      : (leftUpperArm?.y ?? rightUpperArm?.y);
+  const shoulderY = clampMetric(rawShoulderY, chestY, 1.15, Math.max(chestY + 0.03, DEFAULT_WORK_RIG_METRICS.shoulderY * scaleRatio));
+  const headY = clampMetric(head?.y, shoulderY + 0.04, 1.3, Math.max(shoulderY + 0.075, DEFAULT_WORK_RIG_METRICS.headY * scaleRatio));
+  const footY = clampMetric(leftFoot?.y, 0.02, 0.25, DEFAULT_WORK_RIG_METRICS.footY * scaleRatio);
+
+  const upperArmLen = clampMetric(
+    leftUpperArm && leftLowerArm ? leftUpperArm.distanceTo(leftLowerArm) : undefined,
+    0.08,
+    0.35,
+    DEFAULT_WORK_RIG_METRICS.upperArmLen * scaleRatio,
+  );
+  const forearmLen = clampMetric(
+    leftLowerArm && leftHand ? leftLowerArm.distanceTo(leftHand) : undefined,
+    0.06,
+    0.3,
+    DEFAULT_WORK_RIG_METRICS.forearmLen * scaleRatio,
+  );
+  const shinLen = clampMetric(
+    leftLowerLeg?.y,
+    0.08,
+    0.45,
+    DEFAULT_WORK_RIG_METRICS.shinLen * scaleRatio,
+  );
+
+  return {
+    hipsY,
+    chestY,
+    shoulderY,
+    headY,
+    footY,
+    upperArmLen,
+    forearmLen,
+    shinLen,
+  };
+}
+
 export async function loadVrmAsset(
   manifest: PetManifest,
   modelUrl: string,
@@ -168,6 +265,7 @@ export async function loadVrmAsset(
   );
   root.add(vrm.scene);
   root.updateMatrixWorld(true);
+  const metrics = measureWorkRigMetrics(vrm, manifest.model.scale);
 
   const clips = await loadClipLibrary(vrm, overrideUrls);
 
@@ -176,6 +274,7 @@ export async function loadVrmAsset(
     root,
     clips,
     normalizedHeight: manifest.model.scale,
+    metrics,
     dispose: () => {
       disposeObject3D(root);
       VRMUtils.deepDispose(vrm.scene);

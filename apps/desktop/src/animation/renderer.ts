@@ -279,6 +279,7 @@ export class PetRenderer {
           return;
         }
         mount.asset = asset;
+        mount.rig.workScene.calibrate(asset.metrics);
         mount.rig.scene.add(asset.root);
         mount.animator = new VrmAnimator(asset, manifest, mount.rig.scene, poseCorrectives);
         mount.animator.playClip(this.resolveStateClip(this.state), true);
@@ -292,6 +293,7 @@ export class PetRenderer {
       }
       if (this.mounted !== mount) return;
       mount.loaded = true;
+      this.startWorkAction(performance.now());
       this.forceMaskRefresh = true;
       this.scheduleFrame();
     })().catch((error: unknown) => {
@@ -513,11 +515,8 @@ export class PetRenderer {
     if (this.edgePeek.side && this.visible && !this.options.staticFrame) {
       const side = this.edgePeek.side;
       const reaction = this.edgePeek.handlePointer(event, nowMs);
-      const trackPointer =
-        !event.hoveringBubble &&
-        !event.pressed &&
-        (event.hoveringPet || Math.hypot(event.dx, event.dy) <= 180);
-      this.edgePointer = trackPointer ? event : undefined;
+      // 吸附侧边时始终记录桌面鼠标位置，让露出的半个脑袋与眼睛持续偷瞄用户的鼠标
+      this.edgePointer = event;
       this.mouseReaction.handlePointer(event, undefined, nowMs);
       if (reaction.recoiled) {
         this.forceMaskRefresh = true;
@@ -583,13 +582,28 @@ export class PetRenderer {
       if (state !== 'idle') this.interruptIdleAction(nowMs);
       return false;
     }
-    const changed = state !== this.state;
+    const prevState = this.state;
+    const changed = state !== prevState;
     this.state = state;
     if (changed && state !== 'idle') this.clearMouseReaction();
     if (state !== 'idle' || (changed && !this.explicitIdleAction)) this.interruptIdleAction(nowMs);
     if (!changed && !restart) return true;
-    this.resetWorkAction();
-    this.startWorkAction(nowMs);
+
+    const gracefulExit =
+      prevState === 'running' &&
+      state === 'idle' &&
+      this.visible &&
+      !this.options.staticFrame &&
+      !this.edgePeek.isActive(nowMs) &&
+      !this.dragLift.isActive(nowMs);
+
+    if (gracefulExit && this.workChoreographer.beginExit(nowMs)) {
+      this.workEffects.clear();
+    } else {
+      this.resetWorkAction();
+      this.startWorkAction(nowMs);
+    }
+
     this.animationStartedAt = nowMs;
     this.animationEnded = false;
     this.forceClipRestart = restart;
@@ -721,6 +735,7 @@ export class PetRenderer {
       this.visible &&
       Boolean(this.mounted?.loaded) &&
       this.state === 'idle' &&
+      !this.workChoreographer.isExiting &&
       this.mouseReactionEnabled &&
       !this.explicitIdleAction &&
       !this.dragLift.isDragging
@@ -758,12 +773,16 @@ export class PetRenderer {
 
   private resolveWorkClip(work: WorkFrame): VrmClipId {
     switch (work.phase) {
+      case 'enter':
+        return 'work-enter';
       case 'sprint':
         return 'work-sprint';
       case 'thinking':
         return 'work-think';
       case 'confirm':
         return 'work-confirm';
+      case 'exit':
+        return 'work-exit';
       default:
         return 'work-typing';
     }
@@ -837,11 +856,13 @@ export class PetRenderer {
     const drag = staticFrame || edge ? undefined : this.dragLift.sample(timestamp);
     const explicitExpression = staticFrame ? undefined : this.expressions.sample(timestamp);
     const work =
-      !staticFrame && !edge && !drag && state === 'running'
-        ? this.workChoreographer.update(timestamp, {
-            hasLookDirections: true,
-            availableStates: ALL_AVAILABLE_STATES,
-          })
+      !staticFrame && !edge && !drag
+        ? state === 'running'
+          ? this.workChoreographer.update(timestamp, {
+              hasLookDirections: true,
+              availableStates: ALL_AVAILABLE_STATES,
+            })
+          : this.workChoreographer.sampleExit(timestamp)
         : undefined;
 
     let activeExpression: ExpressionSample | undefined;
@@ -858,10 +879,11 @@ export class PetRenderer {
 
     if (edge) {
       targetClip = this.resolveEdgeClip(edge);
-      // 把屏幕边框当成一堵墙：深藏时藏住躯干，仅留扒边小手与呆毛；探头时再按阶段露出
-      position.x = edge.dock * (0.93 - 0.37 * edge.exposure);
+      // 探头时控制横移幅度，让双手仍贴近边框；受惊后保留缩回屏外的幅度。
+      const travel = edge.exposure < 0 ? 0.30 : 0.23;
+      position.x = edge.dock * (0.92 - travel * edge.exposure);
       position.y = Math.abs(edge.dock) * (0.01 * edge.breath + 0.055 * edge.lift);
-      rotation.z = edge.dock * (0.16 - 0.05 * Math.max(0, edge.exposure));
+      rotation.z = edge.dock * (0.26 - 0.12 * Math.max(0, edge.exposure));
 
       // 将边缘快缩/探头瞬时横向速度注入 SpringBone，让呆毛与侧发在边框后产生滞后甩尾
       if (this.lastEdgePosX !== undefined && dtSec > 0) {
@@ -895,13 +917,10 @@ export class PetRenderer {
         );
       }
 
-      if (
-        this.edgePointer &&
-        (edge.phase === 'tease' || edge.phase === 'recon-shy' || edge.phase === 'recon-smug')
-      ) {
+      if (this.edgePointer && edge.phase !== 'recoil') {
         lookActive = true;
-        lookX = Math.max(-1, Math.min(1, this.edgePointer.dx / 210));
-        lookY = Math.max(-1, Math.min(1, this.edgePointer.dy / 210));
+        lookX = Math.max(-1, Math.min(1, this.edgePointer.dx / 360));
+        lookY = Math.max(-1, Math.min(1, this.edgePointer.dy / 280));
       } else {
         lookActive = true;
         lookX = edge.lookX;
@@ -974,28 +993,48 @@ export class PetRenderer {
     } else if (work) {
       targetClip = this.resolveWorkClip(work);
       const seat = mount.rig?.workScene.seatPosition;
-      const seatX = seat?.x ?? 0.18;
-      const seatY = seat?.y ?? 0.04;
-      const seatZ = seat?.z ?? -0.04;
-      const seatYaw = mount.rig?.workScene.seatYaw ?? -0.22;
+      const seatX = seat?.x ?? 0.14;
+      const seatY = seat?.y ?? 0.08;
+      const seatZ = seat?.z ?? 0.06;
+      const seatYaw = mount.rig?.workScene.seatYaw ?? -0.34;
       position.x = seatX * work.entrance;
       position.y = seatY * work.entrance;
       position.z = seatZ * work.entrance;
       rotation.y = seatYaw * work.entrance;
       lookActive = true;
-      lookX = work.phase === 'thinking' ? -0.58 : -0.46;
-      lookY = work.phase === 'thinking' ? -0.06 : 0.18;
+      const look = mount.rig
+        ? mount.rig.workScene.getLookDirection(work.lookTarget, work.phaseMs)
+        : {
+            lookX: work.lookTarget === 'user' ? 0.04 : work.lookTarget === 'keyboard' ? -0.22 : -0.56,
+            lookY: work.lookTarget === 'thought' ? -0.26 : work.lookTarget === 'keyboard' ? 0.42 : 0.06,
+          };
+      lookX = look.lookX;
+      lookY = look.lookY;
       if (work.expression) {
         activeExpression = {
           id: work.expression,
           elapsedMs: work.phaseMs,
-          durationMs: work.phase === 'confirm' ? 900 : 1200,
+          durationMs: work.phase === 'confirm' ? 1100 : 1400,
           progress: 0.5,
-          alpha: work.entrance,
+          alpha: (work.expressionWeight ?? 1) * Math.max(0.25, work.entrance),
           priority: 2,
         };
       }
-      for (const effect of work.effects) this.workEffects.trigger(effect, timestamp);
+      if (work.effects.length > 0) {
+        const projected = mount.rig ? mount.rig.workScene.getProjectedAnchors(mount.rig.camera) : undefined;
+        for (const effect of work.effects) {
+          let x = effect.x;
+          let y = effect.y;
+          if (effect.anchor === 'head' && mount.anchors) {
+            x = Math.min(0.92, mount.anchors.headX + 0.09);
+            y = Math.max(0.12, mount.anchors.headY - 0.02);
+          } else if (projected && effect.anchor !== 'head') {
+            x = projected[effect.anchor].x;
+            y = projected[effect.anchor].y;
+          }
+          this.workEffects.trigger({ ...effect, x, y }, timestamp);
+        }
+      }
     } else if (
       !staticFrame &&
       !edge &&

@@ -328,6 +328,7 @@ function mirrorSample(sampleFn) {
 
 /** 自然站立基准姿势（双臂自然下垂微弯，取代僵硬 T-Pose） */
 function standBase(overrides = {}) {
+  // XYZ 中前后俯仰最后作用于已下垂的手臂，负 rx 才会将肘带向 +Z。
   return {
     hips: [0, 0, 0],
     spine: [2, 0, 0],
@@ -335,11 +336,11 @@ function standBase(overrides = {}) {
     neck: [0, 0, 0],
     head: [0, 0, 0],
     leftShoulder: [0, 0, -4],
-    leftUpperArm: [6, -6, -68],
+    leftUpperArm: [-6, -6, -60],
     leftLowerArm: [0, -14, -6],
     leftHand: [0, 0, 6],
     rightShoulder: [0, 0, 4],
-    rightUpperArm: [6, 6, 68],
+    rightUpperArm: [-6, 6, 60],
     rightLowerArm: [0, 14, 6],
     rightHand: [0, 0, -6],
     leftUpperLeg: [-2, 4, 2],
@@ -363,12 +364,12 @@ function sitBase(overrides = {}) {
     neck: [-3, 0, 0],
     head: [-2, 0, 0],
     leftShoulder: [0, 0, -4],
-    leftUpperArm: [18, -12, -62],
-    leftLowerArm: [0, -34, -8],
+    leftUpperArm: [-18, -12, -59],
+    leftLowerArm: [0, -34, 8],
     leftHand: [6, 0, 4],
     rightShoulder: [0, 0, 4],
-    rightUpperArm: [18, 12, 62],
-    rightLowerArm: [0, 34, 8],
+    rightUpperArm: [-18, 12, 59],
+    rightLowerArm: [0, 34, -8],
     rightHand: [6, 0, -4],
     leftUpperLeg: [-86, 6, 6],
     leftLowerLeg: [86, 0, 0],
@@ -402,9 +403,9 @@ function makeRunCycle(facingYawDeg) {
         spine: [6, -6 * stride, -3 * stride],
         chest: [4, -8 * stride, 0],
         head: [-8, -facingYawDeg * 0.14, -4 * stride],
-        leftUpperArm: [8 + 38 * stride, -10 - 18 * stride, -56],
+        leftUpperArm: [-5 + 38 * stride, -10 - 18 * stride, -56],
         leftLowerArm: [0, -56 - 16 * Math.max(0, stride), 0],
-        rightUpperArm: [8 - 38 * stride, 10 - 18 * stride, 56],
+        rightUpperArm: [-5 - 38 * stride, 10 - 18 * stride, 56],
         rightLowerArm: [0, 56 + 16 * Math.max(0, -stride), 0],
         leftUpperLeg: [-14 - 44 * stride, 0, 2],
         leftLowerLeg: [34 + 34 * Math.max(0, -stride) + 12 * Math.max(0, stride), 0, 0],
@@ -414,6 +415,79 @@ function makeRunCycle(facingYawDeg) {
         rightFoot: [-14 - 18 * stride, 0, 0],
       }),
     };
+  };
+}
+
+/**
+ * 深海全息工位专用坐姿基准（无靠背高脚凳，hipsPos.y = 0.62，双脚自然悬空可俏皮轻晃）。
+ * 躯干微向左前方（-X, +Z）偏转，保持约 80% 正脸朝向用户，同时触发 Q 版裙摆防穿模形态键。
+ */
+function workSitBase(overrides = {}) {
+  return sitBase({
+    hips: [-2, -4, 0],
+    spine: [6, -3, 0],
+    chest: [4, -3, 0],
+    neck: [-3, -4, 0],
+    head: [-2, -7, 1],
+    leftShoulder: [0, -6, -2],
+    leftUpperArm: [-16, -50, -34],
+    leftLowerArm: [0, -44, 14],
+    leftHand: [10, 0, 6],
+    rightShoulder: [0, 6, 2],
+    rightUpperArm: [-16, 50, 34],
+    rightLowerArm: [0, 44, -14],
+    rightHand: [10, 0, -6],
+    leftUpperLeg: [-84, 5, 5],
+    leftLowerLeg: [76, 0, 0],
+    leftFoot: [12, 0, 0],
+    rightUpperLeg: [-84, -5, -5],
+    rightLowerLeg: [76, 0, 0],
+    rightFoot: [12, 0, 0],
+    ...overrides,
+  });
+}
+
+/**
+ * 敲击全息键带时的独立五指交替点按姿态。
+ * phaseA / phaseB ∈ [-1, 1] 控制食指/无名指与中指/小指的交替起伏。
+ */
+function typingFingers(side, phaseA, phaseB) {
+  const s = side === 'left' ? -1 : 1;
+  const tapA = Math.max(0, phaseA);
+  const tapB = Math.max(0, phaseB);
+  const idx = 0.24 + 0.34 * tapA;
+  const mid = 0.24 + 0.36 * tapB;
+  const rng = 0.26 + 0.3 * tapA;
+  const lit = 0.3 + 0.22 * tapB;
+  return {
+    [`${side}ThumbMetacarpal`]: [0, -s * 10, s * 6],
+    [`${side}ThumbProximal`]: [0, -s * 12, s * 10],
+    [`${side}ThumbDistal`]: [0, -s * 8, s * 8],
+    [`${side}IndexProximal`]: [0, -s * 3, s * (46 * idx)],
+    [`${side}IndexIntermediate`]: [0, 0, s * (58 * idx)],
+    [`${side}IndexDistal`]: [0, 0, s * (34 * idx)],
+    [`${side}MiddleProximal`]: [0, 0, s * (46 * mid)],
+    [`${side}MiddleIntermediate`]: [0, 0, s * (58 * mid)],
+    [`${side}MiddleDistal`]: [0, 0, s * (34 * mid)],
+    [`${side}RingProximal`]: [0, s * 2, s * (46 * rng)],
+    [`${side}RingIntermediate`]: [0, 0, s * (58 * rng)],
+    [`${side}RingDistal`]: [0, 0, s * (34 * rng)],
+    [`${side}LittleProximal`]: [0, s * 5, s * (46 * lit)],
+    [`${side}LittleIntermediate`]: [0, 0, s * (56 * lit)],
+    [`${side}LittleDistal`]: [0, 0, s * (32 * lit)],
+  };
+}
+
+/**
+ * 轻点全息思维节点手势：食指自然舒展微指，其余三指轻收。
+ */
+function pointerGesture(side, press = 0) {
+  const s = side === 'left' ? -1 : 1;
+  return {
+    ...handCurl(side, 0.52, 0.1),
+    [`${side}IndexProximal`]: [0, -s * 2, s * (6 + 18 * press)],
+    [`${side}IndexIntermediate`]: [0, 0, s * (8 + 14 * press)],
+    [`${side}IndexDistal`]: [0, 0, s * (6 + 10 * press)],
   };
 }
 
@@ -431,8 +505,8 @@ const ANIMATIONS = {
           spine: [2 + 2.5 * breath, -1.5 * sway, -1 * sway],
           chest: [1 + 2 * breath, 0, 0],
           head: [-1.5 * breath, 2.5 * sway, 2 * sin(u, 1, 1.2)],
-          leftUpperArm: [6 + 3 * breath, -6, -68 + 3 * breath],
-          rightUpperArm: [6 + 3 * breath, 6, 68 - 3 * breath],
+          leftUpperArm: [-6 - 3 * breath, -6, -60 + 3 * breath],
+          rightUpperArm: [-6 - 3 * breath, 6, 60 - 3 * breath],
           leftLowerArm: [0, -14 - 4 * breath, -6],
           rightLowerArm: [0, 14 + 4 * breath, 6],
         }),
@@ -471,10 +545,10 @@ const ANIMATIONS = {
           chest: [0, -4 * lift, -3 * lift],
           head: [-4 * lift, 6 * lift, -8 * lift + 4 * wave],
           rightShoulder: [0, 0, 4 - 16 * lift],
-          rightUpperArm: [-12 * lift, 12 * lift, lerp(68, -68, lift)],
+          rightUpperArm: [lerp(-6, -12, lift), lerp(6, 12, lift), lerp(60, -68, lift)],
           rightLowerArm: [0, lerp(14, 24, lift), lerp(6, -34 + 28 * wave, lift)],
           rightHand: [0, 0, 14 * wave],
-          leftUpperArm: [8, -8, -62 - 6 * lift],
+          leftUpperArm: [-8, -8, -60 - 6 * lift],
           leftLowerArm: [0, -28 * lift - 14, -8],
         }),
       };
@@ -506,9 +580,9 @@ const ANIMATIONS = {
           spine: [12 * crouch - 8 * air, 0, 0],
           chest: [8 * crouch - 6 * air, 0, 0],
           head: [-6 * crouch - 6 * air, 0, 0],
-          leftUpperArm: [18 * crouch - 16 * air, -12, -68 + 112 * air],
+          leftUpperArm: [-6 - 12 * crouch - 10 * air, -12, -60 + 104 * air],
           leftLowerArm: [0, -26 - 24 * air, -6],
-          rightUpperArm: [18 * crouch - 16 * air, 12, 68 - 112 * air],
+          rightUpperArm: [-6 - 12 * crouch - 10 * air, 12, 60 - 104 * air],
           rightLowerArm: [0, 26 + 24 * air, 6],
           leftUpperLeg: [-44 * crouch - 38 * air, 4, 4 + 8 * air],
           leftLowerLeg: [78 * crouch + 72 * air, 0, 0],
@@ -534,10 +608,10 @@ const ANIMATIONS = {
           spine: [6, -3 * sway, -3 * sway],
           chest: [4, 0, 0],
           head: [-6, 5 * sway, 7 * sway],
-          leftUpperArm: [24, -36, -46],
+          leftUpperArm: [-24, -36, -46],
           leftLowerArm: [0, -76, -12],
           leftHand: [0, 0, 12],
-          rightUpperArm: [24, 36, 46],
+          rightUpperArm: [-24, 36, 46],
           rightLowerArm: [0, 76, 12],
           rightHand: [0, 0, -12],
           leftUpperLeg: [-4, 4, 3],
@@ -559,10 +633,10 @@ const ANIMATIONS = {
           chest: [2, -4, 2],
           head: [4 + 3 * think, 10, 12 + 4 * think],
           rightShoulder: [0, 6, 4],
-          rightUpperArm: [34, 42, 34],
+          rightUpperArm: [-34, 42, 34],
           rightLowerArm: [0, 104, 18],
           rightHand: [-10, 0, -14],
-          leftUpperArm: [22, -30, -52],
+          leftUpperArm: [-22, -30, -52],
           leftLowerArm: [0, -68, -6],
         }),
       };
@@ -581,9 +655,9 @@ const ANIMATIONS = {
         chest: [18 + 12 * slump, 0, 0],
         neck: [14, 0, 0],
         head: [26 + 8 * slump, 0, 6 * slump],
-        leftUpperArm: [32, -26, -54],
+        leftUpperArm: [-32, -26, -54],
         leftLowerArm: [0, -64, -10],
-        rightUpperArm: [32, 26, 54],
+        rightUpperArm: [-32, 26, 54],
         rightLowerArm: [0, 64, 10],
         leftUpperLeg: [-104, 10, 8],
         leftLowerLeg: [122, 0, 0],
@@ -610,10 +684,10 @@ const ANIMATIONS = {
           chest: [-12 * env, 0, 6 * sway],
           head: [-14 * env, 0, 5 * sway],
           leftShoulder: [0, 0, 16 * env],
-          leftUpperArm: [-8 * env, -10 * env, lerp(-68, 72, env)],
+          leftUpperArm: [lerp(-6, -8, env), lerp(-6, -10, env), lerp(-60, 72, env)],
           leftLowerArm: [0, lerp(-14, -22, env), 14 * env],
           rightShoulder: [0, 0, -16 * env],
-          rightUpperArm: [-8 * env, 10 * env, lerp(68, -72, env)],
+          rightUpperArm: [lerp(-6, -8, env), lerp(6, 10, env), lerp(60, -72, env)],
           rightLowerArm: [0, lerp(14, 22, env), -14 * env],
         }),
       };
@@ -644,8 +718,8 @@ const ANIMATIONS = {
           spine: [6 + 2 * breath, 3 * kick, 2 * kick],
           chest: [4 + 2 * breath, 2 * kick, 0],
           head: [-3 + 3 * breath, 5 * kick, 5 * sin(u, 1, 0.7)],
-          leftUpperArm: [18, -12, -62 + 3 * breath],
-          rightUpperArm: [18, 12, 62 - 3 * breath],
+          leftUpperArm: [-18, -12, -59 + 3 * breath],
+          rightUpperArm: [-18, 12, 59 - 3 * breath],
           // 坐姿双脚交替俏皮晃动
           leftUpperLeg: [-86 - 4 * kick, 6, 6],
           leftLowerLeg: [82 - 22 * kick, 0, 0],
@@ -685,8 +759,8 @@ const ANIMATIONS = {
           chest: [6 + 10 * nod - 6 * jolt, 0, 4 * nod],
           neck: [10 * nod - 6 * jolt, 0, 0],
           head: [28 * nod - 16 * jolt, 5 * nod, 12 * nod],
-          leftUpperArm: [24 + 8 * nod - 16 * jolt, -16, -64 + 14 * jolt],
-          rightUpperArm: [24 + 8 * nod - 16 * jolt, 16, 64 - 14 * jolt],
+          leftUpperArm: [-24 - 8 * nod + 16 * jolt, -16, -59 + 9 * jolt],
+          rightUpperArm: [-24 - 8 * nod + 16 * jolt, 16, 59 - 9 * jolt],
           leftLowerLeg: [92 - 6 * breath, 0, 0],
           rightLowerLeg: [92 + 6 * breath, 0, 0],
         }),
@@ -719,9 +793,9 @@ const ANIMATIONS = {
           chest: [20 + 3 * breath, 0, 6],
           neck: [12, 0, 4],
           head: [24 + 3 * breath, -14, 22],
-          leftUpperArm: [46, -24, -46],
+          leftUpperArm: [-46, -24, -46],
           leftLowerArm: [0, -82, -14],
-          rightUpperArm: [46, 24, 46],
+          rightUpperArm: [-46, 24, 46],
           rightLowerArm: [0, 82, 14],
           leftUpperLeg: [-102, 14, 14],
           leftLowerLeg: [124, 0, 0],
@@ -732,34 +806,71 @@ const ANIMATIONS = {
     },
   },
 
-  // 工位场景：角色坐在右侧椅子上，微向左前方（-X, +Z）朝向 3D 显示器与键盘
+  // 深海全息开放工位（六段式）：work-enter -> work-typing -> work-sprint -> work-think -> work-confirm -> work-exit
+  'work-enter': {
+    duration: 0.45,
+    steps: 16,
+    sample: (u) => {
+      const seatT = smoothstep(u / 0.72);
+      const bounce = Math.sin(Math.min(1, u / 0.82) * Math.PI) * 0.04;
+      const sweep = smoothstep((u - 0.14) / 0.34) * smoothstep((1 - u) / 0.34);
+      const openPose = workSitBase({
+        spine: [2, -2, 0],
+        chest: [0, -2, 0],
+        head: [-4 * sweep, -4 * seatT, -3 * sweep],
+        leftUpperArm: [-16, -32, -24 + 14 * sweep],
+        leftLowerArm: [0, -28, 18],
+        leftHand: [-6, 0, 8],
+        rightUpperArm: [-16, 32, 24 - 14 * sweep],
+        rightLowerArm: [0, 28, -18],
+        rightHand: [-6, 0, -8],
+        ...handCurl('left', 0.12, 0.35),
+        ...handCurl('right', 0.12, 0.35),
+      });
+      const baseBlend = blendPose(standBase(), workSitBase(), seatT);
+      return {
+        hipsPos: [0, lerp(1.0, 0.62, seatT) + bounce, 0],
+        bones: blendPose(baseBlend, openPose, sweep * 0.75),
+      };
+    },
+  },
+
   'work-typing': {
-    duration: 1.2,
-    steps: 24,
+    duration: 1.4,
+    steps: 28,
     sample: (u) => {
       const tapL = sin(u, 3);
       const tapR = sin(u, 3, Math.PI);
+      const tapL2 = sin(u, 3, 1.3);
+      const tapR2 = sin(u, 3, Math.PI + 1.3);
       const sway = sin(u, 1);
+      const kick = sin(u, 1, 0.6);
+      const breath = sin(u, 2);
       return {
-        hipsPos: [0, 0.58, 0],
-        bones: sitBase({
-          hips: [-2, -16, 0],
-          spine: [12, -8 + 2 * sway, 2 * sway],
-          chest: [8, -6, 0],
-          neck: [-6, -4, 0],
-          head: [-4 + 3 * sin(u, 2), -6 + 4 * sway, 2 * sway],
-          leftShoulder: [0, -10, -4],
-          leftUpperArm: [28 + 4 * tapL, -54, -46],
-          leftLowerArm: [0, -68 - 8 * tapL, -6],
-          leftHand: [12 + 16 * Math.max(0, tapL), 0, 0],
-          rightShoulder: [0, 10, 4],
-          rightUpperArm: [28 + 4 * tapR, 54, 46],
-          rightLowerArm: [0, 68 + 8 * tapR, 6],
-          rightHand: [12 + 16 * Math.max(0, tapR), 0, 0],
-          leftUpperLeg: [-88, 6, 4],
-          leftLowerLeg: [88, 0, 0],
-          rightUpperLeg: [-88, -6, -4],
-          rightLowerLeg: [88, 0, 0],
+        hipsPos: [0, 0.62 + 0.006 * breath, 0],
+        bones: workSitBase({
+          hips: [-2, -4 + 2.5 * sway, 1.5 * sway],
+          spine: [6 + 1.5 * breath, -3 + 2 * sway, -1.5 * sway],
+          chest: [4 + 1 * breath, -3 + 1.5 * sway, 0],
+          neck: [-3, -4, 0],
+          head: [-2 + 2.5 * sin(u, 2), -7 + 4 * sway, 2.5 * sway],
+          leftShoulder: [0, -6, -2 + 1.5 * tapL],
+          leftUpperArm: [-16 + 3 * tapL, -50, -34 + 2.5 * tapL],
+          leftLowerArm: [0, -44 - 5 * tapL, 14 + 3 * tapL],
+          leftHand: [10 + 12 * Math.max(0, tapL), 0, 6],
+          rightShoulder: [0, 6, 2 - 1.5 * tapR],
+          rightUpperArm: [-16 + 3 * tapR, 50, 34 - 2.5 * tapR],
+          rightLowerArm: [0, 44 + 5 * tapR, -14 - 3 * tapR],
+          rightHand: [10 + 12 * Math.max(0, tapR), 0, -6],
+          // 坐姿悬空双脚随敲代码节奏惬意轻晃
+          leftUpperLeg: [-84 - 2.5 * kick, 5, 5],
+          leftLowerLeg: [76 - 11 * kick, 0, 0],
+          leftFoot: [12 - 8 * kick, 0, 0],
+          rightUpperLeg: [-84 + 2.5 * kick, -5, -5],
+          rightLowerLeg: [76 + 11 * kick, 0, 0],
+          rightFoot: [12 + 8 * kick, 0, 0],
+          ...typingFingers('left', tapL, tapL2),
+          ...typingFingers('right', tapR, tapR2),
         }),
       };
     },
@@ -771,82 +882,133 @@ const ANIMATIONS = {
     sample: (u) => {
       const tapL = sin(u, 4);
       const tapR = sin(u, 4, Math.PI);
+      const tapL2 = sin(u, 4, 1.4);
+      const tapR2 = sin(u, 4, Math.PI + 1.4);
       const pulse = sin(u, 2);
+      const kick = sin(u, 2, 0.35);
       return {
-        hipsPos: [0, 0.57, 0.03],
-        bones: sitBase({
-          hips: [4, -18, 0],
-          spine: [20 + 3 * pulse, -8, 3 * pulse],
-          chest: [14, -6, -2 * pulse],
-          neck: [-10, -4, 0],
-          head: [-8 + 4 * pulse, -8, 3 * pulse],
-          leftShoulder: [0, -14, -2],
-          leftUpperArm: [34 + 8 * tapL, -60, -40],
-          leftLowerArm: [0, -74 - 14 * tapL, -8],
-          leftHand: [16 + 22 * Math.max(0, tapL), 0, 0],
-          rightShoulder: [0, 14, 2],
-          rightUpperArm: [34 + 8 * tapR, 60, 40],
-          rightLowerArm: [0, 74 + 14 * tapR, 8],
-          rightHand: [16 + 22 * Math.max(0, tapR), 0, 0],
-          leftUpperLeg: [-88, 6, 4],
-          leftLowerLeg: [92, 0, 0],
-          rightUpperLeg: [-88, -6, -4],
-          rightLowerLeg: [92, 0, 0],
+        hipsPos: [0, 0.615 + 0.008 * Math.abs(pulse), 0.015],
+        bones: workSitBase({
+          hips: [2, -5, 2 * pulse],
+          spine: [12 + 2.5 * pulse, -4, -2 * pulse],
+          chest: [8 + 1.5 * pulse, -4, 0],
+          neck: [-6, -4, 0],
+          head: [-6 + 3 * pulse, -9, 2.5 * pulse],
+          leftShoulder: [0, -8, 2 + 2 * tapL],
+          leftUpperArm: [-15 + 5 * tapL, -54, -30 + 4 * tapL],
+          leftLowerArm: [0, -48 - 9 * tapL, 16 + 4 * tapL],
+          leftHand: [12 + 18 * Math.max(0, tapL), 0, 6],
+          rightShoulder: [0, 8, -2 - 2 * tapR],
+          rightUpperArm: [-15 + 5 * tapR, 54, 30 - 4 * tapR],
+          rightLowerArm: [0, 48 + 9 * tapR, -16 - 4 * tapR],
+          rightHand: [12 + 18 * Math.max(0, tapR), 0, -6],
+          leftUpperLeg: [-85, 5, 5],
+          leftLowerLeg: [82 - 8 * kick, 0, 0],
+          leftFoot: [16 - 6 * kick, 0, 0],
+          rightUpperLeg: [-85, -5, -5],
+          rightLowerLeg: [82 + 8 * kick, 0, 0],
+          rightFoot: [16 + 6 * kick, 0, 0],
+          ...typingFingers('left', tapL, tapL2),
+          ...typingFingers('right', tapR, tapR2),
         }),
       };
     },
   },
 
   'work-think': {
-    duration: 2.0,
-    steps: 24,
+    duration: 2.4,
+    steps: 28,
     sample: (u) => {
       const breath = sin(u, 1);
+      const slowKick = sin(u, 1, 0.5);
+      const touchPulse = sin(u, 2, -0.4);
+      // 末段 20% 灵光一现轻抬头
+      const aha = smoothstep((u - 0.76) / 0.14) * smoothstep((1 - u) / 0.12);
       return {
-        hipsPos: [0, 0.58, -0.02],
-        bones: sitBase({
-          hips: [-6, -14, 0],
-          spine: [-4 + 2 * breath, -8, 2],
-          chest: [-4, -6, 2],
-          neck: [2, -6, 0],
-          head: [-4 + 3 * breath, -12, 10 + 4 * breath],
-          rightShoulder: [0, 8, 4],
-          rightUpperArm: [36, 44, 34],
-          rightLowerArm: [0, 106, 16],
-          rightHand: [-8, 0, -12],
-          leftUpperArm: [24, -36, -54],
-          leftLowerArm: [0, -64, -6],
-          leftUpperLeg: [-86, 6, 5],
-          leftLowerLeg: [84 - 6 * breath, 0, 0],
-          rightUpperLeg: [-86, -6, -5],
-          rightLowerLeg: [88 + 6 * breath, 0, 0],
+        hipsPos: [0, 0.62 + 0.008 * breath + 0.012 * aha, -0.01],
+        bones: workSitBase({
+          hips: [-4, -6, 1.5 * breath],
+          spine: [-3 + 2 * breath - 2 * aha, -4, -2],
+          chest: [-2 + 1.5 * breath - 2 * aha, -4, -2],
+          neck: [2 - 4 * aha, -5, -2],
+          head: [-3 + 2.5 * breath - 6 * aha, -10, 10 - 6 * aha + 2.5 * breath],
+          // 左手（观众右侧）轻抬托腮/点脸颊，避开长发与围裙
+          leftShoulder: [0, -8, 4],
+          leftUpperArm: [-34, -48, -28 + 3 * breath],
+          leftLowerArm: [0, -98, 22],
+          leftHand: [-8, 0, 10],
+          // 右手（观众左侧）舒展前伸，轻点/轻划左侧 R1 思维链浮窗
+          rightShoulder: [0, 10, -4 - 2 * aha],
+          rightUpperArm: [-18 - 6 * aha, 42 + 4 * touchPulse, 12 - 5 * touchPulse],
+          rightLowerArm: [0, 30 + 6 * touchPulse, -14 - 4 * aha],
+          rightHand: [-6 + 8 * Math.max(0, touchPulse), 0, -6],
+          leftUpperLeg: [-84, 5, 5],
+          leftLowerLeg: [76 - 6 * slowKick, 0, 0],
+          leftFoot: [12 - 5 * slowKick, 0, 0],
+          rightUpperLeg: [-84, -5, -5],
+          rightLowerLeg: [76 + 6 * slowKick, 0, 0],
+          rightFoot: [12 + 5 * slowKick, 0, 0],
+          ...handCurl('left', 0.34, 0.1),
+          ...pointerGesture('right', Math.max(0, touchPulse)),
         }),
       };
     },
   },
 
   'work-confirm': {
-    duration: 0.9,
-    steps: 20,
+    duration: 1.1,
+    steps: 22,
     sample: (u) => {
-      const strike = smoothstep(u / 0.22) * (1 - smoothstep((u - 0.22) / 0.2));
-      const cheer = smoothstep((u - 0.26) / 0.24) * smoothstep((1 - u) / 0.25);
+      // 前 26% 干脆按回车确认，中段 54% 转头微扬小手欢呼得意，末段 20% 顺滑回落准备下一轮
+      const strike = smoothstep(u / 0.16) * (1 - smoothstep((u - 0.16) / 0.14));
+      const cheer = smoothstep((u - 0.24) / 0.18) * smoothstep((1 - u) / 0.22);
       return {
-        hipsPos: [0, 0.58 + 0.03 * cheer, 0],
-        bones: sitBase({
-          hips: [-2, -12, 0],
-          spine: [10 * strike - 8 * cheer, -6, 0],
-          chest: [8 * strike - 8 * cheer, -4, 0],
-          head: [10 * strike - 10 * cheer, -6 * (1 - cheer), 0],
-          leftUpperArm: [24 - 28 * cheer, -44 * (1 - cheer), lerp(-48, 36, cheer)],
-          leftLowerArm: [0, -64, 10 * cheer],
-          rightUpperArm: [32 * strike - 20 * cheer + 18, 46 * (1 - cheer), lerp(48, -36, cheer)],
-          rightLowerArm: [0, 64, -10 * cheer],
-          leftUpperLeg: [-88, 6, 4],
-          leftLowerLeg: [88 - 10 * cheer, 0, 0],
-          rightUpperLeg: [-88, -6, -4],
-          rightLowerLeg: [88 - 10 * cheer, 0, 0],
+        hipsPos: [0, 0.62 - 0.008 * strike + 0.026 * cheer, 0],
+        bones: workSitBase({
+          hips: [-2 + 3 * strike - 4 * cheer, lerp(-4, 6, cheer), 0],
+          spine: [6 + 6 * strike - 9 * cheer, lerp(-3, 4, cheer), 0],
+          chest: [4 + 4 * strike - 8 * cheer, lerp(-3, 4, cheer), 0],
+          neck: [-3 + 3 * strike - 3 * cheer, lerp(-4, 4, cheer), 0],
+          head: [-2 + 8 * strike - 7 * cheer, lerp(-7, 8, cheer), -5 * cheer],
+          leftShoulder: [0, -6 * (1 - cheer), -2 + 8 * cheer],
+          leftUpperArm: [-16 - 10 * cheer, lerp(-50, -28, cheer), lerp(-34, -8, cheer)],
+          leftLowerArm: [0, lerp(-44, -86, cheer), lerp(14, 24, cheer)],
+          leftHand: [10 - 12 * cheer, 0, 6 + 6 * cheer],
+          rightShoulder: [0, 6 * (1 - cheer), 2 - 8 * cheer],
+          rightUpperArm: [-16 + 10 * strike - 10 * cheer, lerp(50, 28, cheer), lerp(34, 8, cheer)],
+          rightLowerArm: [0, lerp(44, 86, cheer), lerp(-14, -24, cheer)],
+          rightHand: [10 + 22 * strike - 12 * cheer, 0, -6 - 6 * cheer],
+          leftUpperLeg: [-84 - 4 * cheer, 5, 5],
+          leftLowerLeg: [76 - 18 * cheer, 0, 0],
+          leftFoot: [12 - 14 * cheer, 0, 0],
+          rightUpperLeg: [-84 - 4 * cheer, -5, -5],
+          rightLowerLeg: [76 - 14 * cheer, 0, 0],
+          rightFoot: [12 - 10 * cheer, 0, 0],
+          ...handCurl('left', 0.22 + 0.56 * cheer, 0.1),
+          ...pointerGesture('right', strike),
         }),
+      };
+    },
+  },
+
+  'work-exit': {
+    duration: 0.38,
+    steps: 14,
+    sample: (u) => {
+      const standT = smoothstep(u);
+      const dismiss = Math.sin(u * Math.PI);
+      const closePose = workSitBase({
+        leftUpperArm: [-14, -36, -42],
+        leftLowerArm: [0, -32, 10],
+        rightUpperArm: [-14, 36, 42],
+        rightLowerArm: [0, 32, -10],
+        ...handCurl('left', 0.16, 0.25),
+        ...handCurl('right', 0.16, 0.25),
+      });
+      const base = blendPose(workSitBase(), standBase(), standT);
+      return {
+        hipsPos: [0, lerp(0.62, 1.0, standT) + 0.02 * dismiss, 0],
+        bones: blendPose(base, closePose, dismiss * 0.45),
       };
     },
   },
@@ -865,10 +1027,10 @@ const ANIMATIONS = {
           chest: [8, 0, 0],
           head: [12, 8 * flail, 8 * flail],
           leftShoulder: [0, 0, 12],
-          leftUpperArm: [18, -22 - 14 * flail, -22 + 26 * flail],
+          leftUpperArm: [-12, -22 - 14 * flail, -22 + 26 * flail],
           leftLowerArm: [0, -48 - 18 * flail, 10],
           rightShoulder: [0, 0, -12],
-          rightUpperArm: [18, 22 - 14 * flail, 22 + 26 * flail],
+          rightUpperArm: [-12, 22 - 14 * flail, 22 + 26 * flail],
           rightLowerArm: [0, 48 - 18 * flail, -10],
           leftUpperLeg: [-14 - 22 * kick, 6, 8],
           leftLowerLeg: [36 + 24 * Math.max(0, kick), 0, 0],
@@ -882,69 +1044,103 @@ const ANIMATIONS = {
   },
 };
 
+// 按归一化 VRM 骨架标定。上手从屏外伸入，下手朝边缘回扣，肘部转向后腕部只需微弯。
+const EDGE_GRIP_SHOULDERS = {
+  rightShoulder: [0, 22, -7],
+  leftShoulder: [0, -3, -7],
+};
+
+const EDGE_HIDE_ARMS = {
+  rightUpperArm: [-55, 15, 78],
+  rightLowerArm: [-71, 30, 82],
+  rightHand: [0, -2, 13],
+  leftUpperArm: [0, -30, -18],
+  leftLowerArm: [-29, -66, -30],
+  leftHand: [1, 6, -24],
+};
+
+const EDGE_PEEK_ARMS = {
+  rightUpperArm: [-40, -5, 69],
+  rightLowerArm: [-77, 28, 96],
+  rightHand: [0, -7, 8],
+  leftUpperArm: [-3, -42, -38],
+  leftLowerArm: [-16, -69, -18],
+  leftHand: [1, 14, -11],
+};
+
+/** 近端指节摊开贴边，中远端错落回扣，拇指轻撑。 */
+function edgeGripFingers(side, strength = 1.0) {
+  const s = side === 'left' ? -1 : 1;
+  const fingers = {
+    [`${side}ThumbMetacarpal`]: [0, s * 6, s * 7],
+    [`${side}ThumbProximal`]: [0, -s * 8, s * 12 * strength],
+    [`${side}ThumbDistal`]: [0, -s * 5, s * 12 * strength],
+  };
+  for (const [finger, spread, proximal, middle, distal] of [
+    ['Index', 12, 4, 28, 16],
+    ['Middle', 3, 7, 34, 18],
+    ['Ring', -4, 11, 38, 20],
+    ['Little', -13, 16, 33, 19],
+  ]) {
+    fingers[`${side}${finger}Proximal`] = [0, s * spread, s * proximal * strength];
+    fingers[`${side}${finger}Intermediate`] = [0, 0, s * middle * strength];
+    fingers[`${side}${finger}Distal`] = [0, 0, s * distal * strength];
+  }
+  return fingers;
+}
+
 function edgeHideLeftSample(u) {
   const breath = sin(u, 1);
-  // 末段偶发一次轻微紧张微颤，让露出边框的呆毛与小手更有活人感
+  // 偶发轻微紧张微颤，让扒边手指与呆毛更有活人感
   const twitch = u > 0.62 && u < 0.84 ? Math.sin(((u - 0.62) / 0.22) * Math.PI) : 0;
-  const grip = 0.5 + 0.5 * sin(u, 2);
+  const grip = 1 + 0.04 * sin(u, 2);
   return {
-    hipsPos: [-0.04, 0.90 + 0.008 * breath, 0],
+    hipsPos: [0, 0.98 + 0.008 * breath, 0],
     bones: standBase({
-      hips: [6, 36, -4],
-      spine: [8 + 2 * breath, 8, -7 - 1.5 * breath],
-      chest: [6 + 1.5 * breath, 6, -5],
-      neck: [4, 4, -4],
-      head: [6 + 1.2 * breath - 2 * twitch, 10 + 4 * twitch, -10 - 1.5 * breath - 3 * twitch],
-      leftShoulder: [0, -10, 6],
-      leftUpperArm: [18, -32, -24 + 2 * breath],
-      leftLowerArm: [0, -64, 14],
-      leftHand: [-12, 16, -24 + 4 * grip],
-      rightShoulder: [0, 14, -2],
-      rightUpperArm: [24, 44, 42],
-      rightLowerArm: [0, 82, 10],
-      rightHand: [-8, -14, 20],
-      leftUpperLeg: [-24, 6, 4],
-      leftLowerLeg: [42, 0, 0],
-      leftFoot: [-16, 0, 0],
-      rightUpperLeg: [-20, -4, -4],
-      rightLowerLeg: [36, 0, 0],
-      rightFoot: [-14, 0, 0],
-      ...handCurl('left', 0.82 + 0.08 * grip, 0.25),
-      ...handCurl('right', 0.72, 0.2),
+      // 正对屏幕（yaw = 0°），配合根节点 ±0.26 rad 倾斜将裙摆与双脚藏于屏外，仅露半个脑袋偷瞄鼠标
+      hips: [0, 0, 0],
+      spine: [2 + 1.0 * breath, 0, -2],
+      chest: [2 + 0.8 * breath, 0, -2],
+      neck: [0, 0, 2],
+      head: [2 + 1.0 * breath, 0, 7 - 1.5 * breath - 2 * twitch],
+      ...EDGE_GRIP_SHOULDERS,
+      ...EDGE_HIDE_ARMS,
+      leftUpperLeg: [-10, 4, 2],
+      leftLowerLeg: [18, 0, 0],
+      leftFoot: [-8, 0, 0],
+      rightUpperLeg: [-10, -4, -2],
+      rightLowerLeg: [18, 0, 0],
+      rightFoot: [-8, 0, 0],
+      ...edgeGripFingers('right', grip),
+      ...edgeGripFingers('left', grip),
     }),
   };
 }
 
 function edgePeekLeftSample(u) {
   const breath = sin(u, 1);
-  // 非对称侦察节奏：慢探 -> 停顿观察 -> 歪头 -> 轻收
+  // 非对称偷瞄节奏：正对屏幕多探一点 -> 停顿偷看 -> 轻微歪头 -> 轻收
   const peer = smoothstep(u / 0.26) * smoothstep((1 - u) / 0.24);
-  const scan = sin(u, 1, -0.35);
-  const tilt = sin(u, 2, 0.5) * peer;
+  const tilt = sin(u, 2, 0.4) * peer;
+  const grip = 0.98 + 0.05 * sin(u, 3);
   return {
-    hipsPos: [-0.07, 0.92 + 0.008 * breath, 0.02],
+    hipsPos: [0.01 * peer, 0.985 + 0.008 * breath, 0.01],
     bones: standBase({
-      hips: [4, 30, -5],
-      spine: [6, 10, -11 - 3 * peer],
-      chest: [5, 8, -9 - 2.5 * peer],
-      neck: [-2, 6, -4],
-      head: [-4 + 2 * tilt, 14 + 9 * scan, -8 - 4 * tilt],
-      leftShoulder: [0, -8, 4],
-      leftUpperArm: [20, -34, -26 + 2 * breath],
-      leftLowerArm: [0, -68, 12],
-      leftHand: [-10, 14, -22],
-      rightShoulder: [0, 10, 2],
-      rightUpperArm: [18, 28, 52],
-      rightLowerArm: [0, 68, 12],
-      rightHand: [-4, 0, 10],
-      leftUpperLeg: [-20, 6, 3],
-      leftLowerLeg: [36, 0, 0],
-      leftFoot: [-14, 0, 0],
-      rightUpperLeg: [-18, -6, -3],
-      rightLowerLeg: [32, 0, 0],
-      rightFoot: [-12, 0, 0],
-      ...handCurl('left', 0.78, 0.2),
-      ...handCurl('right', 0.45, 0.15),
+      hips: [0, 0, 0],
+      spine: [2 + 0.8 * breath, 0, -2 - 0.8 * peer],
+      chest: [2 + 0.8 * breath, 0, -2 - 0.7 * peer],
+      neck: [0, 0, 2],
+      head: [0 + 1.5 * tilt, 0, 5 - 3.5 * tilt],
+      ...EDGE_GRIP_SHOULDERS,
+      ...EDGE_PEEK_ARMS,
+      leftUpperLeg: [-10, 4, 2],
+      leftLowerLeg: [18, 0, 0],
+      leftFoot: [-8, 0, 0],
+      rightUpperLeg: [-10, -4, -2],
+      rightLowerLeg: [18, 0, 0],
+      rightFoot: [-8, 0, 0],
+      ...edgeGripFingers('right', grip + 0.015 * breath),
+      ...edgeGripFingers('left', grip - 0.015 * breath),
     }),
   };
 }
@@ -953,29 +1149,23 @@ function edgeRecoilLeftSample(u) {
   const jolt = Math.sin(Math.min(1, u / 0.35) * Math.PI);
   const tuck = smoothstep(u / 0.75);
   return {
-    hipsPos: [lerp(-0.04, -0.11, tuck), 0.90 - 0.06 * jolt - 0.02 * tuck, -0.02 * tuck],
+    hipsPos: [-0.035 * jolt, 0.98 - 0.065 * jolt, -0.02 * jolt],
     bones: standBase({
-      hips: [8 + 4 * jolt, lerp(28, 42, tuck), lerp(-6, -2, tuck)],
-      spine: [10 + 4 * jolt, 12 * (1 - tuck), lerp(-12, -2, tuck)],
-      chest: [8 + 4 * jolt, 8 * (1 - tuck), lerp(-9, -2, tuck)],
-      neck: [6 * jolt, 4 * (1 - tuck), lerp(-4, 2, tuck)],
-      head: [10 * jolt + 6 * tuck, 8 * (1 - tuck), lerp(-12, 4, tuck)],
-      leftShoulder: [0, -8, 14 * jolt],
-      leftUpperArm: [24, -36, -28 + 10 * jolt],
-      leftLowerArm: [0, -76, 16],
-      leftHand: [-14, 16, -26],
-      rightShoulder: [0, 8, -14 * jolt],
-      rightUpperArm: [34, 48, 36],
-      rightLowerArm: [0, 96, 16],
-      rightHand: [-10, -10, 18],
-      leftUpperLeg: [-28 - 8 * jolt, 6, 4],
-      leftLowerLeg: [50 + 10 * jolt, 0, 0],
-      leftFoot: [-20, 0, 0],
-      rightUpperLeg: [-24 - 6 * jolt, -6, -4],
-      rightLowerLeg: [44 + 8 * jolt, 0, 0],
-      rightFoot: [-18, 0, 0],
-      ...handCurl('left', 0.92, 0.15),
-      ...handCurl('right', 0.78, 0.15),
+      hips: [5 * jolt, 0, 0],
+      spine: [2 + 4 * jolt, 0, -2],
+      chest: [2 + 3 * jolt, 0, -2],
+      neck: [3 * jolt, 0, 2],
+      head: [6 * jolt + 4 * tuck, 0, lerp(6, 12, tuck)],
+      ...EDGE_GRIP_SHOULDERS,
+      ...blendPose(EDGE_PEEK_ARMS, EDGE_HIDE_ARMS, tuck),
+      leftUpperLeg: [-10 - 11 * jolt, 4, 2],
+      leftLowerLeg: [18 + 18 * jolt, 0, 0],
+      leftFoot: [-8 - 4 * jolt, 0, 0],
+      rightUpperLeg: [-10 - 11 * jolt, -4, -2],
+      rightLowerLeg: [18 + 18 * jolt, 0, 0],
+      rightFoot: [-8 - 4 * jolt, 0, 0],
+      ...edgeGripFingers('right', 1 + 0.16 * jolt),
+      ...edgeGripFingers('left', 1 + 0.16 * jolt),
     }),
   };
 }
@@ -984,29 +1174,29 @@ function edgeCaughtLeftSample(u) {
   const env = smoothstep(u / 0.22) * smoothstep((1 - u) / 0.22);
   const wave = sin(u, 2.8) * env;
   return {
-    hipsPos: [0.02 * env, 0.96 + 0.015 * Math.abs(wave), 0.02],
+    hipsPos: [0.01 * env, 0.985 + 0.01 * Math.abs(wave), 0.01],
     bones: standBase({
-      hips: [0, 22, -6],
-      spine: [3, 8, -4 - 10 * env],
-      chest: [2, 6, -3 - 6 * env],
-      neck: [-2 * env, 4, -3 * env],
-      head: [-5 * env, 10, -10 * env + 4 * wave],
-      leftShoulder: [0, -4, 14 * env],
-      leftUpperArm: [-8 * env, -18 * env, lerp(-36, 48, env)],
-      leftLowerArm: [0, -24, lerp(-14, 34 + 26 * wave, env)],
-      leftHand: [0, 0, -14 * wave],
-      rightShoulder: [0, 10, 2],
-      rightUpperArm: [24, 34, 44],
-      rightLowerArm: [0, 74, 10],
-      rightHand: [-8, -12, 18],
-      leftUpperLeg: [-10, 6, 3],
+      // 正对屏幕认输：右手继续扒住左边框，左手抬起俏皮招手
+      hips: [0, 0, 0],
+      spine: [2, 0, -2 - 0.8 * env],
+      chest: [2, 0, -2 - 0.7 * env],
+      neck: [-1 * env, 0, 2],
+      head: [-3 * env, 0, 6 - 10 * env + 4 * wave],
+      ...EDGE_GRIP_SHOULDERS,
+      rightUpperArm: [-21, -7, 49],
+      rightLowerArm: [-75, 18, 101],
+      rightHand: [0, 7, 8],
+      leftUpperArm: lerp3(EDGE_PEEK_ARMS.leftUpperArm, [-64, -1, -37], env),
+      leftLowerArm: lerp3(EDGE_PEEK_ARMS.leftLowerArm, [40, -47, 49], env),
+      leftHand: lerp3(EDGE_PEEK_ARMS.leftHand, [4, -22, 19 + 8 * wave], env),
+      leftUpperLeg: [-10, 4, 2],
       leftLowerLeg: [18, 0, 0],
       leftFoot: [-8, 0, 0],
-      rightUpperLeg: [-12, -6, -3],
-      rightLowerLeg: [20, 0, 0],
+      rightUpperLeg: [-10, -4, -2],
+      rightLowerLeg: [18, 0, 0],
       rightFoot: [-8, 0, 0],
-      ...handCurl('left', 0.14, 0.45),
-      ...handCurl('right', 0.78, 0.2),
+      ...edgeGripFingers('right'),
+      ...blendPose(edgeGripFingers('left'), handCurl('left', 0.12, 0.45), env),
     }),
   };
 }

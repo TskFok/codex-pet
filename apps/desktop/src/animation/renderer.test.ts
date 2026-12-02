@@ -80,34 +80,48 @@ it('挂载 3D 清单并支持全套坐姿、工位、拖拽与边缘探头动作
   frames.shift()!(1700);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('sleep-curl');
 
-  // 切入运行态 3D 工位：typing -> sprint -> thinking -> confirm
+  // 切入运行态 3D 深海全息工位六段式：work-enter -> work-typing -> work-sprint -> work-think -> work-confirm -> work-exit
+  expect(renderer.hasAnimation('work-enter')).toBe(true);
+  expect(renderer.hasAnimation('work-exit')).toBe(true);
   renderer.setState('running', 2000);
-  frames.shift()!(2300);
+  frames.shift()!(2200);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('work-enter');
+  frames.shift()!(2600);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('work-typing');
-  frames.shift()!(5400);
+  frames.shift()!(6000);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('work-sprint');
-  frames.shift()!(7500);
+  frames.shift()!(8300);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('work-think');
-  frames.shift()!(9200);
+  frames.shift()!(10600);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('work-confirm');
 
-  // 拖拽提溜悬空挣扎
-  renderer.setState('idle', 10000);
-  renderer.setEdgePeek({ side: null, dragging: true }, 10000);
-  frames.shift()!(10100);
+  // 优雅退出工作态：先播放 work-exit，播完自然回到 idle
+  renderer.setState('idle', 11000);
+  frames.shift()!(11150);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('work-exit');
+  frames.shift()!(11450);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('idle');
+
+  // 拖拽提溜悬空挣扎（从工作态直接拖拽会立即中断进入 drag-dangle）
+  renderer.setState('running', 11600);
+  frames.shift()!(11750);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('work-enter');
+  renderer.setState('idle', 11800);
+  renderer.setEdgePeek({ side: null, dragging: true }, 11800);
+  frames.shift()!(11900);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('drag-dangle');
 
   // 边缘吸附捉迷藏：先深藏扒边 -> 抓包惊跳 -> 二段抓包认输招手
-  renderer.setEdgePeek({ side: 'left', dragging: false }, 10500);
-  frames.shift()!(10600);
+  renderer.setEdgePeek({ side: 'left', dragging: false }, 12500);
+  frames.shift()!(12600);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('edge-hide-left');
 
-  expect(renderer.triggerEdgePeekCaught(11200)).toBe('startle');
-  frames.shift()!(11280);
+  expect(renderer.triggerEdgePeekCaught(13200)).toBe('startle');
+  frames.shift()!(13280);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('edge-peek-left');
 
-  expect(renderer.triggerEdgePeekCaught(12000)).toBe('surrender');
-  frames.shift()!(12120);
+  expect(renderer.triggerEdgePeekCaught(14000)).toBe('surrender');
+  frames.shift()!(14120);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('edge-caught-left');
 
   renderer.dispose();

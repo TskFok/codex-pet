@@ -387,8 +387,8 @@ export class EdgePeek {
       'recon-shy': { exposure: 0.34, durationMs: 360 },
       'recon-smug': { exposure: 0.54, durationMs: 300 },
       recoil: {
-        // 前半段过冲缩进 -0.08 形成弹力感，后半段回弹到 0（深藏扒边）
-        exposure: now - this.recoilAt < 180 ? -0.08 : 0,
+        // 前半段过冲缩进 -0.36 把探出的半个脑袋瞬间藏回屏外，后半段回弹到 0 露出半个脑袋与扒边手指
+        exposure: now - this.recoilAt < 180 ? -0.36 : 0,
         durationMs: EDGE_RECOIL_FAST_MS,
       },
       tease: { exposure: 0.44, durationMs: 320 },

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { VRMExpressionPresetName, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
 import { SHARED_VRMA_CLIPS, type VrmClipId } from '../../assets/animations';
 import type { PetExpressionId, PetManifest, PoseCorrectiveConfig } from '../../types';
+import { ArmClearance } from './arm-clearance';
 import type { LoadedVrmAsset } from './vrm-loader';
 
 const DEFAULT_EXPRESSION_MAP: Readonly<Record<PetExpressionId, string>> = {
@@ -74,6 +75,7 @@ function quatFromWxyz(wxyz: readonly number[]): THREE.Quaternion {
 
 export class VrmAnimator {
   private readonly mixer: THREE.AnimationMixer;
+  private readonly armClearance?: ArmClearance;
   private readonly actions = new Map<VrmClipId, THREE.AnimationAction>();
   private readonly expressionWeights = new Map<string, number>();
   private readonly managedExpressions = new Set<string>(EXPRESSION_PRESETS);
@@ -100,6 +102,9 @@ export class VrmAnimator {
     poseCorrectives?: PoseCorrectiveConfig,
   ) {
     this.mixer = new THREE.AnimationMixer(asset.vrm.scene);
+    if (manifest.armClearance) {
+      this.armClearance = new ArmClearance(asset.vrm, manifest.armClearance);
+    }
 
     // 收集清单映射中的所有自定义表情名（如 excited、sleepy、mouthClosed），确保清除时绝不残留
     if (manifest.expressionMap) {
@@ -384,8 +389,10 @@ export class VrmAnimator {
   update(dtSec: number, command: VrmPoseCommand, forceRestart = false): void {
     const dt = Math.max(0, Math.min(0.05, dtSec));
     this.clearAppliedLookOffset();
+    this.armClearance?.clear();
     this.playClip(command.clipId, forceRestart);
     this.mixer.update(dt);
+    this.armClearance?.update(dt);
     this.updateRootTransform(command);
     this.updateLookAt(dt, command);
     this.updateExpressions(dt, command.expression, command.expressionWeight ?? 1);
@@ -394,6 +401,7 @@ export class VrmAnimator {
   }
 
   dispose(scene: THREE.Scene): void {
+    this.armClearance?.dispose();
     this.mixer.stopAllAction();
     scene.remove(this.lookTarget);
   }

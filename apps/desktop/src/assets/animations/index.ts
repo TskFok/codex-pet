@@ -23,6 +23,8 @@ import stretchUrl from './stretch.vrma?url';
 import waitingUrl from './waiting.vrma?url';
 import wavingUrl from './waving.vrma?url';
 import workConfirmUrl from './work-confirm.vrma?url';
+import workEnterUrl from './work-enter.vrma?url';
+import workExitUrl from './work-exit.vrma?url';
 import workSprintUrl from './work-sprint.vrma?url';
 import workThinkUrl from './work-think.vrma?url';
 import workTypingUrl from './work-typing.vrma?url';
@@ -43,10 +45,12 @@ export type VrmClipId =
   | 'sit-doze'
   | 'sit-exit'
   | 'sleep-curl'
+  | 'work-enter'
   | 'work-typing'
   | 'work-sprint'
   | 'work-think'
   | 'work-confirm'
+  | 'work-exit'
   | 'drag-dangle'
   | 'edge-hide-left'
   | 'edge-hide-right'
@@ -81,10 +85,12 @@ export const SHARED_VRMA_CLIPS: Readonly<Record<VrmClipId, VrmClipSpec>> = {
   'sit-doze': { url: sitDozeUrl, loop: true, fadeSec: 0.26, durationMs: 3600 },
   'sit-exit': { url: sitExitUrl, loop: false, fadeSec: 0.18, durationMs: 440 },
   'sleep-curl': { url: sleepCurlUrl, loop: true, fadeSec: 0.3, durationMs: 3200 },
-  'work-typing': { url: workTypingUrl, loop: true, fadeSec: 0.24, durationMs: 1200 },
-  'work-sprint': { url: workSprintUrl, loop: true, fadeSec: 0.18, durationMs: 720 },
-  'work-think': { url: workThinkUrl, loop: true, fadeSec: 0.24, durationMs: 2000 },
-  'work-confirm': { url: workConfirmUrl, loop: false, fadeSec: 0.16, durationMs: 900 },
+  'work-enter': { url: workEnterUrl, loop: false, fadeSec: 0.16, durationMs: 450 },
+  'work-typing': { url: workTypingUrl, loop: true, fadeSec: 0.22, durationMs: 1400 },
+  'work-sprint': { url: workSprintUrl, loop: true, fadeSec: 0.16, durationMs: 720 },
+  'work-think': { url: workThinkUrl, loop: true, fadeSec: 0.24, durationMs: 2400 },
+  'work-confirm': { url: workConfirmUrl, loop: false, fadeSec: 0.16, durationMs: 1100 },
+  'work-exit': { url: workExitUrl, loop: false, fadeSec: 0.18, durationMs: 380 },
   'drag-dangle': { url: dragDangleUrl, loop: true, fadeSec: 0.14, durationMs: 650 },
   'edge-hide-left': { url: edgeHideLeftUrl, loop: true, fadeSec: 0.2, durationMs: 2600 },
   'edge-hide-right': { url: edgeHideRightUrl, loop: true, fadeSec: 0.2, durationMs: 2600 },

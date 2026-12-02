@@ -304,7 +304,10 @@ mod persistence_tests {
         let path = paths.root.join("placement.json");
         std::fs::create_dir(&path).unwrap();
         let write = |value: &SavedPlacement| save(&paths, value);
-        let saved = || SavedPlacement { position: target.clone(), edge: Some(EdgeSide::Left) };
+        let saved = || SavedPlacement {
+            position: target.clone(),
+            edge: Some(EdgeSide::Left),
+        };
         state.remember_with(saved(), write);
         assert_eq!(state.current(), target);
         std::fs::remove_dir(&path).unwrap();
@@ -315,18 +318,23 @@ mod persistence_tests {
 
     #[test]
     fn reads_legacy_placements_and_undocks_beyond_the_snap_zone() {
-        let saved: SavedPlacement = serde_json::from_str(
-            r#"{"x":0,"y":120,"scale":1,"monitorId":"display"}"#,
-        ).unwrap();
+        let saved: SavedPlacement =
+            serde_json::from_str(r#"{"x":0,"y":120,"scale":1,"monitorId":"display"}"#).unwrap();
         assert_eq!(saved.position.x, 0.);
         assert_eq!(saved.edge, None);
 
         for width in [242., 1920.] {
             let area = WorkArea {
-                id: "display".into(), x: 0., y: 0., width, height: 1000., scale_factor: 1.,
+                id: "display".into(),
+                x: 0.,
+                y: 0.,
+                width,
+                height: 1000.,
+                scale_factor: 1.,
             };
             for side in [EdgeSide::Left, EdgeSide::Right] {
-                let ctx = desktop_context_for(saved.position.clone(), std::slice::from_ref(&area)).unwrap();
+                let ctx = desktop_context_for(saved.position.clone(), std::slice::from_ref(&area))
+                    .unwrap();
                 let restored = docked_placement(ctx.clone(), side);
                 assert_eq!(snap_edge_placement(restored, &area).unwrap().0, side);
                 assert!(snap_edge_placement(undocked_placement(ctx, side), &area).is_none());

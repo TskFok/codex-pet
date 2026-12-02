@@ -1496,9 +1496,9 @@ async fn execute_plan(
                     plan.duration_ms.clamp(2_000, 4_500),
                 ),
                 ActivityAction::Stretch => ("idle", None, plan.duration_ms.clamp(1_800, 4_500)),
-                ActivityAction::Doze
-                | ActivityAction::SitDoze
-                | ActivityAction::Nap => ("idle", None, plan.duration_ms.clamp(2_800, 5_500)),
+                ActivityAction::Doze | ActivityAction::SitDoze | ActivityAction::Nap => {
+                    ("idle", None, plan.duration_ms.clamp(2_800, 5_500))
+                }
                 ActivityAction::SitRest => ("idle", None, plan.duration_ms.clamp(2_600, 5_500)),
                 ActivityAction::Hum => ("waving", None, plan.duration_ms.clamp(2_200, 5_000)),
                 ActivityAction::Spin => ("review", None, plan.duration_ms.clamp(2_000, 4_500)),
@@ -1949,12 +1949,7 @@ mod tests {
                 "stretch",
                 "伸个懒腰",
             ),
-            (
-                ActivityAction::Doze,
-                &["doze"][..],
-                "doze",
-                "打个小盹",
-            ),
+            (ActivityAction::Doze, &["doze"][..], "doze", "打个小盹"),
             (
                 ActivityAction::SitRest,
                 &["sit_rest", "sit"][..],

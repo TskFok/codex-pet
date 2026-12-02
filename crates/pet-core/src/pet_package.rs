@@ -47,6 +47,34 @@ pub struct PetManifest {
     pub expression_map: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub animation_overrides: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arm_clearance: Option<ArmClearanceConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArmClearanceConfig {
+    pub sections: Vec<ArmClearanceSection>,
+    pub margin: f32,
+    pub smoothing_rate: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skirt_spring: Option<SkirtSpringConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArmClearanceSection {
+    pub y: f32,
+    pub radius_x: f32,
+    pub radius_z: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkirtSpringConfig {
+    pub joint_prefixes: Vec<String>,
+    pub stiffness_scale: f32,
+    pub min_hit_radius: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -252,6 +280,7 @@ fn read_single_vrm_source(source: &Path) -> Result<(PetManifest, Vec<u8>, PathBu
         model: ModelSpec::default(),
         expression_map: default_expression_map(),
         animation_overrides: BTreeMap::new(),
+        arm_clearance: None,
     };
     manifest.validate()?;
     Ok((manifest, bytes, canonical))
@@ -447,6 +476,39 @@ impl PetManifest {
             validate_relative_path(rel_path)?;
             if !has_extension(Path::new(rel_path), "vrma") {
                 return Err(PetError::InvalidManifest("覆盖动作文件必须以 .vrma 结尾"));
+            }
+        }
+        if let Some(clearance) = &self.arm_clearance {
+            clearance.validate()?;
+        }
+        Ok(())
+    }
+}
+
+impl ArmClearanceConfig {
+    fn validate(&self) -> Result<(), PetError> {
+        if !(2..=16).contains(&self.sections.len())
+            || self.sections.iter().any(|section| {
+                !(-3.0..=3.0).contains(&section.y)
+                    || !(0.001..=3.0).contains(&section.radius_x)
+                    || !(0.001..=3.0).contains(&section.radius_z)
+            })
+            || self.sections.windows(2).any(|pair| pair[0].y >= pair[1].y)
+            || !(0.0..=0.25).contains(&self.margin)
+            || !(1.0..=120.0).contains(&self.smoothing_rate)
+        {
+            return Err(PetError::InvalidManifest("手臂避让包络参数无效"));
+        }
+        if let Some(spring) = &self.skirt_spring {
+            if !(1..=32).contains(&spring.joint_prefixes.len())
+                || spring
+                    .joint_prefixes
+                    .iter()
+                    .any(|prefix| prefix.trim().is_empty() || prefix.len() > 128)
+                || !(0.1..=1.0).contains(&spring.stiffness_scale)
+                || !(0.0..=0.25).contains(&spring.min_hit_radius)
+            {
+                return Err(PetError::InvalidManifest("侧裙弹簧骨参数无效"));
             }
         }
         Ok(())
