@@ -3,14 +3,15 @@ use pet_core::{AppPaths, Source, StorageError, paths};
 use serde::{Deserialize, Serialize, Serializer};
 use std::{fmt, fs::OpenOptions, io::Read};
 
-pub const DEFAULT_PET: &str = "yueying-cape-dancer";
-pub const DEFAULT_PET_NAME: &str = "夏乌拉";
-pub(crate) const DEEPSEEK_WHALE_MAID: &str = "deepseek-whale-maid";
+pub const DEFAULT_PET: &str = "deepseek-whale-maid-3d";
+pub const DEFAULT_PET_NAME: &str = "DeepSeek娘";
+pub const STARTER_VRM_PET: &str = "chibi-starter-vrm";
 pub const BUILTIN_PETS: &[(&str, &str)] = &[
     (DEFAULT_PET, DEFAULT_PET_NAME),
-    (DEEPSEEK_WHALE_MAID, "DeepSeek娘"),
+    (STARTER_VRM_PET, "小蓝精灵"),
 ];
-pub const BUILTIN_PET_IDS: &[&str] = &[DEFAULT_PET, DEEPSEEK_WHALE_MAID];
+pub const BUILTIN_PET_IDS: &[&str] = &[DEFAULT_PET, STARTER_VRM_PET];
+const RETIRED_2D_BUILTIN_IDS: &[&str] = &["yueying-cape-dancer", "deepseek-whale-maid"];
 pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEEPSEEK_MODELS: &[&str] = &["deepseek-chat", "deepseek-reasoner"];
 pub const DEFAULT_ACTIVITY_SPEED: f64 = 1.0;
@@ -385,9 +386,12 @@ impl Preferences {
         if data.len() > 16384 {
             return Err(StorageError::InvalidData("设置文件过大"));
         }
-        let prefs: Self = serde_json::from_slice(&data)
+        let mut prefs: Self = serde_json::from_slice(&data)
             .map_err(|_| StorageError::InvalidData("设置文件格式无效"))?;
         prefs.validate()?;
+        if RETIRED_2D_BUILTIN_IDS.contains(&prefs.pet_id.as_str()) {
+            prefs.pet_id = DEFAULT_PET.to_owned();
+        }
         Ok(prefs)
     }
     fn validate(&self) -> Result<(), StorageError> {

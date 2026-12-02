@@ -1,0 +1,103 @@
+import dragDangleUrl from './drag-dangle.vrma?url';
+import edgeCaughtLeftUrl from './edge-caught-left.vrma?url';
+import edgeCaughtRightUrl from './edge-caught-right.vrma?url';
+import edgeHideLeftUrl from './edge-hide-left.vrma?url';
+import edgeHideRightUrl from './edge-hide-right.vrma?url';
+import edgePeekLeftUrl from './edge-peek-left.vrma?url';
+import edgePeekRightUrl from './edge-peek-right.vrma?url';
+import edgeRecoilLeftUrl from './edge-recoil-left.vrma?url';
+import edgeRecoilRightUrl from './edge-recoil-right.vrma?url';
+import failedUrl from './failed.vrma?url';
+import idleUrl from './idle.vrma?url';
+import jumpingUrl from './jumping.vrma?url';
+import reviewUrl from './review.vrma?url';
+import runningLeftUrl from './running-left.vrma?url';
+import runningRightUrl from './running-right.vrma?url';
+import runningUrl from './running.vrma?url';
+import sitDozeUrl from './sit-doze.vrma?url';
+import sitEnterUrl from './sit-enter.vrma?url';
+import sitExitUrl from './sit-exit.vrma?url';
+import sitIdleUrl from './sit-idle.vrma?url';
+import sleepCurlUrl from './sleep-curl.vrma?url';
+import stretchUrl from './stretch.vrma?url';
+import waitingUrl from './waiting.vrma?url';
+import wavingUrl from './waving.vrma?url';
+import workConfirmUrl from './work-confirm.vrma?url';
+import workSprintUrl from './work-sprint.vrma?url';
+import workThinkUrl from './work-think.vrma?url';
+import workTypingUrl from './work-typing.vrma?url';
+
+export type VrmClipId =
+  | 'idle'
+  | 'running-right'
+  | 'running-left'
+  | 'running'
+  | 'waving'
+  | 'jumping'
+  | 'waiting'
+  | 'review'
+  | 'failed'
+  | 'stretch'
+  | 'sit-enter'
+  | 'sit-idle'
+  | 'sit-doze'
+  | 'sit-exit'
+  | 'sleep-curl'
+  | 'work-typing'
+  | 'work-sprint'
+  | 'work-think'
+  | 'work-confirm'
+  | 'drag-dangle'
+  | 'edge-hide-left'
+  | 'edge-hide-right'
+  | 'edge-peek-left'
+  | 'edge-peek-right'
+  | 'edge-recoil-left'
+  | 'edge-recoil-right'
+  | 'edge-caught-left'
+  | 'edge-caught-right';
+
+export interface VrmClipSpec {
+  url: string;
+  loop: boolean;
+  fadeSec: number;
+  /** 逻辑名义时长（毫秒），用于无 WebGL 环境的测试/调度同步 */
+  durationMs: number;
+}
+
+export const SHARED_VRMA_CLIPS: Readonly<Record<VrmClipId, VrmClipSpec>> = {
+  idle: { url: idleUrl, loop: true, fadeSec: 0.28, durationMs: 2800 },
+  'running-right': { url: runningRightUrl, loop: true, fadeSec: 0.16, durationMs: 720 },
+  'running-left': { url: runningLeftUrl, loop: true, fadeSec: 0.16, durationMs: 720 },
+  running: { url: runningUrl, loop: true, fadeSec: 0.18, durationMs: 840 },
+  waving: { url: wavingUrl, loop: false, fadeSec: 0.18, durationMs: 1500 },
+  jumping: { url: jumpingUrl, loop: false, fadeSec: 0.14, durationMs: 1050 },
+  waiting: { url: waitingUrl, loop: true, fadeSec: 0.24, durationMs: 2200 },
+  review: { url: reviewUrl, loop: true, fadeSec: 0.24, durationMs: 2400 },
+  failed: { url: failedUrl, loop: false, fadeSec: 0.24, durationMs: 1500 },
+  stretch: { url: stretchUrl, loop: false, fadeSec: 0.22, durationMs: 2400 },
+  'sit-enter': { url: sitEnterUrl, loop: false, fadeSec: 0.18, durationMs: 480 },
+  'sit-idle': { url: sitIdleUrl, loop: true, fadeSec: 0.24, durationMs: 2600 },
+  'sit-doze': { url: sitDozeUrl, loop: true, fadeSec: 0.26, durationMs: 3600 },
+  'sit-exit': { url: sitExitUrl, loop: false, fadeSec: 0.18, durationMs: 440 },
+  'sleep-curl': { url: sleepCurlUrl, loop: true, fadeSec: 0.3, durationMs: 3200 },
+  'work-typing': { url: workTypingUrl, loop: true, fadeSec: 0.24, durationMs: 1200 },
+  'work-sprint': { url: workSprintUrl, loop: true, fadeSec: 0.18, durationMs: 720 },
+  'work-think': { url: workThinkUrl, loop: true, fadeSec: 0.24, durationMs: 2000 },
+  'work-confirm': { url: workConfirmUrl, loop: false, fadeSec: 0.16, durationMs: 900 },
+  'drag-dangle': { url: dragDangleUrl, loop: true, fadeSec: 0.14, durationMs: 650 },
+  'edge-hide-left': { url: edgeHideLeftUrl, loop: true, fadeSec: 0.2, durationMs: 2600 },
+  'edge-hide-right': { url: edgeHideRightUrl, loop: true, fadeSec: 0.2, durationMs: 2600 },
+  'edge-peek-left': { url: edgePeekLeftUrl, loop: true, fadeSec: 0.22, durationMs: 2800 },
+  'edge-peek-right': { url: edgePeekRightUrl, loop: true, fadeSec: 0.22, durationMs: 2800 },
+  'edge-recoil-left': { url: edgeRecoilLeftUrl, loop: false, fadeSec: 0.08, durationMs: 380 },
+  'edge-recoil-right': { url: edgeRecoilRightUrl, loop: false, fadeSec: 0.08, durationMs: 380 },
+  'edge-caught-left': { url: edgeCaughtLeftUrl, loop: false, fadeSec: 0.14, durationMs: 1100 },
+  'edge-caught-right': { url: edgeCaughtRightUrl, loop: false, fadeSec: 0.14, durationMs: 1100 },
+};
+
+export const VRM_CLIP_IDS = Object.keys(SHARED_VRMA_CLIPS) as VrmClipId[];
+
+export function isVrmClipId(value: string): value is VrmClipId {
+  return Object.prototype.hasOwnProperty.call(SHARED_VRMA_CLIPS, value);
+}

@@ -10,9 +10,9 @@ import {
   timePeriodForHour,
 } from './idle-murmurs';
 
-it('覆盖全部 10 种待机动作并各自提供充足的碎碎念池', () => {
+it('覆盖全部 13 种待机动作并各自提供充足的碎碎念池', () => {
   const actionIds = Object.keys(IDLE_ACTIONS) as IdleActionId[];
-  expect(actionIds).toHaveLength(10);
+  expect(actionIds).toHaveLength(13);
   for (const id of actionIds) {
     const lines = IDLE_ACTION_MURMURS[id];
     expect(lines.length).toBeGreaterThanOrEqual(8);

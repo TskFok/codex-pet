@@ -349,6 +349,76 @@ pub(crate) fn undock_pet_edge(app: &tauri::AppHandle) -> tauri::Result<bool> {
     Ok(edge_state(app).side.is_none())
 }
 
+/// 沿着已吸附的屏幕侧边平滑滑动换高度（捉迷藏被抓包后偷偷溜到旁边继续藏）。
+pub(crate) async fn reposition_pet_edge(
+    app: &tauri::AppHandle,
+    delta_y: f64,
+) -> tauri::Result<bool> {
+    let state = edge_state(app);
+    let Some(side) = state.side.filter(|_| !state.dragging) else {
+        return Ok(false);
+    };
+    let Some(ctx) = desktop_context(app).await else {
+        return Ok(false);
+    };
+    let start_y = ctx.placement.y;
+    let Some(target) = crate::placement::repositioned_edge_placement(ctx, side, delta_y) else {
+        return Ok(false);
+    };
+    let end_y = target.y;
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        const STEPS: u32 = 12;
+        for step in 1..=STEPS {
+            let t = f64::from(step) / f64::from(STEPS);
+            // Smoothstep 缓入缓出，贴边悄悄滑走
+            let eased = t * t * (3.0 - 2.0 * t);
+            let mut next = target.clone();
+            next.y = start_y + (end_y - start_y) * eased;
+            let persist = step == STEPS;
+            let handle = app.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if app
+                .run_on_main_thread(move || {
+                    let current = edge_state(&handle);
+                    if tx.is_closed() || current.dragging || current.side != Some(side) {
+                        let _ = tx.send(false);
+                        return;
+                    }
+                    let moved = move_pet(&handle, next, Some(side)).ok().flatten();
+                    if persist && let Some(ref pos) = moved {
+                        handle
+                            .state::<PlacementState>()
+                            .remember(pos.clone(), Some(side));
+                    }
+                    let _ = tx.send(moved.is_some());
+                })
+                .is_err()
+            {
+                return Ok(false);
+            }
+            let ok = tokio::time::timeout(std::time::Duration::from_millis(300), rx)
+                .await
+                .ok()
+                .and_then(|res| res.ok())
+                .unwrap_or(false);
+            if !ok {
+                return Ok(false);
+            }
+            if step < STEPS {
+                tokio::time::sleep(std::time::Duration::from_millis(26)).await;
+            }
+        }
+        Ok(true)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (start_y, end_y);
+        Ok(false)
+    }
+}
+
 /// 查询当前显示器工作区和桌宠逻辑坐标，供自主活动规划使用。
 pub(crate) async fn desktop_context(
     app: &tauri::AppHandle,

@@ -1,4 +1,4 @@
-import type { FrameRect, PetExpressionId, PetManifest } from '../types';
+import type { FrameRect, PetExpressionId } from '../types';
 import type { SpriteTransform } from './idle-actions';
 
 export const DRAG_LIFT_ENTER_MS = 140;
@@ -268,20 +268,6 @@ export function dragLiftTransform(pose: DragLiftPose): SpriteTransform {
 export function dragLiftExpression(pose: DragLiftPose): PetExpressionId | undefined {
   if (!pose.active) return undefined;
   return pose.heldMs >= 2200 ? 'angry' : 'surprised';
-}
-
-/** 提起挣扎时优先交替播放 waving 的左右抬手挥动帧，缺少时回退到 jumping 腾空悬脚帧。 */
-export function dragLiftSpriteFrame(pose: DragLiftPose, manifest: PetManifest): FrameRect | undefined {
-  if (!pose.active) return undefined;
-  const waving = manifest.animations.waving?.frames;
-  if (waving && waving.length >= 3) {
-    return waving[pose.waveStep === 0 ? 1 : 2].rect;
-  }
-  const jumping = manifest.animations.jumping?.frames;
-  if (!jumping || jumping.length < 3) return undefined;
-  const airIndices = jumping.length >= 4 ? [1, 2, 3, 2] : [1, 2];
-  const step = Math.floor(pose.heldMs / 145) % airIndices.length;
-  return jumping[airIndices[step]].rect;
 }
 
 export function dragLiftGeometry(bounds: FrameRect, pose: DragLiftPose): DragLiftGeometry {

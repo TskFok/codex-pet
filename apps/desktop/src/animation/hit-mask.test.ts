@@ -1,5 +1,7 @@
+import type * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { PoseMasks } from './hit-mask';
+import { HitMask3D } from './vrm/hit-mask-3d';
 
 it('逐姿态缓存真实绘制 alpha，保留半透明与空洞，尺寸变化后重新采样', () => {
   const cache = new PoseMasks();
@@ -45,4 +47,57 @@ it('按子区域采样时把非透明跨度偏移到完整画布坐标', () => {
       [8, 3, 4],
     ],
   });
+});
+
+it('HitMask3D 在同行多段像素与非 4 倍数尺寸下输出严格按行升序且不重叠的 runs', () => {
+  const hitMask = new HitMask3D();
+  const mockRenderer = {
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    clear: () => {},
+    render: () => {},
+    readRenderTargetPixels: (_t: unknown, _x: number, _y: number, w: number, h: number, buf: Uint8Array) => {
+      buf.fill(0);
+      // 在同一行放置左右两段分离的不透明像素（模拟双腿/双马尾）
+      const row = Math.floor(h / 2);
+      const setOpaque = (x: number, y: number) => {
+        buf[(y * w + x) * 4 + 3] = 255;
+      };
+      setOpaque(2, row);
+      setOpaque(w - 3, row);
+    },
+  } as unknown as THREE.WebGLRenderer;
+
+  for (const [fullW, fullH] of [
+    [240, 440],
+    [480, 880],
+    [243, 445],
+  ]) {
+    const mask = hitMask.sample(
+      mockRenderer,
+      {} as THREE.Scene,
+      {} as THREE.Camera,
+      fullW,
+      fullH,
+      1000,
+      true,
+    );
+    expect(mask).toBeDefined();
+    expect(mask!.runs.length).toBeGreaterThan(0);
+    // 验证与原生端 AlphaMask::validate 完全一致的不变量
+    for (const [row, left, right] of mask!.runs) {
+      expect(row).toBeGreaterThanOrEqual(0);
+      expect(row).toBeLessThan(fullH);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(left).toBeLessThan(right);
+      expect(right).toBeLessThanOrEqual(fullW);
+    }
+    for (let i = 1; i < mask!.runs.length; i++) {
+      const prev = mask!.runs[i - 1];
+      const curr = mask!.runs[i];
+      const ordered = prev[0] < curr[0] || (prev[0] === curr[0] && prev[2] <= curr[1]);
+      expect(ordered).toBe(true);
+    }
+  }
+  hitMask.dispose();
 });

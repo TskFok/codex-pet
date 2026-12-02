@@ -1,4 +1,4 @@
-//! 导入旧版宠物素材，校验应用自己的显式动画包。
+//! 校验、导入并读取 VRM 3D 桌宠模型包（第 2 版清单格式）。
 use crate::{
     StorageError,
     paths::{is_link, open_regular, prepare_directory, publish_directory, sync_directory},
@@ -8,79 +8,77 @@ use std::{
     collections::BTreeMap,
     fmt,
     fs::{self, File, OpenOptions},
-    io::{self, Cursor, Read, Write},
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
 };
 
 const MANIFEST_FILE: &str = "pet.json";
-const FORMAT_VERSION: u16 = 1;
-const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
-const MAX_ATLAS_SIDE: u32 = 4096;
-const LOOK_DIRECTIONS: usize = 16;
-const LEGACY_WIDTH: u32 = 1536;
-const LEGACY_CELL_WIDTH: u32 = 192;
-const LEGACY_CELL_HEIGHT: u32 = 208;
-const LEGACY_COLUMNS: usize = 8;
+const FORMAT_VERSION: u16 = 2;
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MAX_MODEL_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_ANIMATION_BYTES: u64 = 4 * 1024 * 1024;
+const GLB_MAGIC: &[u8; 4] = b"glTF";
+const GLB_CHUNK_JSON: u32 = 0x4E4F_534A;
 
-const LEGACY_ANIMATIONS: [(&str, &[u32], Option<usize>); 9] = [
-    ("idle", &[280, 110, 110, 140, 140, 320], Some(0)),
-    (
-        "running-right",
-        &[120, 120, 120, 120, 120, 120, 120, 220],
-        Some(0),
-    ),
-    (
-        "running-left",
-        &[120, 120, 120, 120, 120, 120, 120, 220],
-        Some(0),
-    ),
-    ("waving", &[140, 140, 140, 280], None),
-    ("jumping", &[140, 140, 140, 140, 280], None),
-    ("failed", &[140, 140, 140, 140, 140, 140, 140, 240], None),
-    ("waiting", &[150, 150, 150, 150, 150, 260], Some(0)),
-    ("running", &[120, 120, 120, 120, 120, 220], Some(0)),
-    ("review", &[150, 150, 150, 150, 150, 280], Some(0)),
-];
+fn default_scale() -> f32 {
+    1.0
+}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+fn default_camera_fov() -> f32 {
+    26.0
+}
+
+fn default_camera_distance() -> f32 {
+    2.45
+}
+
+fn default_camera_target_y() -> f32 {
+    0.52
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PetManifest {
     pub version: u16,
     pub id: String,
     pub name: String,
-    pub atlas: Atlas,
-    pub animations: BTreeMap<String, Animation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub look_directions: Option<Vec<FrameRect>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expressions: Option<BTreeMap<String, FrameRect>>,
+    pub model: ModelSpec,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub expression_map: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub animation_overrides: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Atlas {
+pub struct ModelSpec {
     pub path: String,
-    pub width: u32,
-    pub height: u32,
-    pub cell_width: u32,
-    pub cell_height: u32,
+    #[serde(default = "default_scale")]
+    pub scale: f32,
+    #[serde(default)]
+    pub y_offset: f32,
+    #[serde(default = "default_camera_fov")]
+    pub camera_fov: f32,
+    #[serde(default = "default_camera_distance")]
+    pub camera_distance: f32,
+    #[serde(default = "default_camera_target_y")]
+    pub camera_target_y: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Animation {
-    pub frames: Vec<AnimationFrame>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub loop_start: Option<usize>,
+impl Default for ModelSpec {
+    fn default() -> Self {
+        Self {
+            path: "model.vrm".into(),
+            scale: default_scale(),
+            y_offset: 0.0,
+            camera_fov: default_camera_fov(),
+            camera_distance: default_camera_distance(),
+            camera_target_y: default_camera_target_y(),
+        }
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AnimationFrame {
-    pub rect: FrameRect,
-    pub duration_ms: u32,
-}
-
+/// 窗口像素坐标矩形，供桌面端点击穿透热区与气泡边界校验复用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrameRect {
@@ -94,8 +92,7 @@ pub struct FrameRect {
 pub enum PetError {
     DestinationExists(PathBuf),
     FileTooLarge(PathBuf),
-    Image(String),
-    ImageTooLarge { width: u32, height: u32 },
+    Model(String),
     InvalidManifest(&'static str),
     Io(io::Error),
     Json(serde_json::Error),
@@ -108,11 +105,8 @@ impl fmt::Display for PetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DestinationExists(path) => write!(f, "宠物包目标已存在：{}", path.display()),
-            Self::FileTooLarge(path) => write!(f, "文件超过 20 MiB：{}", path.display()),
-            Self::Image(message) => write!(f, "宠物图集无效：{message}"),
-            Self::ImageTooLarge { width, height } => {
-                write!(f, "宠物图集尺寸 {width}×{height} 超过 4096×4096")
-            }
+            Self::FileTooLarge(path) => write!(f, "宠物包文件超过大小上限：{}", path.display()),
+            Self::Model(message) => write!(f, "3D VRM 模型无效：{message}"),
             Self::InvalidManifest(message) => write!(f, "宠物清单无效：{message}"),
             Self::Io(error) => write!(f, "宠物包文件操作失败：{error}"),
             Self::Json(error) => write!(f, "宠物清单 JSON 无效：{error}"),
@@ -162,21 +156,7 @@ impl From<StorageError> for PetError {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LegacyManifest {
-    id: String,
-    display_name: String,
-    spritesheet_path: String,
-    #[serde(default = "legacy_v1")]
-    sprite_version_number: u16,
-}
-
-fn legacy_v1() -> u16 {
-    1
-}
-
-/// 将旧格式转换并发布到确切的包目录，通常是 `AppPaths::pets` 下的新子目录。
+/// 将 3D VRM 宠物包目录或单个 `.vrm` 文件校验并发布到目标包目录。
 pub fn import_pet(source: &Path, destination: &Path) -> Result<PetManifest, PetError> {
     import_into(source, destination, None)
 }
@@ -199,24 +179,123 @@ pub fn import_pet_to_library_with_reserved(
     import_into(source, library, Some(builtin_ids))
 }
 
+fn default_expression_map() -> BTreeMap<String, String> {
+    [
+        ("happy", "happy"),
+        ("excited", "happy"),
+        ("confused", "neutral"),
+        ("angry", "angry"),
+        ("shy", "relaxed"),
+        ("sleepy", "relaxed"),
+        ("surprised", "surprised"),
+        ("dizzy", "sad"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect()
+}
+
+fn sanitize_id_from_stem(raw: &str) -> String {
+    let mut id = String::new();
+    let mut last_dash = false;
+    for ch in raw.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() || lower == '_' || lower == '-' {
+            id.push(lower);
+            last_dash = false;
+        } else if !last_dash && !id.is_empty() {
+            id.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = id.trim_matches(['-', '.', ' ']);
+    if trimmed.is_empty() || !portable_component(trimmed) {
+        "custom-vrm-pet".into()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn read_single_vrm_source(source: &Path) -> Result<(PetManifest, Vec<u8>, PathBuf), PetError> {
+    let canonical = source.canonicalize()?;
+    let meta = fs::symlink_metadata(&canonical)?;
+    if !meta.is_file() || is_link(&meta) {
+        return Err(PetError::UnsafePath(source.to_path_buf()));
+    }
+    if !has_extension(&canonical, "vrm") {
+        return Err(PetError::Model("仅支持导入 .vrm 3D 角色模型".into()));
+    }
+    let file = open_regular(&canonical, OpenOptions::new().read(true))?;
+    if file.metadata()?.len() > MAX_MODEL_BYTES {
+        return Err(PetError::FileTooLarge(canonical));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_MODEL_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_MODEL_BYTES {
+        return Err(PetError::FileTooLarge(canonical));
+    }
+    let vrm_meta = validate_vrm_glb(&bytes)?;
+    let stem = canonical
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("custom-vrm");
+    let id = sanitize_id_from_stem(stem);
+    let name = vrm_meta
+        .display_name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| stem.trim().to_owned());
+    let name = if name.is_empty() { id.clone() } else { name };
+    let manifest = PetManifest {
+        version: FORMAT_VERSION,
+        id,
+        name,
+        model: ModelSpec::default(),
+        expression_map: default_expression_map(),
+        animation_overrides: BTreeMap::new(),
+    };
+    manifest.validate()?;
+    Ok((manifest, bytes, canonical))
+}
+
 fn import_into(
     source: &Path,
     target: &Path,
     builtin_ids: Option<&[&str]>,
 ) -> Result<PetManifest, PetError> {
-    let source = PackageDirectory::open(source)?;
-    let legacy: LegacyManifest = serde_json::from_slice(&source.read(MANIFEST_FILE)?)?;
-    if !portable_component(&legacy.id) {
-        return Err(PetError::InvalidManifest("宠物标识无效"));
+    let meta = fs::symlink_metadata(source)?;
+    if is_link(&meta) {
+        return Err(PetError::UnsafePath(source.to_path_buf()));
     }
+
+    let (manifest, model_bytes, override_files, source_canonical) = if meta.is_file() {
+        let (manifest, bytes, canonical) = read_single_vrm_source(source)?;
+        (manifest, bytes, Vec::new(), canonical)
+    } else if meta.is_dir() {
+        let dir = PackageDirectory::open(source)?;
+        let manifest: PetManifest =
+            serde_json::from_slice(&dir.read_limit(MANIFEST_FILE, MAX_MANIFEST_BYTES)?)?;
+        manifest.validate()?;
+        let model_bytes = dir.read_limit(&manifest.model.path, MAX_MODEL_BYTES)?;
+        validate_vrm_glb(&model_bytes)?;
+        let mut overrides = Vec::new();
+        for rel in manifest.animation_overrides.values() {
+            let anim_bytes = dir.read_limit(rel, MAX_ANIMATION_BYTES)?;
+            validate_vrma_glb(&anim_bytes)?;
+            overrides.push((rel.clone(), anim_bytes));
+        }
+        (manifest, model_bytes, overrides, dir.path)
+    } else {
+        return Err(PetError::UnsafePath(source.to_path_buf()));
+    };
+
     let target = if let Some(builtin_ids) = builtin_ids {
         if builtin_ids
             .iter()
-            .any(|id| legacy.id.eq_ignore_ascii_case(id))
+            .any(|id| manifest.id.eq_ignore_ascii_case(id))
         {
             return Err(PetError::InvalidManifest("此标识已由内置桌宠使用"));
         }
-        target.join(&legacy.id)
+        target.join(&manifest.id)
     } else {
         target.to_owned()
     };
@@ -235,50 +314,17 @@ fn import_into(
     {
         return Err(PetError::UnsafePath(destination));
     }
-    check_destination(&source.path, &destination)?;
+    check_destination(&source_canonical, &destination)?;
 
-    let (height, has_look) = match legacy.sprite_version_number {
-        1 => (1872, false),
-        2 => (2288, true),
-        _ => return Err(PetError::InvalidManifest("不支持的旧宠物布局版本")),
-    };
-    let image = source.read(&legacy.spritesheet_path)?;
-    let format = AtlasFormat::from_path(&legacy.spritesheet_path)?;
-    let manifest = PetManifest {
-        version: FORMAT_VERSION,
-        id: legacy.id,
-        name: legacy.display_name,
-        atlas: Atlas {
-            path: format.atlas_name().into(),
-            width: LEGACY_WIDTH,
-            height,
-            cell_width: LEGACY_CELL_WIDTH,
-            cell_height: LEGACY_CELL_HEIGHT,
-        },
-        animations: legacy_animations(),
-        look_directions: has_look.then(|| {
-            (0..LOOK_DIRECTIONS)
-                .map(|index| {
-                    legacy_rect(
-                        LEGACY_ANIMATIONS.len() + index / LEGACY_COLUMNS,
-                        index % LEGACY_COLUMNS,
-                    )
-                })
-                .collect()
-        }),
-        expressions: None,
-    };
-    manifest.validate()?;
-    validate_image(&image, format, &manifest.atlas)?;
     let manifest_json = serde_json::to_vec_pretty(&manifest)?;
-    if manifest_json.len() as u64 > MAX_FILE_BYTES {
+    if manifest_json.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(PetError::FileTooLarge(destination.join(MANIFEST_FILE)));
     }
 
     prepare_directory(parent)?;
     let parent = parent.canonicalize()?;
     let destination = parent.join(name);
-    check_destination(&source.path, &destination)?;
+    check_destination(&source_canonical, &destination)?;
 
     let mut staging = tempfile::Builder::new();
     staging.prefix(".pet-stage-");
@@ -288,7 +334,10 @@ fn import_into(
         staging.permissions(fs::Permissions::from_mode(0o700));
     }
     let staging = staging.tempdir_in(&parent)?;
-    write_new_file(&staging.path().join(&manifest.atlas.path), &image)?;
+    write_relative_file(staging.path(), &manifest.model.path, &model_bytes)?;
+    for (rel, bytes) in &override_files {
+        write_relative_file(staging.path(), rel, bytes)?;
+    }
     write_new_file(&staging.path().join(MANIFEST_FILE), &manifest_json)?;
     sync_directory(staging.path())?;
     if let Err(error) = publish_directory(staging.path(), &destination) {
@@ -307,142 +356,192 @@ fn import_into(
     Ok(manifest)
 }
 
-/// 读取并校验应用自己的动画包，含图集实际尺寸和像素数据。
+/// 读取并校验 VRM 3D 宠物包（包含清单与模型二进制头）。
 pub fn load_pet(package: &Path) -> Result<PetManifest, PetError> {
-    load_pet_with_atlas(package).map(|(manifest, _)| manifest)
+    load_pet_with_model(package).map(|(manifest, _)| manifest)
 }
 
-/// 列表只需要元数据。实际挂载时再次验证图集。
+/// 列表展示只需读取并验证元数据。
 pub fn describe_pet(package: &Path) -> Result<PetManifest, PetError> {
     let package = PackageDirectory::open(package)?;
     read_manifest(&package)
 }
 
 fn read_manifest(package: &PackageDirectory) -> Result<PetManifest, PetError> {
-    let manifest: PetManifest = serde_json::from_slice(&package.read(MANIFEST_FILE)?)?;
+    let manifest: PetManifest =
+        serde_json::from_slice(&package.read_limit(MANIFEST_FILE, MAX_MANIFEST_BYTES)?)?;
     manifest.validate()?;
     Ok(manifest)
 }
 
-pub fn load_pet_with_atlas(package: &Path) -> Result<(PetManifest, Vec<u8>), PetError> {
+/// 读取并验证 3D 宠物包清单与主 `.vrm` 模型字节。
+pub fn load_pet_with_model(package: &Path) -> Result<(PetManifest, Vec<u8>), PetError> {
     let package = PackageDirectory::open(package)?;
     let manifest = read_manifest(&package)?;
-    let image = package.read(&manifest.atlas.path)?;
-    let format = AtlasFormat::from_path(&manifest.atlas.path)?;
-    validate_image(&image, format, &manifest.atlas)?;
-    Ok((manifest, image))
+    let bytes = package.read_limit(&manifest.model.path, MAX_MODEL_BYTES)?;
+    validate_vrm_glb(&bytes)?;
+    Ok((manifest, bytes))
+}
+
+/// 安全读取宠物包内的模型或 `.vrma` 覆盖动画字节。
+pub fn load_pet_file(package: &Path, relative: &str) -> Result<Vec<u8>, PetError> {
+    let package = PackageDirectory::open(package)?;
+    let manifest = read_manifest(&package)?;
+    if relative == manifest.model.path {
+        let bytes = package.read_limit(relative, MAX_MODEL_BYTES)?;
+        validate_vrm_glb(&bytes)?;
+        return Ok(bytes);
+    }
+    if manifest
+        .animation_overrides
+        .values()
+        .any(|path| path == relative)
+    {
+        let bytes = package.read_limit(relative, MAX_ANIMATION_BYTES)?;
+        validate_vrma_glb(&bytes)?;
+        return Ok(bytes);
+    }
+    Err(PetError::UnsafePath(PathBuf::from(relative)))
 }
 
 impl PetManifest {
     fn validate(&self) -> Result<(), PetError> {
         if self.version != FORMAT_VERSION {
-            return Err(PetError::InvalidManifest("不支持的动画包版本"));
+            return Err(PetError::InvalidManifest("仅支持第 2 版 VRM 3D 宠物包"));
         }
         if !portable_component(&self.id) || self.name.trim().is_empty() {
             return Err(PetError::InvalidManifest("宠物标识或名称无效"));
         }
-        let atlas = &self.atlas;
-        validate_dimensions(atlas.width, atlas.height)?;
-        if atlas.cell_width == 0
-            || atlas.cell_width > atlas.width
-            || atlas.cell_height == 0
-            || atlas.cell_height > atlas.height
+        validate_relative_path(&self.model.path)?;
+        if !has_extension(Path::new(&self.model.path), "vrm") {
+            return Err(PetError::InvalidManifest("3D 角色模型路径必须以 .vrm 结尾"));
+        }
+        if !self.model.scale.is_finite() || !(0.1..=10.0).contains(&self.model.scale) {
+            return Err(PetError::InvalidManifest("模型缩放比例无效"));
+        }
+        if !self.model.y_offset.is_finite() || !(-2.0..=2.0).contains(&self.model.y_offset) {
+            return Err(PetError::InvalidManifest("模型垂直偏移无效"));
+        }
+        if !self.model.camera_fov.is_finite() || !(10.0..=75.0).contains(&self.model.camera_fov) {
+            return Err(PetError::InvalidManifest("相机视角参数无效"));
+        }
+        if !self.model.camera_distance.is_finite()
+            || !(0.5..=12.0).contains(&self.model.camera_distance)
         {
-            return Err(PetError::InvalidManifest("图集格子尺寸无效"));
+            return Err(PetError::InvalidManifest("相机距离参数无效"));
         }
-        if self.animations.is_empty() {
-            return Err(PetError::InvalidManifest("动画列表为空"));
+        if !self.model.camera_target_y.is_finite()
+            || !(-2.0..=3.0).contains(&self.model.camera_target_y)
+        {
+            return Err(PetError::InvalidManifest("相机目标高度参数无效"));
         }
-        for (name, animation) in &self.animations {
-            if name.trim().is_empty() || animation.frames.is_empty() {
-                return Err(PetError::InvalidManifest("动作名称或帧列表为空"));
-            }
-            if animation
-                .loop_start
-                .is_some_and(|start| start >= animation.frames.len())
-            {
-                return Err(PetError::InvalidManifest("动作循环起点越界"));
-            }
-            for frame in &animation.frames {
-                if frame.duration_ms == 0 {
-                    return Err(PetError::InvalidManifest("动作帧时长必须大于零"));
-                }
-                frame.rect.validate(atlas)?;
+        for (emotion, target) in &self.expression_map {
+            if emotion.trim().is_empty() || target.trim().is_empty() {
+                return Err(PetError::InvalidManifest("表情映射键或目标不能为空"));
             }
         }
-        if let Some(directions) = &self.look_directions {
-            if directions.len() != LOOK_DIRECTIONS {
-                return Err(PetError::InvalidManifest("视线姿态必须有 16 个方向"));
+        for (state, rel_path) in &self.animation_overrides {
+            if state.trim().is_empty() {
+                return Err(PetError::InvalidManifest("动作覆盖键名不能为空"));
             }
-            for rect in directions {
-                rect.validate(atlas)?;
-            }
-        }
-        if let Some(expressions) = &self.expressions {
-            if expressions.is_empty() {
-                return Err(PetError::InvalidManifest("表情列表不能为空"));
-            }
-            for (name, rect) in expressions {
-                if name.trim().is_empty() {
-                    return Err(PetError::InvalidManifest("表情名称不能为空"));
-                }
-                rect.validate(atlas)?;
+            validate_relative_path(rel_path)?;
+            if !has_extension(Path::new(rel_path), "vrma") {
+                return Err(PetError::InvalidManifest("覆盖动作文件必须以 .vrma 结尾"));
             }
         }
         Ok(())
     }
 }
 
-impl FrameRect {
-    fn validate(self, atlas: &Atlas) -> Result<(), PetError> {
-        if self.width == 0
-            || self.height == 0
-            || self
-                .x
-                .checked_add(self.width)
-                .is_none_or(|right| right > atlas.width)
-            || self
-                .y
-                .checked_add(self.height)
-                .is_none_or(|bottom| bottom > atlas.height)
-        {
-            return Err(PetError::InvalidManifest("帧矩形越出图集边界或尺寸为空"));
-        }
-        Ok(())
-    }
+struct VrmGlbMeta {
+    display_name: Option<String>,
 }
 
-fn legacy_animations() -> BTreeMap<String, Animation> {
-    LEGACY_ANIMATIONS
-        .iter()
-        .enumerate()
-        .map(|(row, (name, durations, loop_start))| {
-            let frames = durations
-                .iter()
-                .enumerate()
-                .map(|(column, &duration_ms)| AnimationFrame {
-                    rect: legacy_rect(row, column),
-                    duration_ms,
-                })
-                .collect();
-            (
-                (*name).into(),
-                Animation {
-                    frames,
-                    loop_start: *loop_start,
-                },
-            )
-        })
-        .collect()
+fn parse_glb_json(bytes: &[u8]) -> Result<serde_json::Value, PetError> {
+    if bytes.len() < 28 {
+        return Err(PetError::Model("文件过短，不是有效的 GLB 容器".into()));
+    }
+    if &bytes[0..4] != GLB_MAGIC {
+        return Err(PetError::Model("缺少 glTF 二进制魔数".into()));
+    }
+    let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    if version != 2 {
+        return Err(PetError::Model(format!("不支持的 GLB 版本：{version}")));
+    }
+    let declared_len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    if declared_len > bytes.len() || declared_len < 28 {
+        return Err(PetError::Model("GLB 头部声明长度与实际文件不符".into()));
+    }
+    let chunk_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let chunk_type = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
+    if chunk_type != GLB_CHUNK_JSON || 20usize.saturating_add(chunk_len) > declared_len {
+        return Err(PetError::Model("GLB 首个数据块不是有效的 JSON 块".into()));
+    }
+    serde_json::from_slice(&bytes[20..20 + chunk_len])
+        .map_err(|e| PetError::Model(format!("无法解析 GLB JSON 元数据：{e}")))
 }
 
-fn legacy_rect(row: usize, column: usize) -> FrameRect {
-    FrameRect {
-        x: column as u32 * LEGACY_CELL_WIDTH,
-        y: row as u32 * LEGACY_CELL_HEIGHT,
-        width: LEGACY_CELL_WIDTH,
-        height: LEGACY_CELL_HEIGHT,
+fn validate_vrm_glb(bytes: &[u8]) -> Result<VrmGlbMeta, PetError> {
+    let json = parse_glb_json(bytes)?;
+    let extensions = json.get("extensions").and_then(|v| v.as_object());
+    let has_vrm1 = extensions.is_some_and(|e| e.contains_key("VRMC_vrm"));
+    let has_vrm0 = extensions.is_some_and(|e| e.contains_key("VRM"));
+    if !has_vrm1 && !has_vrm0 {
+        return Err(PetError::Model(
+            "缺少 VRMC_vrm（VRM 1.0）或 VRM（0.x）扩展定义".into(),
+        ));
     }
+    let display_name = if has_vrm1 {
+        json.pointer("/extensions/VRMC_vrm/meta/name")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+    } else {
+        json.pointer("/extensions/VRM/meta/title")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+    };
+    Ok(VrmGlbMeta { display_name })
+}
+
+fn validate_vrma_glb(bytes: &[u8]) -> Result<(), PetError> {
+    let json = parse_glb_json(bytes)?;
+    let has_ext = json
+        .get("extensions")
+        .and_then(|v| v.as_object())
+        .is_some_and(|e| e.contains_key("VRMC_vrm_animation"));
+    if !has_ext {
+        return Err(PetError::Model("缺少 VRMC_vrm_animation 扩展定义".into()));
+    }
+    Ok(())
+}
+
+fn has_extension(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+}
+
+fn validate_relative_path(relative: &str) -> Result<(), PetError> {
+    if relative.is_empty()
+        || relative.starts_with('/')
+        || relative.ends_with('/')
+        || relative.contains('\\')
+        || !relative.split('/').all(portable_component)
+    {
+        return Err(PetError::UnsafePath(PathBuf::from(relative)));
+    }
+    Ok(())
+}
+
+fn write_relative_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), PetError> {
+    validate_relative_path(relative)?;
+    let full = root.join(relative);
+    if let Some(parent) = full.parent()
+        && parent != root
+    {
+        fs::create_dir_all(parent)?;
+    }
+    write_new_file(&full, bytes)
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), PetError> {
@@ -458,7 +557,6 @@ fn check_destination(source: &Path, destination: &Path) -> Result<(), PetError> 
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    // 用已有祖先的实际路径识别同一个目录的别名，例如大小写不敏感的卷。
     for ancestor in destination.ancestors().skip(1) {
         match fs::symlink_metadata(ancestor) {
             Ok(_) => {
@@ -523,14 +621,12 @@ struct PackageDirectory {
     path: PathBuf,
     #[cfg(unix)]
     directory: File,
-    // 读取期间保留 Windows 目录句柄，阻止被移走或替换成重解析点。
     #[cfg(windows)]
     _directory: File,
 }
 
 impl PackageDirectory {
     fn open(path: &Path) -> Result<Self, PetError> {
-        // 先移除尾部分隔符与当前目录段，以便检查实际选中的目录项。
         let path: PathBuf = path.components().collect();
         #[cfg(unix)]
         {
@@ -542,7 +638,6 @@ impl PackageDirectory {
                     .map_err(|error| package_open_error(&path, error.into()))?,
             );
             let opened = directory.metadata()?;
-            // 规范路径只用于冲突判断和诊断，包内文件始终相对此句柄打开。
             let canonical = path.canonicalize()?;
             let named = fs::symlink_metadata(&canonical)?;
             if !opened.is_dir() || (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
@@ -571,18 +666,16 @@ impl PackageDirectory {
         }
     }
 
-    fn read(&self, relative: &str) -> Result<Vec<u8>, PetError> {
-        if !relative.split('/').all(portable_component) {
-            return Err(PetError::UnsafePath(relative.into()));
-        }
+    fn read_limit(&self, relative: &str, max_bytes: u64) -> Result<Vec<u8>, PetError> {
+        validate_relative_path(relative)?;
         let file = self.open_file(relative)?;
         let path = self.path.join(relative);
-        if file.metadata()?.len() > MAX_FILE_BYTES {
+        if file.metadata()?.len() > max_bytes {
             return Err(PetError::FileTooLarge(path));
         }
         let mut bytes = Vec::new();
-        file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_FILE_BYTES {
+        file.take(max_bytes + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > max_bytes {
             return Err(PetError::FileTooLarge(path));
         }
         Ok(bytes)
@@ -687,13 +780,11 @@ fn directory_path(directory: &File) -> io::Result<PathBuf> {
 
     let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
     let handle = directory.as_raw_handle();
-    // 长度查询使用空缓冲区；句柄由调用者持有。
     let required = unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, flags) };
     if required == 0 {
         return Err(io::Error::last_os_error());
     }
     let mut path = vec![0; required as usize];
-    // 缓冲区至少有 required 个可写的 UTF-16 代码单元。
     let size = unsafe { GetFinalPathNameByHandleW(handle, path.as_mut_ptr(), required, flags) };
     if size == 0 {
         return Err(io::Error::last_os_error());
@@ -706,144 +797,4 @@ fn directory_path(directory: &File) -> io::Result<PathBuf> {
     }
     path.truncate(size as usize);
     Ok(OsString::from_wide(&path).into())
-}
-
-#[derive(Clone, Copy)]
-enum AtlasFormat {
-    Png,
-    Webp,
-}
-
-impl AtlasFormat {
-    fn from_path(path: &str) -> Result<Self, PetError> {
-        let extension = Path::new(path)
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or_default();
-        if extension.eq_ignore_ascii_case("png") {
-            Ok(Self::Png)
-        } else if extension.eq_ignore_ascii_case("webp") {
-            Ok(Self::Webp)
-        } else {
-            Err(PetError::Image("只支持 PNG 与 WebP 图集".into()))
-        }
-    }
-
-    fn atlas_name(self) -> &'static str {
-        match self {
-            Self::Png => "atlas.png",
-            Self::Webp => "atlas.webp",
-        }
-    }
-}
-
-fn validate_dimensions(width: u32, height: u32) -> Result<(), PetError> {
-    if width > MAX_ATLAS_SIDE || height > MAX_ATLAS_SIDE {
-        return Err(PetError::ImageTooLarge { width, height });
-    }
-    if width == 0 || height == 0 {
-        return Err(PetError::InvalidManifest("图集宽高必须大于零"));
-    }
-    Ok(())
-}
-
-fn validate_atlas_size(atlas: &Atlas, width: u32, height: u32) -> Result<(), PetError> {
-    validate_dimensions(width, height)?;
-    if (width, height) != (atlas.width, atlas.height) {
-        return Err(PetError::InvalidManifest("图集尺寸与清单或旧布局不符"));
-    }
-    Ok(())
-}
-
-fn image_error(error: impl fmt::Display) -> PetError {
-    PetError::Image(error.to_string())
-}
-
-fn validate_image(bytes: &[u8], format: AtlasFormat, atlas: &Atlas) -> Result<(), PetError> {
-    match format {
-        AtlasFormat::Png => {
-            let mut decoder = png::Decoder::new_with_limits(
-                Cursor::new(bytes),
-                png::Limits {
-                    bytes: 16 * 1024 * 1024,
-                },
-            );
-            decoder.set_ignore_text_chunk(true);
-            decoder.set_ignore_iccp_chunk(true);
-            let header = decoder.read_header_info().map_err(image_error)?;
-            validate_atlas_size(atlas, header.width, header.height)?;
-            let mut reader = decoder.read_info().map_err(image_error)?;
-            if reader.info().animation_control.is_some() {
-                return Err(image_error("PNG 图集必须是静态图像"));
-            }
-            let size = reader
-                .output_buffer_size()
-                .ok_or_else(|| image_error("PNG 像素缓冲区过大"))?;
-            reader.next_frame(&mut vec![0; size]).map_err(image_error)?;
-            reader.finish().map_err(image_error)?;
-        }
-        AtlasFormat::Webp => {
-            validate_webp_container(bytes)?;
-            let mut decoder =
-                image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(image_error)?;
-            let (width, height) = decoder.dimensions();
-            validate_atlas_size(atlas, width, height)?;
-            let size = decoder
-                .output_buffer_size()
-                .ok_or_else(|| image_error("WebP 像素缓冲区过大"))?;
-            decoder
-                .read_image(&mut vec![0; size])
-                .map_err(image_error)?;
-        }
-    }
-    Ok(())
-}
-
-fn validate_webp_container(bytes: &[u8]) -> Result<(), PetError> {
-    let invalid = || image_error("WebP 容器头或分块长度无效");
-    let [
-        b'R',
-        b'I',
-        b'F',
-        b'F',
-        a,
-        b,
-        c,
-        d,
-        b'W',
-        b'E',
-        b'B',
-        b'P',
-        ..,
-    ] = bytes
-    else {
-        return Err(invalid());
-    };
-    if u32::from_le_bytes([*a, *b, *c, *d]) as usize != bytes.len() - 8 {
-        return Err(invalid());
-    }
-    let mut chunks = &bytes[12..];
-    while !chunks.is_empty() {
-        let [a, b, c, d] = chunks.get(4..8).ok_or_else(invalid)? else {
-            return Err(invalid());
-        };
-        let size = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
-        let tag = &chunks[..4];
-        let data = chunks[8..].get(..size).ok_or_else(invalid)?;
-        chunks = chunks[8..].get(size + size % 2..).ok_or_else(invalid)?;
-        match tag {
-            b"ANIM" | b"ANMF" => return Err(image_error("WebP 图集必须是静态图像")),
-            b"VP8 " => {
-                // 扩展容器的 VP8 载荷自己声明宽高，解码器按该宽高分配像素。
-                let [a, b, c, d] = data.get(6..10).ok_or_else(invalid)? else {
-                    return Err(invalid());
-                };
-                let width = u32::from(u16::from_le_bytes([*a, *b]) & 0x3fff);
-                let height = u32::from(u16::from_le_bytes([*c, *d]) & 0x3fff);
-                validate_dimensions(width, height)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }

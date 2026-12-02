@@ -103,6 +103,15 @@ body.pet {
   height: 100vh;
 }
 
+#pet-fx {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 1;
+}
+
 /* Shared panel chrome (notifications + standalone) */
 .panel {
   background: var(--ui-bg);

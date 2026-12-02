@@ -10,6 +10,8 @@ export const EXPRESSION_IDS: readonly PetExpressionId[] = [
   'sleepy',
   'surprised',
   'dizzy',
+  'smug',
+  'wink',
 ];
 
 export const EXPRESSION_LABELS: Readonly<Record<PetExpressionId, string>> = {
@@ -21,6 +23,8 @@ export const EXPRESSION_LABELS: Readonly<Record<PetExpressionId, string>> = {
   sleepy: '困倦',
   surprised: '惊讶',
   dizzy: '晕乎',
+  smug: '得意',
+  wink: '眨眼',
 };
 
 export const EXPRESSION_QUIPS: Readonly<Record<PetExpressionId, string>> = {
@@ -32,6 +36,8 @@ export const EXPRESSION_QUIPS: Readonly<Record<PetExpressionId, string>> = {
   sleepy: '呼噜… 有点困了，稍微眯一小会儿…',
   surprised: '呜哇！吓了我一大跳！',
   dizzy: '天旋地转… 眼前全是小星星…',
+  smug: '嘿嘿，这波隐身技巧是不是天衣无缝~',
+  wink: '被你发现啦 ♪ 算你眼力厉害！',
 };
 
 export const DEFAULT_EXPRESSION_DURATIONS: Readonly<Record<PetExpressionId, number>> = {
@@ -43,6 +49,8 @@ export const DEFAULT_EXPRESSION_DURATIONS: Readonly<Record<PetExpressionId, numb
   sleepy: 3000,
   surprised: 1600,
   dizzy: 2600,
+  smug: 2200,
+  wink: 2000,
 };
 
 const EXPRESSION_SET = new Set<string>(EXPRESSION_IDS);
@@ -233,6 +241,26 @@ export function expressionTransform(sample: ExpressionSample): SpriteTransform {
         rotation: 0.092 * wobble,
       };
     }
+    case 'smug': {
+      const sway = Math.sin(sec * 4.2) * env;
+      return {
+        offsetX: 0.008 * sway,
+        offsetY: -0.008 * env,
+        scaleX: 1 + 0.012 * env,
+        scaleY: 1 + 0.014 * env,
+        rotation: 0.05 * sway,
+      };
+    }
+    case 'wink': {
+      const tilt = smoothstep(sample.elapsedMs / 180) * env;
+      return {
+        offsetX: 0.01 * tilt,
+        offsetY: -0.014 * tilt,
+        scaleX: 1 - 0.01 * tilt,
+        scaleY: 1 + 0.02 * tilt,
+        rotation: -0.068 * tilt + 0.016 * Math.sin(sec * 6) * env,
+      };
+    }
   }
 }
 
@@ -350,6 +378,7 @@ export function drawExpressionAccent(
   hasSpriteExpression: boolean,
   pivotX = 0.5,
   pivotY = 1,
+  accentSide: 'left' | 'right' = 'right',
 ): void {
   if (sample.alpha <= 0 || !canDrawAccent(ctx)) return;
   const w = bounds.width;
@@ -371,8 +400,10 @@ export function drawExpressionAccent(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // 右上角头侧标准锚点（避开头顶呆毛与耳饰）
-  const topRightX = w * 0.83;
+  // 根据边缘位置将头顶符号放在屏幕内侧，避免躲在右边缘时符号被画布裁切
+  const dir = accentSide === 'left' ? -1 : 1;
+  const topRightX = accentSide === 'left' ? w * 0.17 : w * 0.83;
+  const topLeftX = accentSide === 'left' ? w * 0.82 : w * 0.18;
   const topRightY = h * 0.16;
 
   switch (sample.id) {
@@ -383,7 +414,7 @@ export function drawExpressionAccent(
       if (typeof ctx.quadraticCurveTo === 'function') {
         const pulse = 0.85 + 0.15 * Math.sin(sec * 8);
         drawFourPointStar(ctx, topRightX, topRightY + Math.sin(sec * 5) * unit * 0.015, unit * 0.068 * pop * pulse, '#fff3ba', '#eab308');
-        drawSmallHeart(ctx, w * 0.18, h * 0.21 - Math.sin(sec * 4.2) * unit * 0.015, unit * 0.044 * pop, '#ff7aa2');
+        drawSmallHeart(ctx, topLeftX, h * 0.21 - Math.sin(sec * 4.2) * unit * 0.015, unit * 0.044 * pop, '#ff7aa2');
       }
       break;
     }
@@ -391,16 +422,16 @@ export function drawExpressionAccent(
       if (typeof ctx.quadraticCurveTo === 'function') {
         const p1 = 0.86 + 0.2 * Math.sin(sec * 10);
         const p2 = 0.86 + 0.2 * Math.cos(sec * 10);
-        drawFourPointStar(ctx, topRightX + unit * 0.02, topRightY, unit * 0.095 * pop * p1, '#fbd77e', '#d97706');
-        drawFourPointStar(ctx, w * 0.16, h * 0.19, unit * 0.062 * pop * p2, '#fff5cc', '#f59e0b');
-        drawFourPointStar(ctx, topRightX - unit * 0.07, topRightY + unit * 0.1, unit * 0.044 * pop * p2, '#90c8ff', '#3b82f6');
+        drawFourPointStar(ctx, topRightX + dir * unit * 0.02, topRightY, unit * 0.095 * pop * p1, '#fbd77e', '#d97706');
+        drawFourPointStar(ctx, topLeftX, h * 0.19, unit * 0.062 * pop * p2, '#fff5cc', '#f59e0b');
+        drawFourPointStar(ctx, topRightX - dir * unit * 0.07, topRightY + unit * 0.1, unit * 0.044 * pop * p2, '#90c8ff', '#3b82f6');
       }
       break;
     }
     case 'confused': {
-      const tilt = 0.12 + 0.1 * Math.sin(sec * 5.2);
+      const tilt = dir * (0.12 + 0.1 * Math.sin(sec * 5.2));
       ctx.save();
-      ctx.translate(topRightX + unit * 0.02, topRightY + unit * 0.01);
+      ctx.translate(topRightX + dir * unit * 0.02, topRightY + unit * 0.01);
       ctx.rotate(tilt);
       ctx.scale(pop, pop);
       drawHaloText(ctx, '?', 0, 0, unit * 0.21, '#2a3578');
@@ -428,7 +459,7 @@ export function drawExpressionAccent(
       );
       const drift = Math.sin(sec * 4.2) * unit * 0.018;
       drawSmallHeart(ctx, topRightX, topRightY + unit * 0.02 - Math.abs(drift), unit * 0.056 * pop, '#ff7ca8');
-      drawSmallHeart(ctx, topRightX - unit * 0.07, topRightY + unit * 0.1 - drift * 0.7, unit * 0.036 * pop, '#ffa3c1');
+      drawSmallHeart(ctx, topRightX - dir * unit * 0.07, topRightY + unit * 0.1 - drift * 0.7, unit * 0.036 * pop, '#ffa3c1');
       break;
     }
     case 'sleepy': {
@@ -436,7 +467,7 @@ export function drawExpressionAccent(
       const cycle2 = (sec * 0.65 + 0.5) % 1;
       const waves: ReadonlyArray<readonly [number, number, number]> = [
         [cycle1, 0.15, 0],
-        [cycle2, 0.105, -0.05],
+        [cycle2, 0.105, -0.05 * dir],
       ];
       for (const wave of waves) {
         const cycle = wave[0];
@@ -455,11 +486,47 @@ export function drawExpressionAccent(
     case 'surprised': {
       const bounce = 1 + 0.08 * Math.sin(sec * 14);
       ctx.save();
-      ctx.translate(topRightX + unit * 0.02, topRightY + unit * 0.01);
-      ctx.rotate(0.14);
+      ctx.translate(topRightX + dir * unit * 0.02, topRightY + unit * 0.01);
+      ctx.rotate(dir * 0.14);
       ctx.scale(pop * bounce, pop * bounce);
       drawHaloText(ctx, '!', 0, 0, unit * 0.22, '#ef4444');
       ctx.restore();
+      break;
+    }
+    case 'smug': {
+      if (typeof ctx.quadraticCurveTo === 'function') {
+        const pulse = 0.84 + 0.18 * Math.sin(sec * 7.5);
+        drawFourPointStar(
+          ctx,
+          topRightX,
+          topRightY + Math.sin(sec * 4.5) * unit * 0.012,
+          unit * 0.064 * pop * pulse,
+          '#d8f3ff',
+          '#38bdf8',
+        );
+        drawFourPointStar(
+          ctx,
+          topRightX - dir * unit * 0.08,
+          topRightY + unit * 0.09,
+          unit * 0.036 * pop,
+          '#fff3ba',
+          '#eab308',
+        );
+      }
+      break;
+    }
+    case 'wink': {
+      if (typeof ctx.quadraticCurveTo === 'function') {
+        const pulse = 0.86 + 0.16 * Math.sin(sec * 8.5);
+        drawFourPointStar(ctx, topRightX, topRightY, unit * 0.072 * pop * pulse, '#fff3ba', '#f59e0b');
+        drawSmallHeart(
+          ctx,
+          topRightX - dir * unit * 0.075,
+          topRightY + unit * 0.095 - Math.abs(Math.sin(sec * 4)) * unit * 0.014,
+          unit * 0.045 * pop,
+          '#ff7aa2',
+        );
+      }
       break;
     }
     case 'dizzy': {

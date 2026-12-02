@@ -1,60 +1,169 @@
-import { FrameCadence } from '../diagnostics/frame-cadence';
-import type { Animation, Atlas, EdgePeekState, FrameRect, IdleActionId, PetDragMoveEvent, PetExpressionId, PetManifest, PetPointerEvent, PetSoundCue } from '../types';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { isVrmClipId, SHARED_VRMA_CLIPS, type VrmClipId } from '../assets/animations';
 import type { PetHitZone } from '../components/pet-interactions';
-import { AnimationClock, type AnimationSample } from './clock';
+import { FrameCadence } from '../diagnostics/frame-cadence';
+import type {
+  EdgePeekState,
+  EdgeSide,
+  FrameRect,
+  IdleActionId,
+  PetDragMoveEvent,
+  PetExpressionId,
+  PetManifest,
+  PetPointerEvent,
+  PetSoundCue,
+  PoseCorrectiveConfig,
+} from '../types';
 import {
-  DRAG_PINCH_PIVOT_X, DRAG_PINCH_PIVOT_Y, DragLift, dragLiftExpression, dragLiftMaskBounds, dragLiftSpriteFrame, dragLiftTransform,
-  drawDragGroundShadow, drawDragHandBack, drawDragHandFront, drawDragMaskSilhouette,
+  DragLift,
+  dragLiftExpression,
+  drawDragHandFront,
+  type DragLiftPose,
 } from './drag-lift';
-import { EdgePeek, edgeMaskReference, edgeTransform } from './edge-peek';
+import { EdgePeek, type EdgePeekPhase, type EdgePeekPose } from './edge-peek';
 import { PetEffects, type InteractionEffect } from './effects';
 import {
-  drawExpressionAccent, expressionTransform, PetExpressionController,
-  type ExpressionOptions, type ExpressionSample,
+  drawExpressionAccent,
+  PetExpressionController,
+  type ExpressionOptions,
+  type ExpressionSample,
 } from './expressions';
-import { PoseMasks, type AlphaMask } from './hit-mask';
-import { composeTransforms, IDENTITY_TRANSFORM, IDLE_ACTIONS, IdleChoreographer, isIdentityTransform, type SpriteTransform } from './idle-actions';
-import { lookDirection, MouseReaction } from './mouse-reaction';
-import { WorkChoreographer } from './work-action';
+import type { AlphaMask } from './hit-mask';
 import {
-  canDrawWorkScene, clipWorkStage, drawWorkBackdrop, drawWorkForeground, drawWorkLight,
-  WORK_HEIGHT, WORK_WIDTH, workScene, workSpriteBounds, type WorkScene,
-} from './work-scene';
+  IDENTITY_TRANSFORM,
+  IDLE_ACTIONS,
+  IdleChoreographer,
+  type SpriteTransform,
+} from './idle-actions';
+import { MouseReaction } from './mouse-reaction';
+import { HitMask3D, type ProjectedSkeletonAnchors } from './vrm/hit-mask-3d';
+import { VrmAnimator, type VrmPoseCommand } from './vrm/vrm-animator';
+import { loadVrmAsset, type LoadedVrmAsset } from './vrm/vrm-loader';
+import { WorkScene3D } from './vrm/work-scene-3d';
+import { WorkChoreographer, type WorkFrame } from './work-action';
+
+export interface AnimationSample {
+  clipId: VrmClipId;
+  frameIndex: number;
+  finished: boolean;
+}
 
 const CLICK_HANDOFF_MS = 1250;
-const IDLE_HANDOFF_MS = 150;
+const BASE_CAMERA_DISTANCE = 6.1;
+const BASE_CAMERA_Y = 1.38;
+const ALL_AVAILABLE_STATES: ReadonlySet<string> = new Set([
+  'idle',
+  'running-right',
+  'running-left',
+  'running',
+  'waving',
+  'jumping',
+  'failed',
+  'waiting',
+  'review',
+  'stretch',
+  'sit-enter',
+  'sit-idle',
+  'sit-doze',
+  'sit-exit',
+  'sleep-curl',
+]);
 
 interface RendererOptions {
   onPose?: (mask: AlphaMask, frame: FrameRect) => void;
-  resolveAtlasUrl: (atlas: Atlas) => string;
+  resolveModelUrl?: (manifest: PetManifest) => string;
   viewport?: (width: number, height: number) => FrameRect;
   staticFrame?: boolean;
   onDraw?: (timestamp: number, state: string, sample: AnimationSample) => void;
   onAnimationEnd?: (state: string, timestamp: number) => void;
   onIdleActionStart?: (actionId: IdleActionId, timestamp: number) => void;
+  onEdgeRecoil?: (side: EdgeSide, timestamp: number) => void;
+  loadAsset?: (
+    manifest: PetManifest,
+    modelUrl: string,
+    overrideUrls?: Record<string, string>,
+  ) => Promise<LoadedVrmAsset>;
+}
+
+interface WebGlRig {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  envTarget?: THREE.WebGLRenderTarget;
+  camera: THREE.PerspectiveCamera;
+  workScene: WorkScene3D;
+  shadowMesh: THREE.Mesh;
+  hitMask: HitMask3D;
+  contextLost: boolean;
+  onLost: (event: Event) => void;
+  onRestored: () => void;
 }
 
 interface Mount {
   canvas: HTMLCanvasElement;
-  context: CanvasRenderingContext2D;
+  fxCanvas?: HTMLCanvasElement;
+  fxContext?: CanvasRenderingContext2D | null;
   manifest: PetManifest;
+  modelUrl: string;
+  overrideUrls?: Record<string, string>;
   ready: Promise<void>;
-  masks: PoseMasks;
-  edgeMasks: PoseMasks;
-  dragMasks: PoseMasks;
-  edgeMaskActive?: boolean;
-  dragMaskActive?: boolean;
-  workSceneDrawn?: boolean;
-  workSpriteLayer?: CanvasRenderingContext2D;
+  loaded: boolean;
+  rig?: WebGlRig;
+  asset?: LoadedVrmAsset;
+  animator?: VrmAnimator;
+  anchors?: ProjectedSkeletonAnchors;
   poseMask?: AlphaMask;
-  animationStates: ReadonlySet<string>;
-  fallbackIdle?: Animation;
-  image?: HTMLImageElement;
+  lastMaskSignature?: string;
+}
+
+function createGroundShadowMesh(): THREE.Mesh {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(54, 72, 118, 0.34)');
+    grad.addColorStop(0.65, 'rgba(54, 72, 118, 0.14)');
+    grad.addColorStop(1, 'rgba(54, 72, 118, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.36), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(0, 0.002, 0);
+  mesh.name = 'pet-ground-shadow';
+  return mesh;
+}
+
+function canUseWebGl(canvas: HTMLCanvasElement): boolean {
+  if (typeof WebGL2RenderingContext === 'undefined' && typeof WebGLRenderingContext === 'undefined') {
+    return false;
+  }
+  try {
+    // 使用临时离屏画布探测 WebGL 能力，避免提前锁定主画布的上下文属性（alpha/powerPreference 等）
+    const probe = canvas.ownerDocument?.createElement('canvas');
+    if (!probe || typeof probe.getContext !== 'function') {
+      return false;
+    }
+    const gl = probe.getContext('webgl2') ?? probe.getContext('webgl');
+    if (!gl) return false;
+    (gl as WebGLRenderingContext | WebGL2RenderingContext)
+      .getExtension('WEBGL_lose_context')
+      ?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export class PetRenderer {
-  private readonly clock = new AnimationClock();
-  private readonly atlases = new Map<string, Promise<HTMLImageElement>>();
   private readonly effects = new PetEffects();
   private readonly idleEffects = new PetEffects();
   private readonly idleChoreographer = new IdleChoreographer();
@@ -65,90 +174,258 @@ export class PetRenderer {
   private readonly edgePeek = new EdgePeek();
   private readonly dragLift = new DragLift();
   private readonly expressions = new PetExpressionController();
+
   private idleExpressionId?: PetExpressionId;
   private idleExpressionStartedAt = 0;
-  private edgeAnchorX = 0.5;
   private edgePointer?: PetPointerEvent;
   private mouseReactionEnabled = true;
   private pendingPointerClick?: { x: number; y: number; time: number };
-  private idleTransform: SpriteTransform = IDENTITY_TRANSFORM;
-  private mouseHandoff?: { time: number; from: SpriteTransform };
   private idleChoreographyEnabled = true;
   private explicitIdleAction = false;
   private lastAutoIdleAction?: IdleActionId;
-  private idleSpriteState?: string;
-  private idleSpriteStartedAt = 0;
+  private lastPointerDx = 0;
+  private lastPointerDy = 0;
+  private lastPointerAt = -Infinity;
+  private dragInertiaX = 0;
+  private dragInertiaY = 0;
+  private edgeInertiaX = 0;
+  private lastEdgePosX?: number;
+  private lastEdgePhase?: EdgePeekPhase;
+
   private mounted?: Mount;
   private visible = false;
-  private drawing = false;
   private state = 'idle';
   private animationStartedAt = 0;
   private animationEnded = false;
+  private lastTickAt?: number;
+  private forceClipRestart = false;
+  private forceMaskRefresh = true;
   private frame?: number;
   private fps: 30 | 60 = 30;
   private cadence = new FrameCadence();
 
-  constructor(private readonly options: RendererOptions) {}
+  constructor(private readonly options: RendererOptions = {}) {}
 
-  mount(canvas: HTMLCanvasElement, manifest: PetManifest, atlasUrl?: string): Promise<void> {
-    if (this.mounted?.canvas === canvas && this.mounted.manifest === manifest) {
+  mount(
+    canvas: HTMLCanvasElement,
+    manifest: PetManifest,
+    modelUrl?: string,
+    overrideUrls?: Record<string, string>,
+    poseCorrectives?: PoseCorrectiveConfig,
+  ): Promise<void> {
+    const resolvedUrl = modelUrl ?? this.options.resolveModelUrl?.(manifest) ?? manifest.model.path;
+    if (
+      this.mounted?.canvas === canvas &&
+      this.mounted.manifest.id === manifest.id &&
+      this.mounted.modelUrl === resolvedUrl
+    ) {
       return this.mounted.ready;
     }
 
-    const context = canvas.getContext('2d');
-    if (!context) return Promise.reject(new Error('无法创建桌宠 Canvas 绘图上下文'));
     this.cancelFrame();
-    this.clearWorkScene();
+    this.teardownAsset(this.mounted);
     this.resetWorkAction();
     this.resetIdleChoreography();
     this.resetPointer();
     this.dragLift.reset();
     this.expressions.clear();
 
-    const animationStates = new Set(Object.keys(manifest.animations));
-    const firstState = animationStates.values().next().value!;
-    const firstAnimation = manifest.animations[firstState];
-    // 导入清单可以没有 idle。沿用首个可用动作，并让单次动作保持末帧作为待机姿势。
-    const fallbackIdle = !this.options.staticFrame && !animationStates.has('idle')
-      ? { ...firstAnimation, loopStart: firstAnimation.loopStart ?? firstAnimation.frames.length - 1 }
-      : undefined;
-    if (!animationStates.has(this.state) && (this.state !== 'running' || this.options.staticFrame)) {
-      this.state = animationStates.has('idle') || fallbackIdle ? 'idle' : firstState;
+    const existingRig = this.mounted?.canvas === canvas ? this.mounted.rig : undefined;
+    if (this.mounted && this.mounted.canvas !== canvas) {
+      this.disposeRig(this.mounted.rig);
+    }
+
+    const fxEl = canvas.ownerDocument?.getElementById('pet-fx');
+    const fxCanvas = fxEl && 'getContext' in fxEl ? (fxEl as HTMLCanvasElement) : undefined;
+    const fxContext = fxCanvas?.getContext('2d') ?? undefined;
+
+    if (!this.hasAnimation(this.state)) {
+      this.state = 'idle';
     }
     this.animationStartedAt = performance.now();
     this.animationEnded = false;
+    this.lastTickAt = undefined;
+    this.forceClipRestart = true;
+    this.forceMaskRefresh = true;
     this.cadence = new FrameCadence(this.fps);
-    const ready = this.atlas(atlasUrl ?? this.options.resolveAtlasUrl(manifest.atlas)).then((image) => {
+
+    const mount: Mount = {
+      canvas,
+      fxCanvas,
+      fxContext,
+      manifest,
+      modelUrl: resolvedUrl,
+      overrideUrls,
+      ready: Promise.resolve(),
+      loaded: false,
+      rig: existingRig,
+    };
+
+    this.mounted = mount;
+    this.syncCanvasDimensions(mount, canvas.width || 240, canvas.height || 440);
+
+    const loadFn = this.options.loadAsset ?? loadVrmAsset;
+    const use3D = Boolean(existingRig) || canUseWebGl(canvas);
+    mount.ready = (async () => {
+      if (use3D) {
+        if (!mount.rig) {
+          mount.rig = this.createWebGlRig(canvas, manifest);
+        } else {
+          this.syncCamera(mount.rig, manifest, canvas.width, canvas.height);
+        }
+        const asset = await loadFn(manifest, resolvedUrl, overrideUrls);
+        if (this.mounted !== mount) {
+          asset.dispose();
+          return;
+        }
+        mount.asset = asset;
+        mount.rig.scene.add(asset.root);
+        mount.animator = new VrmAnimator(asset, manifest, mount.rig.scene, poseCorrectives);
+        mount.animator.playClip(this.resolveStateClip(this.state), true);
+      } else if (this.options.loadAsset) {
+        const asset = await loadFn(manifest, resolvedUrl, overrideUrls);
+        if (this.mounted !== mount) {
+          asset.dispose();
+          return;
+        }
+        mount.asset = asset;
+      }
       if (this.mounted !== mount) return;
-      mount.image = image;
+      mount.loaded = true;
+      this.forceMaskRefresh = true;
       this.scheduleFrame();
-    }).catch((error: unknown) => {
-      if (this.mounted !== mount) return;
-      this.mounted = undefined;
+    })().catch((error: unknown) => {
+      if (this.mounted === mount) this.mounted = undefined;
       throw error;
     });
-    const mount: Mount = {
-      canvas, context, manifest, ready,
-      masks: new PoseMasks(), edgeMasks: new PoseMasks(192), dragMasks: new PoseMasks(8),
-      animationStates, fallbackIdle,
+
+    return mount.ready;
+  }
+
+  private createWebGlRig(canvas: HTMLCanvasElement, manifest: PetManifest): WebGlRig {
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      alpha: true,
+      antialias: true,
+      powerPreference: 'low-power',
+      preserveDrawingBuffer: false,
+    });
+    renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.setPixelRatio(1);
+
+    const scene = new THREE.Scene();
+
+    // 柔和棚拍 IBL 环境贴图，让 PBR/ORM 材质在保持二次元柔和观感的同时呈现自然高光与织物细节
+    let envTarget: THREE.WebGLRenderTarget | undefined;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const room = new RoomEnvironment();
+      envTarget = pmrem.fromScene(room, 0.04);
+      scene.environment = envTarget.texture;
+      scene.environmentIntensity = 0.72;
+      room.dispose();
+      pmrem.dispose();
+    } catch {
+      // 极简 WebGL 环境降级为纯三点光照明
+    }
+
+    // 二次元柔和均衡光：高亮度半球漫射 + 正面暖白主光 + 侧后淡蓝轮廓光
+    const hemi = new THREE.HemisphereLight(0xf8fbff, 0xa8b8dc, 1.35);
+    scene.add(hemi);
+
+    const key = new THREE.DirectionalLight(0xffffff, 1.25);
+    key.position.set(1.5, 2.3, 2.6);
+    scene.add(key);
+
+    const rim = new THREE.DirectionalLight(0xc2dcff, 0.75);
+    rim.position.set(-1.7, 1.6, -1.9);
+    scene.add(rim);
+
+    const workScene = new WorkScene3D();
+    scene.add(workScene.group);
+
+    const shadowMesh = createGroundShadowMesh();
+    scene.add(shadowMesh);
+
+    const camera = new THREE.PerspectiveCamera(manifest.model.cameraFov || 26, 240 / 440, 0.1, 30);
+    const hitMask = new HitMask3D();
+
+    const rig: WebGlRig = {
+      renderer,
+      scene,
+      envTarget,
+      camera,
+      workScene,
+      shadowMesh,
+      hitMask,
+      contextLost: false,
+      onLost: (event: Event) => {
+        event.preventDefault();
+        rig.contextLost = true;
+      },
+      onRestored: () => {
+        rig.contextLost = false;
+        this.forceMaskRefresh = true;
+        this.scheduleFrame();
+      },
     };
-    this.mounted = mount;
-    return ready;
+    canvas.addEventListener('webglcontextlost', rig.onLost);
+    canvas.addEventListener('webglcontextrestored', rig.onRestored);
+    this.syncCamera(rig, manifest, canvas.width || 240, canvas.height || 440);
+    return rig;
+  }
+
+  private syncCamera(rig: WebGlRig, manifest: PetManifest, width: number, height: number): void {
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    rig.renderer.setSize(w, h, false);
+    const fov = manifest.model.cameraFov || 26;
+    const distScale = (manifest.model.cameraDistance || 2.45) / 2.45;
+    const distance = BASE_CAMERA_DISTANCE * distScale;
+    const targetY = BASE_CAMERA_Y + ((manifest.model.cameraTargetY || 0.52) - 0.52) * 0.6;
+    rig.camera.fov = fov;
+    rig.camera.aspect = w / h;
+    rig.camera.position.set(0, targetY, distance);
+    rig.camera.lookAt(0, targetY - 0.12, 0);
+    rig.camera.updateProjectionMatrix();
+  }
+
+  private syncCanvasDimensions(mount: Mount, width: number, height: number): void {
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    if (mount.canvas.width !== w) mount.canvas.width = w;
+    if (mount.canvas.height !== h) mount.canvas.height = h;
+    if (mount.fxCanvas) {
+      if (mount.fxCanvas.width !== w) mount.fxCanvas.width = w;
+      if (mount.fxCanvas.height !== h) mount.fxCanvas.height = h;
+    }
+    if (mount.rig) {
+      this.syncCamera(mount.rig, mount.manifest, w, h);
+    }
   }
 
   resize(width: number, height: number): void {
     const mount = this.mounted;
     if (!mount) return;
-    const canvas = mount.canvas;
-    if (width === canvas.width && height === canvas.height) return;
-    canvas.width = width;
-    canvas.height = height;
+    if (width === mount.canvas.width && height === mount.canvas.height) return;
+    this.syncCanvasDimensions(mount, width, height);
     mount.poseMask = undefined;
+    mount.rig?.hitMask.reset();
+    this.forceMaskRefresh = true;
     this.scheduleFrame();
   }
 
   hasAnimation(state: string): boolean {
-    return this.stateAnimation(this.mounted, state) !== undefined;
+    return isVrmClipId(state);
+  }
+
+  hitZoneAt(x: number, y: number): PetHitZone | undefined {
+    const mount = this.mounted;
+    if (!mount?.rig || !mount.anchors) return undefined;
+    return mount.rig.hitMask.classifyZone(x, y, mount.anchors);
   }
 
   setExpression(expression: PetExpressionId, nowMs = performance.now(), options?: ExpressionOptions): boolean {
@@ -171,7 +448,6 @@ export class PetRenderer {
       return;
     }
     const active = this.idleChoreographer.activeAction;
-    // 自主活动携带的同类粒子按待机编排的时点发射，避免与兼容载荷重复。
     if (active && !IDLE_ACTIONS[active].pulses.some((pulse) => pulse.effect.kind === effect.kind)) {
       this.idleEffects.trigger({ ...effect, bounce: 0 }, nowMs);
     }
@@ -190,23 +466,35 @@ export class PetRenderer {
     this.dragLift.setDragging(lifting, nowMs);
     if (previousSide !== state.side || (!wasLifting && lifting)) {
       this.edgePointer = undefined;
+      this.lastEdgePosX = undefined;
+      this.lastEdgePhase = undefined;
+      this.edgeInertiaX = 0;
       this.resetWorkAction();
       this.resetPointer();
       this.interruptIdleAction(nowMs);
+      this.forceMaskRefresh = true;
     }
   }
 
   handleDragMove(event: PetDragMoveEvent, nowMs = performance.now()): void {
     if (this.options.staticFrame || !this.visible || this.edgePeek.side !== null) return;
     this.dragLift.pushMotion(event.dx, event.dy, nowMs);
+    this.dragInertiaX = Math.max(-2.5, Math.min(2.5, this.dragInertiaX + event.dx * 0.04));
+    this.dragInertiaY = Math.max(-2.5, Math.min(2.5, this.dragInertiaY + event.dy * 0.04));
   }
 
   setEdgePeekUrgent(urgent: boolean, nowMs = performance.now()): void {
     this.edgePeek.setUrgent(urgent, nowMs);
   }
 
+  triggerEdgePeekCaught(nowMs = performance.now()): 'startle' | 'surrender' {
+    const stage = this.edgePeek.triggerCaught(nowMs);
+    this.forceMaskRefresh = true;
+    return stage;
+  }
+
   triggerEdgePeekStartle(nowMs = performance.now()): void {
-    this.edgePeek.startle(nowMs);
+    this.triggerEdgePeekCaught(nowMs);
   }
 
   setMouseReactionEnabled(enabled: boolean, keepClick = false): void {
@@ -218,18 +506,40 @@ export class PetRenderer {
   }
 
   handlePointer(event: PetPointerEvent, zone: PetHitZone | undefined, nowMs = performance.now()): PetSoundCue | undefined {
+    this.lastPointerDx = event.dx;
+    this.lastPointerDy = event.dy;
+    this.lastPointerAt = nowMs;
+
     if (this.edgePeek.side && this.visible && !this.options.staticFrame) {
-      const adjusted = this.edgePointerPosition(event);
-      const curious = !event.hoveringBubble && !event.pressed &&
-        (event.hoveringPet || Math.hypot(adjusted.dx, adjusted.dy) <= 30);
-      this.edgePeek.setHovered(curious, nowMs);
-      this.edgePointer = curious ? event : undefined;
-      this.mouseReaction.handlePointer(adjusted, undefined, nowMs);
+      const side = this.edgePeek.side;
+      const reaction = this.edgePeek.handlePointer(event, nowMs);
+      const trackPointer =
+        !event.hoveringBubble &&
+        !event.pressed &&
+        (event.hoveringPet || Math.hypot(event.dx, event.dy) <= 180);
+      this.edgePointer = trackPointer ? event : undefined;
+      this.mouseReaction.handlePointer(event, undefined, nowMs);
+      if (reaction.recoiled) {
+        this.forceMaskRefresh = true;
+        this.effects.trigger(
+          {
+            x: side === 'left' ? 0.16 : 0.84,
+            y: 0.66,
+            kind: 'sweat',
+            bounce: 0,
+            count: 1,
+          },
+          nowMs,
+        );
+        this.options.onEdgeRecoil?.(side, nowMs);
+        return 'dodge';
+      }
       return undefined;
     }
     if (this.edgePeek.isActive(nowMs) || this.dragLift.isActive(nowMs)) return undefined;
     if (!this.canReactToMouse()) return undefined;
-    const feedback = this.mouseReaction.handlePointer(event, zone, nowMs, this.mounted?.poseMask);
+    const resolvedZone = zone ?? (event.hoveringPet ? this.hitZoneAt(event.x, event.y) : undefined);
+    const feedback = this.mouseReaction.handlePointer(event, resolvedZone, nowMs, this.mounted?.poseMask);
     if (feedback?.effect) this.mouseEffects.trigger(feedback.effect, nowMs);
     if (feedback?.expression) {
       this.expressions.trigger(feedback.expression, nowMs, {
@@ -252,9 +562,9 @@ export class PetRenderer {
     ) return false;
     this.resetPointer();
     this.idleEffects.clear();
-    this.idleSpriteState = undefined;
     this.explicitIdleAction = true;
     this.idleChoreographer.triggerAction(actionId, nowMs, { durationMs });
+    this.forceMaskRefresh = true;
     return true;
   }
 
@@ -282,9 +592,9 @@ export class PetRenderer {
     this.startWorkAction(nowMs);
     this.animationStartedAt = nowMs;
     this.animationEnded = false;
-    if (state !== 'running' && this.mounted?.workSceneDrawn && !this.drawing) {
-      this.tick(nowMs, true);
-    } else if (this.options.staticFrame) {
+    this.forceClipRestart = restart;
+    this.forceMaskRefresh = true;
+    if (this.options.staticFrame) {
       this.scheduleFrame();
     }
     return true;
@@ -296,7 +606,6 @@ export class PetRenderer {
     if (!visible) {
       this.cancelFrame();
       this.effects.clear();
-      this.clearWorkScene();
       this.resetWorkAction();
       this.resetIdleChoreography();
       this.resetPointer();
@@ -304,10 +613,13 @@ export class PetRenderer {
       this.edgePeek.setHovered(false, nowMs);
       this.dragLift.reset();
       this.expressions.clear();
+      this.clearFxLayer();
       return;
     }
     this.animationStartedAt = nowMs;
     this.animationEnded = false;
+    this.lastTickAt = nowMs;
+    this.forceMaskRefresh = true;
     this.cadence = new FrameCadence(this.fps);
     this.startWorkAction(nowMs);
     this.scheduleFrame();
@@ -322,24 +634,60 @@ export class PetRenderer {
   dispose(): void {
     this.cancelFrame();
     this.effects.clear();
-    this.clearWorkScene();
     this.resetWorkAction();
     this.resetIdleChoreography();
     this.resetPointer();
     this.mouseReaction.reset();
     this.dragLift.reset();
     this.expressions.clear();
+    this.clearFxLayer();
+    this.teardownAsset(this.mounted);
+    this.disposeRig(this.mounted?.rig);
     this.mounted = undefined;
     this.visible = false;
     this.state = 'idle';
     this.animationEnded = false;
-    this.atlases.clear();
+  }
+
+  private teardownAsset(mount: Mount | undefined): void {
+    if (!mount) return;
+    if (mount.animator && mount.rig) {
+      mount.animator.dispose(mount.rig.scene);
+    }
+    if (mount.asset) {
+      mount.rig?.scene.remove(mount.asset.root);
+      mount.asset.dispose();
+    }
+    mount.animator = undefined;
+    mount.asset = undefined;
+    mount.loaded = false;
+  }
+
+  private disposeRig(rig: WebGlRig | undefined): void {
+    if (!rig) return;
+    const canvas = rig.renderer.domElement;
+    canvas.removeEventListener('webglcontextlost', rig.onLost);
+    canvas.removeEventListener('webglcontextrestored', rig.onRestored);
+    rig.workScene.dispose();
+    rig.hitMask.dispose();
+    rig.envTarget?.dispose();
+    rig.shadowMesh.geometry.dispose();
+    const shadowMat = rig.shadowMesh.material as THREE.MeshBasicMaterial;
+    shadowMat.map?.dispose();
+    shadowMat.dispose();
+    rig.renderer.dispose();
+  }
+
+  private clearFxLayer(): void {
+    const mount = this.mounted;
+    if (mount?.fxContext && mount.fxCanvas) {
+      mount.fxContext.clearRect(0, 0, mount.fxCanvas.width, mount.fxCanvas.height);
+    }
   }
 
   private clearIdlePlayback(): void {
     this.explicitIdleAction = false;
     this.lastAutoIdleAction = undefined;
-    this.idleSpriteState = undefined;
     this.idleExpressionId = undefined;
     this.idleEffects.clear();
   }
@@ -350,8 +698,14 @@ export class PetRenderer {
   }
 
   private startWorkAction(nowMs: number): void {
-    if (this.state === 'running' && this.visible && this.mounted?.image &&
-      !this.options.staticFrame && !this.edgePeek.isActive(nowMs) && !this.dragLift.isActive(nowMs)) {
+    if (
+      this.state === 'running' &&
+      this.visible &&
+      this.mounted?.loaded &&
+      !this.options.staticFrame &&
+      !this.edgePeek.isActive(nowMs) &&
+      !this.dragLift.isActive(nowMs)
+    ) {
       this.workChoreographer.start(nowMs);
     }
   }
@@ -361,35 +715,26 @@ export class PetRenderer {
     this.workEffects.clear();
   }
 
-  private clearWorkScene(): void {
-    const mount = this.mounted;
-    if (!mount?.workSceneDrawn) return;
-    mount.context.clearRect(0, 0, mount.canvas.width, mount.canvas.height);
-    mount.workSceneDrawn = false;
-    mount.poseMask = undefined;
-    mount.masks.resetDelivery();
-  }
-
   private canReactToMouse(): boolean {
-    return !this.options.staticFrame && this.visible && this.mounted?.image !== undefined &&
-      this.state === 'idle' && this.mouseReactionEnabled && !this.explicitIdleAction && !this.dragLift.isDragging;
+    return (
+      !this.options.staticFrame &&
+      this.visible &&
+      Boolean(this.mounted?.loaded) &&
+      this.state === 'idle' &&
+      this.mouseReactionEnabled &&
+      !this.explicitIdleAction &&
+      !this.dragLift.isDragging
+    );
   }
 
   private clearMouseReaction(): void {
     this.mouseReaction.clear();
     this.mouseEffects.clear();
-    this.mouseHandoff = undefined;
-    this.idleTransform = IDENTITY_TRANSFORM;
   }
 
   private resetPointer(): void {
     this.clearMouseReaction();
     this.pendingPointerClick = undefined;
-  }
-
-  private edgePointerPosition(event: PetPointerEvent): PetPointerEvent {
-    const width = this.mounted?.canvas.clientWidth || this.mounted?.canvas.width || 0;
-    return { ...event, dx: event.dx - (this.edgeAnchorX - 0.5) * width };
   }
 
   private applyPendingClick(canvas: HTMLCanvasElement, timestamp: number): void {
@@ -407,74 +752,35 @@ export class PetRenderer {
     );
   }
 
-  private blendMousePose(transform: SpriteTransform, timestamp: number): SpriteTransform {
-    if (!this.mouseHandoff) {
-      this.mouseHandoff = { time: timestamp, from: this.idleTransform };
-      this.idleChoreographer.interrupt();
-      this.clearIdlePlayback();
-      this.idleTransform = IDENTITY_TRANSFORM;
+  private resolveStateClip(state: string): VrmClipId {
+    return isVrmClipId(state) ? state : 'idle';
+  }
+
+  private resolveWorkClip(work: WorkFrame): VrmClipId {
+    switch (work.phase) {
+      case 'sprint':
+        return 'work-sprint';
+      case 'thinking':
+        return 'work-think';
+      case 'confirm':
+        return 'work-confirm';
+      default:
+        return 'work-typing';
     }
-    const remaining = Math.max(0, 1 - (timestamp - this.mouseHandoff.time) / IDLE_HANDOFF_MS) ** 2;
-    if (remaining === 0) return transform;
-    const from = this.mouseHandoff.from;
-    return composeTransforms(transform, {
-      offsetX: from.offsetX * remaining,
-      offsetY: from.offsetY * remaining,
-      rotation: from.rotation * remaining,
-      scaleX: 1 + (from.scaleX - 1) * remaining,
-      scaleY: 1 + (from.scaleY - 1) * remaining,
-    });
   }
 
-  private sampleIdleSprite(mount: Mount, sample: AnimationSample, timestamp: number, spriteState?: string, lookIndex?: number): AnimationSample {
-    const look = lookIndex === undefined ? undefined : mount.manifest.lookDirections?.[lookIndex];
-    if (look && lookIndex !== undefined) {
-      this.idleSpriteState = undefined;
-      return { rect: look, frameIndex: lookIndex, finished: false };
+  private resolveEdgeClip(pose: EdgePeekPose): VrmClipId {
+    const side = pose.dock < 0 ? 'left' : 'right';
+    switch (pose.clipKind) {
+      case 'hide':
+        return side === 'left' ? 'edge-hide-left' : 'edge-hide-right';
+      case 'recoil':
+        return side === 'left' ? 'edge-recoil-left' : 'edge-recoil-right';
+      case 'caught':
+        return side === 'left' ? 'edge-caught-left' : 'edge-caught-right';
+      default:
+        return side === 'left' ? 'edge-peek-left' : 'edge-peek-right';
     }
-    if (spriteState !== this.idleSpriteState) {
-      this.idleSpriteState = spriteState;
-      this.idleSpriteStartedAt = timestamp;
-    }
-    const animation = spriteState && this.animation(mount.manifest, spriteState);
-    return animation ? this.clock.sample(animation, timestamp - this.idleSpriteStartedAt) : sample;
-  }
-
-  private expressionRect(manifest: PetManifest | undefined, expression: PetExpressionId | undefined): FrameRect | undefined {
-    if (!manifest?.expressions || !expression) return undefined;
-    return Object.prototype.hasOwnProperty.call(manifest.expressions, expression)
-      ? manifest.expressions[expression]
-      : undefined;
-  }
-
-  private animation(manifest: PetManifest | undefined, state: string): Animation | undefined {
-    return manifest && Object.prototype.hasOwnProperty.call(manifest.animations, state) ? manifest.animations[state] : undefined;
-  }
-
-  private stateAnimation(mount: Mount | undefined, state: string): Animation | undefined {
-    const animation = this.animation(mount?.manifest, state);
-    if (animation || !mount) return animation;
-    if (state === 'idle') return mount.fallbackIdle;
-    // 导入包没有 running 素材时，仍可用普通精灵播放程序化工作动作。
-    if (state === 'running' && !this.options.staticFrame) {
-      return this.animation(mount.manifest, 'idle') ?? mount.fallbackIdle;
-    }
-    return undefined;
-  }
-
-  private atlas(url: string): Promise<HTMLImageElement> {
-    const cached = this.atlases.get(url);
-    if (cached) return cached;
-    const image = new Image();
-    image.src = url;
-    const decoded = image.decode().then(() => image).catch((error: unknown) => {
-      if (this.atlases.get(url) === decoded) this.atlases.delete(url);
-      throw error;
-    });
-    // 私有图集的 data URL 可能较大。缓存仅保留当前和上一个图集。
-    if (this.atlases.size >= 2) this.atlases.delete(this.atlases.keys().next().value!);
-    this.atlases.set(url, decoded);
-    return decoded;
   }
 
   private cancelFrame(): void {
@@ -483,7 +789,7 @@ export class PetRenderer {
   }
 
   private scheduleFrame(): void {
-    if (!this.visible || !this.mounted?.image || this.frame !== undefined) return;
+    if (!this.visible || !this.mounted?.loaded || this.frame !== undefined) return;
     const frame = requestAnimationFrame((timestamp) => {
       if (this.frame !== frame) return;
       this.frame = undefined;
@@ -494,57 +800,114 @@ export class PetRenderer {
 
   private tick(timestamp: number, force = false): void {
     const mount = this.mounted;
-    if (!this.visible || !mount?.image) return;
+    if (!this.visible || !mount?.loaded) return;
 
     const staticFrame = this.options.staticFrame;
     if (force || staticFrame || this.cadence.shouldDraw(timestamp)) {
-      this.drawing = true;
-      try {
-        this.drawFrame(mount, timestamp, staticFrame);
-      } finally {
-        this.drawing = false;
-      }
+      this.drawFrame(mount, timestamp, staticFrame);
     }
     if (!staticFrame) this.scheduleFrame();
   }
 
   private drawFrame(mount: Mount, timestamp: number, staticFrame?: boolean): void {
+    const dtSec = this.lastTickAt === undefined ? 1 / 30 : Math.max(0, Math.min(0.05, (timestamp - this.lastTickAt) / 1000));
+    this.lastTickAt = timestamp;
+
+    // 衰减拖拽惯性
+    const decay = Math.exp(-8 * dtSec);
+    this.dragInertiaX *= decay;
+    this.dragInertiaY *= decay;
+
     let state = this.state;
-    let sample = this.clock.sample(
-      this.stateAnimation(mount, state)!,
-      staticFrame ? 0 : timestamp - this.animationStartedAt,
-    );
-    if (!staticFrame && sample.finished && !this.animationEnded && (state !== 'running' || mount.animationStates.has(state))) {
+    const baseClip = this.resolveStateClip(state);
+    const clipSpec = SHARED_VRMA_CLIPS[baseClip];
+    const elapsedMs = staticFrame ? 0 : Math.max(0, timestamp - this.animationStartedAt);
+    const finishedOnce = !staticFrame && !clipSpec.loop && elapsedMs >= clipSpec.durationMs;
+
+    if (finishedOnce && !this.animationEnded && state !== 'running') {
       this.animationEnded = true;
       this.options.onAnimationEnd?.(state, timestamp);
-      if (!this.visible || this.mounted !== mount || !mount.image) return;
+      if (!this.visible || this.mounted !== mount || !mount.loaded) return;
       if (this.state !== state) {
         state = this.state;
-        sample = this.clock.sample(
-          this.stateAnimation(mount, state)!,
-          timestamp - this.animationStartedAt,
-        );
       }
     }
-    let transform = IDENTITY_TRANSFORM;
+
     const edge = staticFrame ? undefined : this.edgePeek.sample(timestamp);
     const drag = staticFrame || edge ? undefined : this.dragLift.sample(timestamp);
-    const hasLookDirections = mount.manifest.lookDirections?.length === 16;
     const explicitExpression = staticFrame ? undefined : this.expressions.sample(timestamp);
-    const work = !staticFrame && !edge && !drag && state === 'running'
-      ? this.workChoreographer.update(timestamp, { hasLookDirections, availableStates: mount.animationStates })
-      : undefined;
+    const work =
+      !staticFrame && !edge && !drag && state === 'running'
+        ? this.workChoreographer.update(timestamp, {
+            hasLookDirections: true,
+            availableStates: ALL_AVAILABLE_STATES,
+          })
+        : undefined;
+
     let activeExpression: ExpressionSample | undefined;
-    let usedExpressionSprite = false;
     let mouse;
+    let targetClip: VrmClipId = this.resolveStateClip(state);
+    const position = { x: 0, y: 0, z: 0 };
+    const rotation = { x: 0, y: 0, z: 0 };
+    let collarPivotAngle = 0;
+    let lookX = 0;
+    let lookY = 0;
+    let lookActive = false;
+    let scaleX = 1;
+    let scaleY = 1;
+
     if (edge) {
-      if (hasLookDirections && state === 'idle') {
-        const aim = this.edgePointer && this.edgePointerPosition(this.edgePointer);
-        const pointerLook = aim && edge.phase !== 'preview'
-          ? lookDirection(aim.dx, aim.dy, this.mouseReaction.sample(timestamp, true).lookDirectionIndex)
-          : undefined;
-        sample = this.sampleIdleSprite(mount, sample, timestamp, undefined, pointerLook ?? edge.lookDirectionIndex);
+      targetClip = this.resolveEdgeClip(edge);
+      // 把屏幕边框当成一堵墙：深藏时藏住躯干，仅留扒边小手与呆毛；探头时再按阶段露出
+      position.x = edge.dock * (0.93 - 0.37 * edge.exposure);
+      position.y = Math.abs(edge.dock) * (0.01 * edge.breath + 0.055 * edge.lift);
+      rotation.z = edge.dock * (0.16 - 0.05 * Math.max(0, edge.exposure));
+
+      // 将边缘快缩/探头瞬时横向速度注入 SpringBone，让呆毛与侧发在边框后产生滞后甩尾
+      if (this.lastEdgePosX !== undefined && dtSec > 0) {
+        const edgeVx = (position.x - this.lastEdgePosX) / dtSec;
+        this.edgeInertiaX = Math.max(
+          -2.2,
+          Math.min(2.2, this.edgeInertiaX * Math.exp(-7 * dtSec) + edgeVx * 0.55),
+        );
+      } else {
+        this.edgeInertiaX *= Math.exp(-7 * dtSec);
       }
+      this.lastEdgePosX = position.x;
+
+      if (edge.phase !== this.lastEdgePhase) {
+        this.lastEdgePhase = edge.phase;
+        this.forceMaskRefresh = true;
+      }
+
+      // 深藏潜伏期偶发一颗小鲸鱼换气泡泡作为捉迷藏线索
+      if (this.edgePeek.consumeHideBubble(timestamp)) {
+        const side = edge.dock < 0 ? 'left' : 'right';
+        this.effects.trigger(
+          {
+            x: side === 'left' ? 0.11 : 0.89,
+            y: 0.72,
+            kind: 'bubble',
+            bounce: 0,
+            count: 1,
+          },
+          timestamp,
+        );
+      }
+
+      if (
+        this.edgePointer &&
+        (edge.phase === 'tease' || edge.phase === 'recon-shy' || edge.phase === 'recon-smug')
+      ) {
+        lookActive = true;
+        lookX = Math.max(-1, Math.min(1, this.edgePointer.dx / 210));
+        lookY = Math.max(-1, Math.min(1, this.edgePointer.dy / 210));
+      } else {
+        lookActive = true;
+        lookX = edge.lookX;
+        lookY = edge.lookY;
+      }
+
       if (edge.lift > 0.08) {
         activeExpression = {
           id: 'surprised',
@@ -554,33 +917,50 @@ export class PetRenderer {
           alpha: Math.min(1, edge.lift * 1.4),
           priority: 4,
         };
-        const edgeExprRect = this.expressionRect(mount.manifest, 'surprised');
-        if (edgeExprRect && state === 'idle') {
-          sample = { rect: edgeExprRect, frameIndex: sample.frameIndex, finished: false };
-          usedExpressionSprite = true;
-        }
+      } else if (explicitExpression && explicitExpression.priority >= 3) {
+        activeExpression = explicitExpression;
+      } else if (edge.expression) {
+        activeExpression = {
+          id: edge.expression,
+          elapsedMs: 260,
+          durationMs: 1800,
+          progress: 0.35,
+          alpha: edge.expressionWeight,
+          priority: 2,
+        };
       } else if (explicitExpression) {
         activeExpression = explicitExpression;
-        const edgeExprRect = this.expressionRect(mount.manifest, explicitExpression.id);
-        if (edgeExprRect && state === 'idle' && explicitExpression.priority >= 3) {
-          sample = { rect: edgeExprRect, frameIndex: sample.frameIndex, finished: false };
-          usedExpressionSprite = true;
+      }
+    } else {
+      this.lastEdgePosX = undefined;
+      this.lastEdgePhase = undefined;
+      this.edgeInertiaX *= decay;
+      if (!drag && this.canReactToMouse()) {
+        this.applyPendingClick(mount.canvas, timestamp);
+        mouse = this.mouseReaction.sample(timestamp, true);
+        if (mouse.active || timestamp - this.lastPointerAt < 2100) {
+          lookActive = true;
+          lookX = Math.max(-1, Math.min(1, this.lastPointerDx / 280));
+          lookY = Math.max(-1, Math.min(1, this.lastPointerDy / 260));
         }
       }
-    } else if (!drag && this.canReactToMouse()) {
-      this.applyPendingClick(mount.canvas, timestamp);
-      mouse = this.mouseReaction.sample(timestamp, hasLookDirections);
     }
+
     if (mouse?.active) {
-      transform = this.blendMousePose(mouse.transform, timestamp);
-      sample = this.sampleIdleSprite(mount, sample, timestamp, undefined, mouse.lookDirectionIndex);
-    } else {
-      this.mouseHandoff = undefined;
+      position.x += mouse.transform.offsetX * 0.45;
+      position.y -= mouse.transform.offsetY * 0.35;
+      rotation.z -= mouse.transform.rotation * 0.35;
+      scaleX *= mouse.transform.scaleX;
+      scaleY *= mouse.transform.scaleY;
     }
+
     if (drag) {
-      transform = dragLiftTransform(drag);
+      targetClip = 'drag-dangle';
+      position.y = -drag.liftOffsetY * 0.9;
+      collarPivotAngle = -drag.swingAngle;
+      scaleX *= drag.scaleX;
+      scaleY *= drag.scaleY;
       const dragExprId = dragLiftExpression(drag);
-      const dragExprRect = this.expressionRect(mount.manifest, dragExprId);
       if (dragExprId) {
         activeExpression = {
           id: dragExprId,
@@ -591,18 +971,20 @@ export class PetRenderer {
           priority: 4,
         };
       }
-      if (dragExprRect) {
-        sample = { rect: dragExprRect, frameIndex: sample.frameIndex, finished: false };
-        usedExpressionSprite = true;
-      } else {
-        const dragRect = dragLiftSpriteFrame(drag, mount.manifest);
-        if (dragRect) sample = { rect: dragRect, frameIndex: sample.frameIndex, finished: false };
-      }
     } else if (work) {
-      transform = work.transform;
-      const look = work.lookDirectionIndex === undefined ? undefined : mount.manifest.lookDirections?.[work.lookDirectionIndex];
-      const animation = work.spriteState && this.animation(mount.manifest, work.spriteState);
-      const workExprRect = work.expression ? this.expressionRect(mount.manifest, work.expression) : undefined;
+      targetClip = this.resolveWorkClip(work);
+      const seat = mount.rig?.workScene.seatPosition;
+      const seatX = seat?.x ?? 0.18;
+      const seatY = seat?.y ?? 0.04;
+      const seatZ = seat?.z ?? -0.04;
+      const seatYaw = mount.rig?.workScene.seatYaw ?? -0.22;
+      position.x = seatX * work.entrance;
+      position.y = seatY * work.entrance;
+      position.z = seatZ * work.entrance;
+      rotation.y = seatYaw * work.entrance;
+      lookActive = true;
+      lookX = work.phase === 'thinking' ? -0.58 : -0.46;
+      lookY = work.phase === 'thinking' ? -0.06 : 0.18;
       if (work.expression) {
         activeExpression = {
           id: work.expression,
@@ -613,19 +995,17 @@ export class PetRenderer {
           priority: 2,
         };
       }
-      if (workExprRect && (work.phase === 'confirm' || (work.phase === 'thinking' && look === undefined))) {
-        sample = { rect: workExprRect, frameIndex: sample.frameIndex, finished: false };
-        usedExpressionSprite = true;
-      } else if (look && work.lookDirectionIndex !== undefined) {
-        sample = { rect: look, frameIndex: work.lookDirectionIndex, finished: false };
-      } else if (animation) {
-        sample = this.clock.sample(animation, work.spriteMs);
-      }
-    } else if (!staticFrame && !edge && !mouse?.active && (this.explicitIdleAction || (state === 'idle' && this.idleChoreographyEnabled))) {
+      for (const effect of work.effects) this.workEffects.trigger(effect, timestamp);
+    } else if (
+      !staticFrame &&
+      !edge &&
+      !mouse?.active &&
+      (this.explicitIdleAction || (state === 'idle' && this.idleChoreographyEnabled))
+    ) {
       const choreography = this.idleChoreographer.update(timestamp, {
         enabled: true,
-        hasLookDirections,
-        availableStates: mount.animationStates,
+        hasLookDirections: true,
+        availableStates: ALL_AVAILABLE_STATES,
       });
       const wasExplicit = this.explicitIdleAction;
       this.explicitIdleAction &&= choreography.activeAction !== undefined;
@@ -636,9 +1016,20 @@ export class PetRenderer {
       } else if (!autoAction) {
         this.lastAutoIdleAction = undefined;
       }
-      transform = choreography.transform;
-      this.idleTransform = transform;
-      sample = this.sampleIdleSprite(mount, sample, timestamp, choreography.spriteState, choreography.lookDirectionIndex);
+      if (choreography.clipId) {
+        targetClip = choreography.clipId;
+      }
+      if (choreography.yawRad !== undefined) {
+        rotation.y += choreography.yawRad;
+      }
+      if (choreography.lookX !== undefined || choreography.lookY !== undefined) {
+        lookActive = true;
+        lookX = choreography.lookX ?? 0;
+        lookY = choreography.lookY ?? 0;
+      }
+      if (choreography.activeAction === 'pacing') {
+        position.x += choreography.transform.offsetX * 1.4;
+      }
       if (choreography.effect) this.idleEffects.trigger(choreography.effect, timestamp);
       if (choreography.expression && !explicitExpression) {
         if (choreography.expression !== this.idleExpressionId) {
@@ -654,11 +1045,6 @@ export class PetRenderer {
           alpha: Math.min(1, idleExprElapsed / 140),
           priority: 1,
         };
-        const idleExprRect = this.expressionRect(mount.manifest, choreography.expression);
-        if (idleExprRect) {
-          sample = { rect: idleExprRect, frameIndex: sample.frameIndex, finished: false };
-          usedExpressionSprite = true;
-        }
       } else {
         this.idleExpressionId = undefined;
       }
@@ -668,227 +1054,150 @@ export class PetRenderer {
 
     if (!staticFrame && !edge && !drag && !work && explicitExpression) {
       activeExpression = explicitExpression;
-      const exprRect = this.expressionRect(mount.manifest, explicitExpression.id);
-      if (state === 'idle' && exprRect && (!mouse?.active || explicitExpression.priority >= 2)) {
-        sample = { rect: exprRect, frameIndex: sample.frameIndex, finished: false };
-        usedExpressionSprite = true;
-      }
-      if (state === 'idle' && !this.idleChoreographer.activeAction) {
-        transform = composeTransforms(transform, expressionTransform(explicitExpression));
-      }
-    }
-    const bounce = staticFrame || edge || work || drag?.active ? undefined : this.effects.bounceAt(timestamp);
-    if (bounce) transform = composeTransforms(transform, { ...bounce, offsetX: 0, rotation: 0 });
-    const canvas = mount.canvas;
-    const context = mount.context;
-    const rect = sample.rect;
-    const viewport = this.options.viewport?.(canvas.width, canvas.height) ?? {
-      x: 0,
-      y: 0,
-      width: canvas.width,
-      height: canvas.height,
-    };
-    const scale = Math.min(viewport.width / rect.width, viewport.height / rect.height);
-    const drawWidth = rect.width * scale;
-    const drawHeight = rect.height * scale;
-    const drawX = viewport.x + (viewport.width - drawWidth) / 2;
-    const drawY = viewport.y + (viewport.height - drawHeight) / 2;
-    const normalBounds = { x: drawX, y: drawY, width: drawWidth, height: drawHeight };
-    const scene = work && canDrawWorkScene(context) ? workScene(viewport, canvas.width, canvas.height) : undefined;
-    const showWork = scene && work && work.entrance > 0;
-    if (edge && drawWidth > 0) {
-      transform = edgeTransform(edge, canvas.width, drawWidth);
-      const headX = drawX + drawWidth * (0.5 + transform.offsetX)
-        + drawHeight * 0.72 * transform.scaleY * Math.sin(transform.rotation);
-      this.edgeAnchorX = Math.max(0.015, Math.min(0.985, headX / canvas.width));
-    } else {
-      this.edgeAnchorX = 0.5;
-    }
-    const drawSprite = (pose: SpriteTransform, bounds = normalBounds, target = context, pivotX = 0.5, pivotY = 1) => {
-      this.drawSprite(mount.image!, rect, bounds, pose, target, pivotX, pivotY);
-    };
-    const clear = () => context.clearRect(0, 0, canvas.width, canvas.height);
-    const onPose = typeof context.getImageData === 'function' ? this.options.onPose : undefined;
-    let drewReference = false;
-    if (onPose && edge && drawWidth > 0) {
-      if (!mount.edgeMaskActive) mount.edgeMasks.resetDelivery();
-      mount.edgeMaskActive = true;
-      mount.dragMaskActive = false;
-      const top = Math.max(0, Math.floor(viewport.y - viewport.height * 0.2 - viewport.width * 0.07));
-      const region = { x: 0, y: top, width: canvas.width, height: canvas.height - top };
-      const reference = edgeMaskReference(edge);
-      const mask = mount.edgeMasks.sample(rect, canvas.width, canvas.height, () => {
-        clear();
-        drawSprite(edgeTransform(reference.geometry, canvas.width, drawWidth));
-        return context.getImageData(0, top, region.width, region.height).data;
-      }, region, reference.key);
-      if (mask) {
-        mount.poseMask = mask;
-        onPose(mask, rect);
-      }
-    } else if (onPose && drag && drawWidth > 0) {
-      if (!mount.dragMaskActive) mount.dragMasks.resetDelivery();
-      mount.dragMaskActive = true;
-      mount.edgeMaskActive = false;
-      const region = dragLiftMaskBounds(normalBounds, canvas.width, canvas.height);
-      const mask = mount.dragMasks.sample(region, canvas.width, canvas.height, () => {
-        clear();
-        drawDragMaskSilhouette(context, normalBounds);
-        drawSprite(IDENTITY_TRANSFORM);
-        return context.getImageData(region.x, region.y, region.width, region.height).data;
-      }, region, 'drag-lift');
-      if (mask) {
-        mount.poseMask = mask;
-        onPose(mask, rect);
-      }
-    } else if (onPose) {
-      if (mount.edgeMaskActive || mount.dragMaskActive) mount.masks.resetDelivery();
-      mount.edgeMaskActive = false;
-      mount.dragMaskActive = false;
-      // 全宽工作裁剪包含普通精灵和右侧入座范围，读回时再与精灵边界取并集。
-      const stage = showWork ? scene.clip : undefined;
-      const left = Math.max(0, Math.floor(Math.min(drawX, stage?.x ?? drawX)));
-      const top = Math.max(0, Math.floor(Math.min(drawY, stage?.y ?? drawY)));
-      const right = Math.min(canvas.width, Math.ceil(Math.max(drawX + drawWidth, stage ? stage.x + stage.width : 0)));
-      const bottom = Math.min(canvas.height, Math.ceil(Math.max(drawY + drawHeight, stage ? stage.y + stage.height : 0)));
-      const region = { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
-      const entering = showWork && work.entrance < 1;
-      const mask = mount.masks.sample(rect, canvas.width, canvas.height, () => {
-        clear();
-        drewReference = true;
-        if (showWork) {
-          drawWorkBackdrop(context, scene);
-          context.save();
-          clipWorkStage(context, scene.clip);
-          // 缓存姿态的轮廓留出敲击和点头的活动距离，避免摆动中的发梢短暂失去命中。
-          context.shadowColor = '#000';
-          context.shadowBlur = 12 * scene.scale;
-          drawSprite(IDENTITY_TRANSFORM, workSpriteBounds(scene, normalBounds, 1));
-          if (entering) {
-            for (const entry of [0, 0.25, 0.5, 0.75]) drawSprite(IDENTITY_TRANSFORM, workSpriteBounds(scene, normalBounds, entry));
-          }
-          context.restore();
-          drawWorkForeground(context, scene);
-        } else {
-          drawSprite(IDENTITY_TRANSFORM);
-        }
-        return context.getImageData(region.x, region.y, region.width, region.height).data;
-      }, region, showWork ? (entering ? 'work:entrance' : 'work') : '');
-      if (mask) {
-        mount.poseMask = mask;
-        onPose(mask, rect);
-      }
     }
 
-    if (drag) {
-      clear();
-      drawDragGroundShadow(context, normalBounds, drag);
-      drawDragHandBack(context, normalBounds, drag, { petId: mount.manifest.id });
-      drawSprite(transform, normalBounds, context, DRAG_PINCH_PIVOT_X, DRAG_PINCH_PIVOT_Y);
-      if (activeExpression) {
-        drawExpressionAccent(
-          context, normalBounds, transform, activeExpression, usedExpressionSprite,
-          DRAG_PINCH_PIVOT_X, DRAG_PINCH_PIVOT_Y,
+    const bounce = staticFrame || edge || work || drag?.active ? undefined : this.effects.bounceAt(timestamp);
+    if (bounce) {
+      scaleX *= bounce.scaleX;
+      scaleY *= bounce.scaleY;
+      position.y -= bounce.offsetY * 0.4;
+    }
+
+    const command: VrmPoseCommand = {
+      clipId: targetClip,
+      expression: activeExpression?.id,
+      expressionWeight: activeExpression?.alpha ?? 1,
+      lookActive,
+      lookX,
+      lookY,
+      position,
+      rotation,
+      collarPivotAngle,
+      inertiaX: edge ? this.edgeInertiaX : this.dragInertiaX,
+      inertiaY: this.dragInertiaY,
+      scaleX,
+      scaleY,
+    };
+
+    const rig = mount.rig;
+    const width = mount.canvas.width || 240;
+    const height = mount.canvas.height || 440;
+    const stageRect = this.options.viewport?.(width, height) ?? { x: 0, y: 0, width, height };
+
+    if (rig && !rig.contextLost && mount.animator && mount.asset) {
+      mount.animator.update(dtSec, command, this.forceClipRestart);
+      this.forceClipRestart = false;
+
+      rig.workScene.update(work, timestamp);
+      rig.shadowMesh.visible = !work && !edge;
+      if (rig.shadowMesh.visible) {
+        const shadowScale = drag ? Math.max(0.55, 1 - drag.entrance * 0.35) : 1;
+        rig.shadowMesh.position.set(position.x, 0.002, position.z);
+        rig.shadowMesh.scale.set(shadowScale, shadowScale, 1);
+      }
+
+      rig.renderer.render(rig.scene, rig.camera);
+      mount.anchors = rig.hitMask.projectAnchors(mount.asset.vrm, rig.camera);
+
+      if (this.options.onPose) {
+        const mask = rig.hitMask.sample(
+          rig.renderer,
+          rig.scene,
+          rig.camera,
+          width,
+          height,
+          timestamp,
+          this.forceMaskRefresh,
         );
+        this.forceMaskRefresh = false;
+        if (mask) {
+          mount.poseMask = mask;
+          this.options.onPose(mask, stageRect);
+        }
       }
-      drawDragHandFront(context, normalBounds, drag);
-    } else if (scene && work) {
-      clear();
-      drawWorkBackdrop(context, scene, work);
-      context.save();
-      clipWorkStage(context, scene.clip);
-      const bounds = workSpriteBounds(scene, normalBounds, work.entrance);
-      const layer = work.entrance > 0 ? this.workLightLayer(mount, scene) : undefined;
-      if (layer) {
-        const top = Math.ceil(scene.clip.y);
-        layer.save();
-        layer.translate(0, -top);
-        drawSprite(transform, bounds, layer);
-        drawWorkLight(layer, scene, work);
-        layer.restore();
-        context.drawImage(layer.canvas, 0, top);
-      } else {
-        drawSprite(transform, bounds);
-      }
-      if (activeExpression) {
-        drawExpressionAccent(context, bounds, transform, activeExpression, usedExpressionSprite);
-      }
-      context.restore();
-      drawWorkForeground(context, scene, work);
-      for (const effect of work.effects) this.workEffects.trigger(effect, timestamp);
-      if (this.workEffects.isActive(timestamp)) {
-        context.save();
-        clipWorkStage(context, scene.clip);
-        context.translate(scene.x, scene.y);
-        this.workEffects.drawParticles(context, WORK_WIDTH * scene.scale, WORK_HEIGHT * scene.scale, timestamp);
-        context.restore();
-      }
-    } else if (!drewReference || !isIdentityTransform(transform)) {
-      clear();
-      drawSprite(transform);
-      if (activeExpression) {
-        drawExpressionAccent(context, normalBounds, transform, activeExpression, usedExpressionSprite);
-      }
-    } else if (activeExpression) {
-      drawExpressionAccent(context, normalBounds, transform, activeExpression, usedExpressionSprite);
+    } else if (this.options.onPose && this.forceMaskRefresh) {
+      // 无 WebGL 测试环境的确定性占位掩码
+      this.forceMaskRefresh = false;
+      const x0 = Math.max(0, Math.floor(stageRect.x));
+      const x1 = Math.min(width, Math.ceil(stageRect.x + stageRect.width));
+      const y0 = Math.max(0, Math.floor(stageRect.y));
+      const y1 = Math.min(height, Math.ceil(stageRect.y + stageRect.height));
+      const runs: [number, number, number][] = [];
+      for (let y = y0; y < y1; y++) runs.push([y, x0, x1]);
+      const mask: AlphaMask = { width, height, runs };
+      mount.poseMask = mask;
+      this.options.onPose(mask, stageRect);
     }
-    mount.workSceneDrawn = Boolean(showWork);
-    if (!staticFrame) {
-      if (scene) {
-        context.save();
-        clipWorkStage(context, scene.clip);
-      }
-      this.effects.drawParticles(context, canvas.width, canvas.height, timestamp);
-      this.idleEffects.drawParticles(context, canvas.width, canvas.height, timestamp);
-      this.mouseEffects.drawParticles(context, canvas.width, canvas.height, timestamp);
-      if (scene) context.restore();
-    }
+
+    this.drawFxOverlay(mount, timestamp, stageRect, activeExpression, drag, edge, staticFrame);
+
+    const sample: AnimationSample = {
+      clipId: targetClip,
+      frameIndex: Math.floor(elapsedMs / 33),
+      finished: finishedOnce,
+    };
     this.options.onDraw?.(performance.now(), state, sample);
   }
 
-  private drawSprite(
-    image: HTMLImageElement, rect: FrameRect, bounds: FrameRect, pose: SpriteTransform,
-    context: CanvasRenderingContext2D, pivotX = 0.5, pivotY = 1,
+  private drawFxOverlay(
+    mount: Mount,
+    timestamp: number,
+    stageRect: FrameRect,
+    activeExpression: ExpressionSample | undefined,
+    drag: DragLiftPose | undefined,
+    edge: EdgePeekPose | undefined,
+    staticFrame?: boolean,
   ): void {
-    const x = bounds.x;
-    const y = bounds.y;
-    const width = bounds.width;
-    const height = bounds.height;
-    if (isIdentityTransform(pose)) {
-      context.drawImage(image, rect.x, rect.y, rect.width, rect.height, x, y, width, height);
-      return;
-    }
-    const anchorX = x + width * (pivotX + pose.offsetX);
-    const anchorY = y + height * (pivotY + pose.offsetY);
-    const bw = width * pose.scaleX;
-    const bh = height * pose.scaleY;
-    if ((pose.rotation !== 0 || pose.offsetX !== 0 || pivotX !== 0.5 || pivotY !== 1) &&
-      typeof context.save === 'function' && typeof context.restore === 'function' &&
-      typeof context.translate === 'function' && typeof context.rotate === 'function') {
-      context.save();
-      context.translate(anchorX, anchorY);
-      context.rotate(pose.rotation);
-      if (typeof context.scale === 'function') {
-        context.scale(pose.scaleX, pose.scaleY);
-        context.drawImage(image, rect.x, rect.y, rect.width, rect.height, -width * pivotX, -height * pivotY, width, height);
-      } else {
-        context.drawImage(image, rect.x, rect.y, rect.width, rect.height, -bw * pivotX, -bh * pivotY, bw, bh);
-      }
-      context.restore();
-      return;
-    }
-    context.drawImage(image, rect.x, rect.y, rect.width, rect.height, anchorX - bw * pivotX, anchorY - bh * pivotY, bw, bh);
-  }
+    const ctx = mount.fxContext;
+    const fxCanvas = mount.fxCanvas;
+    if (!ctx || !fxCanvas) return;
+    ctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
 
-  private workLightLayer(mount: Mount, scene: WorkScene): CanvasRenderingContext2D | undefined {
-    const layer = mount.workSpriteLayer ?? mount.canvas.ownerDocument?.createElement('canvas').getContext('2d');
-    if (!layer || !canDrawWorkScene(layer)) return undefined;
-    mount.workSpriteLayer = layer;
-    const width = mount.canvas.width;
-    const height = mount.canvas.height - Math.ceil(scene.clip.y);
-    if (layer.canvas.width !== width) layer.canvas.width = width;
-    if (layer.canvas.height !== height) layer.canvas.height = height;
-    layer.clearRect(0, 0, width, height);
-    return layer;
+    // 将头顶表情符号锚定在 3D 头骨实时投影点上方
+    const accentBounds: FrameRect = mount.anchors
+      ? {
+          x: mount.anchors.headX * fxCanvas.width - stageRect.width * 0.5,
+          y: mount.anchors.headY * fxCanvas.height - stageRect.height * 0.24,
+          width: stageRect.width,
+          height: stageRect.height,
+        }
+      : stageRect;
+
+    const identity: SpriteTransform = IDENTITY_TRANSFORM;
+    if (activeExpression) {
+      // 靠右边缘躲藏时把头顶表情符号镜像到左侧（屏幕内侧），避免被窗口边界裁切
+      const accentSide: 'left' | 'right' = edge && edge.dock > 0 ? 'left' : 'right';
+      drawExpressionAccent(ctx, accentBounds, identity, activeExpression, true, 0.5, 1, accentSide);
+    }
+    if (edge && edge.recoilFlash > 0 && typeof ctx.save === 'function' && typeof ctx.stroke === 'function') {
+      const fromLeft = edge.dock < 0;
+      const baseY = mount.anchors
+        ? mount.anchors.headY * fxCanvas.height
+        : stageRect.y + stageRect.height * 0.36;
+      const startX = fromLeft ? fxCanvas.width * 0.04 : fxCanvas.width * 0.96;
+      const dir = fromLeft ? 1 : -1;
+      const len = fxCanvas.width * (0.14 + 0.06 * edge.recoilFlash);
+      ctx.save();
+      ctx.globalAlpha = 0.72 * edge.recoilFlash;
+      ctx.strokeStyle = '#93c5fd';
+      ctx.lineWidth = Math.max(1.5, fxCanvas.width * 0.01);
+      ctx.lineCap = 'round';
+      for (const offset of [-14, 10]) {
+        ctx.beginPath();
+        ctx.moveTo(startX, baseY + offset);
+        ctx.lineTo(startX + dir * len, baseY + offset * 0.55);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (drag) {
+      drawDragHandFront(ctx, accentBounds, drag);
+    }
+    if (!staticFrame) {
+      this.effects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
+      this.idleEffects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
+      this.mouseEffects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
+      this.workEffects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
+    }
   }
 }

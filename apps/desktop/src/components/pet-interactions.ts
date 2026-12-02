@@ -128,14 +128,28 @@ const DRAG_LINES = [
 ];
 
 const EDGE_DROP_LINES = [
-  '偷偷躲在屏幕边边观察你~',
-  '只探半个小脑袋，应该不会被发现吧…',
+  '深海隐身术启动！只露一撮呆毛应该不会被发现吧~',
+  '嘘——我要藏到屏幕后面玩捉迷藏啦，假装没看见我哦！',
+  '小鲸鱼成功潜入边框暗礁，开始暗中观察…',
 ];
 
 const EDGE_CLICK_LINES = [
-  '呜哇，被发现啦！拖我一下或者双击我就出来哦~',
-  '嘘——我只是偷偷瞄一眼！',
+  '呜哇，被抓个正着！不算不算，刚才只是呆毛露馅了！',
+  '嘘——这里没有 DeepSeek娘，只有一撮随波逐流的海草~',
+  '呀！眼力也太好了吧… 我先换个高度继续藏！',
 ];
+
+const EDGE_SURRENDER_LINES = [
+  '好吧好吧，捉迷藏算你赢啦 ♪ 双击我就跳回桌面哦~',
+  '被彻底找到啦！投降投降，拉我出来继续陪你吧~',
+];
+
+const EDGE_RECOIL_LINES = [
+  '哇！光标雷达扫过来了，紧急下潜！',
+  '嗖——你什么都没看见，这里只有一缕海风！',
+];
+
+const EDGE_RECOIL_BUBBLE_COOLDOWN_MS = 12_000;
 
 const SHOWCASE_SEQUENCE: Array<{
   state?: string;
@@ -229,6 +243,7 @@ export class PetInteractionController {
   private lastClick?: { atMs: number; x: number; y: number; streak: number };
   private dizzyUntilMs = -Infinity;
   private lastDragReactAtMs = -Infinity;
+  private lastEdgeRecoilBubbleAtMs = -Infinity;
   private bubbleSeq = 0;
   private lineCounters = new Map<string, number>();
   private showcaseIndex = 0;
@@ -484,18 +499,57 @@ export class PetInteractionController {
     };
   }
 
-  handleEdgeClick(event: PetClickEvent, nowMs: number, context: InteractionContext): InteractionOutcome {
+  handleEdgeClick(
+    event: PetClickEvent,
+    nowMs: number,
+    context: InteractionContext,
+    stage: 'startle' | 'surrender' = 'startle',
+  ): InteractionOutcome {
     this.recordInteraction(1, 0);
+    if (stage === 'surrender') {
+      return {
+        expression: 'wink',
+        expressionDurationMs: 2400,
+        effect: { x: event.x, y: event.y, kind: 'heart', bounce: 0, count: 4 },
+        sound: 'double_click',
+        bubble: this.makeBubble(
+          `${context.petName} · 捉迷藏认输`,
+          this.pickLine('edge-surrender', EDGE_SURRENDER_LINES),
+          [],
+          nowMs + 3600,
+        ),
+      };
+    }
     return {
       expression: 'surprised',
       expressionDurationMs: 1800,
       effect: { x: event.x, y: event.y, kind: 'sparkle', bounce: 0, count: 3 },
       sound: 'poke_body',
       bubble: this.makeBubble(
-        context.petName,
+        `${context.petName} · 被抓包啦`,
         this.pickLine('edge-click', EDGE_CLICK_LINES),
         [],
-        nowMs + 3500,
+        nowMs + 3200,
+      ),
+    };
+  }
+
+  handleEdgeRecoil(
+    side: EdgeSide,
+    nowMs: number,
+    context: InteractionContext,
+  ): InteractionOutcome | undefined {
+    if (nowMs - this.lastEdgeRecoilBubbleAtMs < EDGE_RECOIL_BUBBLE_COOLDOWN_MS) {
+      return undefined;
+    }
+    this.lastEdgeRecoilBubbleAtMs = nowMs;
+    return {
+      effect: { x: side === 'left' ? 0.14 : 0.86, y: 0.68, kind: 'sweat', bounce: 0, count: 1 },
+      bubble: this.makeBubble(
+        context.petName,
+        this.pickLine('edge-recoil', EDGE_RECOIL_LINES),
+        [],
+        nowMs + 2400,
       ),
     };
   }
@@ -507,7 +561,7 @@ export class PetInteractionController {
       expressionDurationMs: 2000,
       effect: { x: 0.5, y: 0.72, kind: 'heart', bounce: 0, count: 4 },
       sound: 'double_click',
-      bubble: this.makeBubble(context.petName, '嘿咻，我出来啦！', [], nowMs + QUIP_DURATION_MS),
+      bubble: this.makeBubble(context.petName, '嘿咻！小鲸鱼浮出水面，重新归队报道 ✨', [], nowMs + QUIP_DURATION_MS),
     };
   }
 

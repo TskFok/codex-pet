@@ -39,12 +39,12 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
   const petOutput = join(baseDir, 'pet-output');
   await mkdir(artifacts, { recursive: true });
   await mkdir(reports, { recursive: true });
-  await mkdir(join(petOutput, 'yueying-cape-dancer/package'), { recursive: true });
+  await mkdir(join(petOutput, 'deepseek-whale-maid-3d/package'), { recursive: true });
 
-  const petJsonBytes = await readFile(join(repoRoot, 'pet-output/yueying-cape-dancer/package/pet.json'));
-  const webpBytes = await readFile(join(repoRoot, 'pet-output/yueying-cape-dancer/package/spritesheet.webp'));
-  await writeFile(join(petOutput, 'yueying-cape-dancer/package/pet.json'), petJsonBytes);
-  await writeFile(join(petOutput, 'yueying-cape-dancer/package/spritesheet.webp'), webpBytes);
+  const petJsonBytes = await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/pet.json'));
+  const webpBytes = await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/model.vrm'));
+  await writeFile(join(petOutput, 'deepseek-whale-maid-3d/package/pet.json'), petJsonBytes);
+  await writeFile(join(petOutput, 'deepseek-whale-maid-3d/package/model.vrm'), webpBytes);
 
   const targets = [
     {
@@ -83,7 +83,7 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
     await writeFile(join(dir, 'harness-bundle/cordis.patch.json'), patchJson);
     await writeFile(join(dir, 'harness-bundle/package.json'), pkgJson);
     await writeFile(join(dir, 'default-pet/pet.json'), petJsonBytes);
-    await writeFile(join(dir, 'default-pet/spritesheet.webp'), webpBytes);
+    await writeFile(join(dir, 'default-pet/model.vrm'), webpBytes);
 
     if (!opts.omitWindowsBridge || t.triple !== 'x86_64-pc-windows-msvc') {
       await writeFile(join(dir, t.bridgeName), t.bridgeBytes);
@@ -99,10 +99,10 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
         sha256: sha256(t.bridgeBytes),
       },
       defaultPet: {
-        id: 'yueying-cape-dancer',
+        id: 'deepseek-whale-maid-3d',
         files: {
           'pet.json': sha256(petJsonBytes),
-          'spritesheet.webp': sha256(webpBytes),
+          'model.vrm': sha256(webpBytes),
         },
       },
       harnessBundle: {
@@ -113,18 +113,18 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
         },
       },
       sourcePetOutputChecksums: {
-        'yueying-cape-dancer/package/pet.json': sha256(petJsonBytes),
-        'yueying-cape-dancer/package/spritesheet.webp': sha256(webpBytes),
+        'deepseek-whale-maid-3d/package/pet.json': sha256(petJsonBytes),
+        'deepseek-whale-maid-3d/package/model.vrm': sha256(webpBytes),
       },
     };
     await writeFile(join(dir, 'resource-manifest.json'), JSON.stringify(manifest, null, 2));
   }
 
   if (opts.mutateSourcePetOutput) {
-    await writeFile(join(petOutput, 'yueying-cape-dancer/package/pet.json'), '{"mutated":true}');
+    await writeFile(join(petOutput, 'deepseek-whale-maid-3d/package/pet.json'), '{"mutated":true}');
   } else if (opts.crlfSourcePetJson) {
     const crlfBytes = Buffer.from(petJsonBytes.toString('utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
-    await writeFile(join(petOutput, 'yueying-cape-dancer/package/pet.json'), crlfBytes);
+    await writeFile(join(petOutput, 'deepseek-whale-maid-3d/package/pet.json'), crlfBytes);
   }
 
   if (!opts.omitCompatReports) {
@@ -265,8 +265,8 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
     await writeFile(join(fakeTemplate, 'README.md'), '# template\n');
     await writeFile(join(fakeTemplate, 'compatibility.json'), '{"manifestVersion":1}\n');
 
-    const beforePetJson = sha256(await readFile(join(repoRoot, 'pet-output/yueying-cape-dancer/package/pet.json')));
-    const beforeWebp = sha256(await readFile(join(repoRoot, 'pet-output/yueying-cape-dancer/package/spritesheet.webp')));
+    const beforePetJson = sha256(await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/pet.json')));
+    const beforeWebp = sha256(await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/model.vrm')));
 
     execFileSync(
       process.execPath,
@@ -280,14 +280,14 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
       { encoding: 'utf8' },
     );
 
-    const afterPetJson = sha256(await readFile(join(repoRoot, 'pet-output/yueying-cape-dancer/package/pet.json')));
-    const afterWebp = sha256(await readFile(join(repoRoot, 'pet-output/yueying-cape-dancer/package/spritesheet.webp')));
+    const afterPetJson = sha256(await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/pet.json')));
+    const afterWebp = sha256(await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/model.vrm')));
     assert.equal(afterPetJson, beforePetJson);
     assert.equal(afterWebp, beforeWebp);
 
     const manifest = JSON.parse(await readFile(join(outDir, 'resources/resource-manifest.json'), 'utf8'));
     assert.equal(manifest.target, 'aarch64-apple-darwin');
-    assert.equal(manifest.defaultPet.files['spritesheet.webp'], beforeWebp);
+    assert.equal(manifest.defaultPet.files['model.vrm'], beforeWebp);
     assert.equal(manifest.bridge.fileName, 'pet-bridge');
 
     // 传入错架构转发器必须拒绝
@@ -313,6 +313,6 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
 test('.gitattributes 保护 pet-output 源素材不被 Windows core.autocrlf 转换换行符', async () => {
   const attrs = await readFile(join(repoRoot, '.gitattributes'), 'utf8');
   assert.match(attrs, /^pet-output\/\*\*\s+.*-text\b/m);
-  const petJsonBytes = await readFile(join(repoRoot, 'pet-output/yueying-cape-dancer/package/pet.json'));
+  const petJsonBytes = await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/pet.json'));
   assert.equal(petJsonBytes.includes(0x0d), false, 'pet.json 必须保持 LF 原字节');
 });

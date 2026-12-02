@@ -1,3 +1,4 @@
+import type { VrmClipId } from '../assets/animations';
 import type { IdleActionId, PetExpressionId } from '../types';
 import type { InteractionEffect } from './effects';
 
@@ -36,13 +37,20 @@ interface IdleChoreographyOptions {
 export interface IdleChoreographyFrame {
   transform: SpriteTransform;
   spriteState?: string;
+  clipId?: VrmClipId;
+  yawRad?: number;
+  lookX?: number;
+  lookY?: number;
   lookDirectionIndex?: number;
   expression?: PetExpressionId;
   effect?: InteractionEffect;
   activeAction?: IdleActionId;
 }
 
-type ActionPose = Pick<IdleChoreographyFrame, 'transform' | 'lookDirectionIndex' | 'spriteState' | 'expression'>;
+type ActionPose = Pick<
+  IdleChoreographyFrame,
+  'transform' | 'lookDirectionIndex' | 'spriteState' | 'clipId' | 'yawRad' | 'lookX' | 'lookY' | 'expression'
+>;
 type ActionContext = Omit<IdleChoreographyOptions, 'enabled'> & { side: number };
 type Keyframe = readonly [progress: number, pose?: Partial<SpriteTransform>];
 type EffectPulse = { at: number; effect: InteractionEffect };
@@ -162,42 +170,86 @@ const TURN_POSES: readonly Keyframe[] = [
 
 export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
   'glance-around': {
-    label: '好奇张望', durationMs: 2900, weight: 11, lookWeight: 1.35,
+    label: '好奇张望', durationMs: 2900, weight: 10, lookWeight: 1.35,
     pose: (t, ctx) => {
       const transform = interpolate(t, GLANCE_POSES, ctx.side);
+      const lookX = Math.sin(t * Math.PI * 2) * 0.85 * ctx.side;
+      const lookY = -0.15 * Math.sin(t * Math.PI);
       if (ctx.hasLookDirections) {
         transform.rotation *= 0.6;
-        if (t < 0.08 || t >= 0.96) return { transform };
+        if (t < 0.08 || t >= 0.96) return { transform, clipId: 'idle', lookX, lookY };
         const step = Math.floor(((t - 0.08) / 0.88) * GLANCE_DIRECTIONS.length);
-        return { transform, lookDirectionIndex: direction(GLANCE_DIRECTIONS[step] * ctx.side) };
+        return { transform, clipId: 'idle', lookX, lookY, lookDirectionIndex: direction(GLANCE_DIRECTIONS[step] * ctx.side) };
       }
-      return { transform, spriteState: t >= 0.08 && t < 0.94 ? state(ctx, 'review') : undefined };
+      return { transform, clipId: 'review', lookX, lookY, spriteState: t >= 0.08 && t < 0.94 ? state(ctx, 'review') : undefined };
     },
     pulses: [pulse(0.52, 'sparkle', 2)],
   },
   stretch: {
-    label: '伸懒腰', durationMs: 2400, weight: 13,
+    label: '伸懒腰', durationMs: 2400, weight: 12,
     pose: (t, ctx) => ({
       transform: interpolate(t, STRETCH_POSES, ctx.side),
+      clipId: 'stretch',
       expression: t >= 0.14 && t < 0.56 ? 'sleepy' : t >= 0.56 && t < 0.9 ? 'happy' : undefined,
     }),
     pulses: [pulse(0.56, 'sparkle', 2)],
   },
   doze: {
-    label: '打盹小憩', durationMs: 4400, weight: 10,
+    label: '打盹小憩', durationMs: 4400, weight: 9,
     pose: (t, ctx) => {
       const transform = interpolate(t, DOZE_POSES, ctx.side);
       transform.scaleY += 0.008 * Math.sin(2 * TAU * t) * envelope(t, 0.2, 0.22);
+      const clipId: VrmClipId = t < 0.12 ? 'sit-enter' : t < 0.88 ? 'sit-doze' : 'sit-exit';
       return {
         transform,
+        clipId,
         spriteState: t >= 0.1 && t < 0.86 ? state(ctx, 'waiting') : undefined,
         expression: t >= 0.1 && t < 0.84 ? 'sleepy' : t >= 0.84 && t < 0.95 ? 'surprised' : undefined,
       };
     },
     pulses: [pulse(0.25, 'zzz', 1, 0.59), pulse(0.46, 'zzz', 1, 0.55), pulse(0.69, 'zzz', 1, 0.61)],
   },
+  'sit-rest': {
+    label: '坐下晃脚', durationMs: 4600, weight: 15,
+    pose: (t, ctx) => {
+      const clipId: VrmClipId = t < 0.12 ? 'sit-enter' : t < 0.88 ? 'sit-idle' : 'sit-exit';
+      const lookX = Math.sin(t * TAU) * 0.4 * ctx.side;
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId,
+        lookX,
+        lookY: -0.08,
+        expression: t >= 0.18 && t < 0.84 ? 'happy' : undefined,
+      };
+    },
+    pulses: [pulse(0.45, 'note', 1, 0.56, 0.58)],
+  },
+  'sit-doze': {
+    label: '坐着打盹', durationMs: 4800, weight: 11,
+    pose: (t) => {
+      const clipId: VrmClipId = t < 0.11 ? 'sit-enter' : t < 0.89 ? 'sit-doze' : 'sit-exit';
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId,
+        expression: t >= 0.12 && t < 0.82 ? 'sleepy' : t >= 0.82 && t < 0.94 ? 'surprised' : undefined,
+      };
+    },
+    pulses: [pulse(0.28, 'zzz', 1, 0.58, 0.56), pulse(0.55, 'zzz', 1, 0.54, 0.56)],
+  },
+  nap: {
+    label: '蜷缩打盹', durationMs: 5200, weight: 9,
+    pose: (t) => {
+      const clipId: VrmClipId = t < 0.1 ? 'sit-enter' : t < 0.9 ? 'sleep-curl' : 'sit-exit';
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId,
+        expression: t >= 0.1 && t < 0.88 ? 'sleepy' : undefined,
+      };
+    },
+    pulses: [pulse(0.24, 'zzz', 1, 0.56, 0.62), pulse(0.52, 'zzz', 1, 0.52, 0.62), pulse(0.76, 'zzz', 1, 0.58, 0.62)],
+  },
   'hum-sway': {
-    label: '哼歌摇摆', durationMs: 3400, weight: 11,
+    label: '哼歌摇摆', durationMs: 3400, weight: 10,
     pose: (t, ctx) => {
       const strength = envelope(t, 0.16, 0.22);
       const swing = Math.sin(t * 2.5 * TAU) * strength * ctx.side;
@@ -205,6 +257,8 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
       return {
         transform: { rotation: 0.1 * swing, offsetX: 0.038 * swing, offsetY: -0.018 * beat,
           scaleX: 1 + 0.014 * beat, scaleY: 1 - 0.022 * beat },
+        clipId: t >= 0.36 && t < 0.66 ? 'waving' : 'waiting',
+        yawRad: 0.22 * swing,
         spriteState: t >= 0.36 && t < 0.66 ? state(ctx, 'waving') : undefined,
         expression: t >= 0.1 && t < 0.9 ? 'happy' : undefined,
       };
@@ -215,6 +269,7 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     label: '原地轻蹦', durationMs: 1800, weight: 8,
     pose: (t, ctx) => ({
       transform: interpolate(t, HOP_POSES, ctx.side),
+      clipId: 'jumping',
       spriteState: t >= 0.13 && t < 0.83 ? state(ctx, 'jumping') : undefined,
       expression: t >= 0.1 && t < 0.92 ? 'excited' : undefined,
     }),
@@ -224,34 +279,39 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     label: '原地小踱步', durationMs: 3200, weight: 8,
     pose: (t, ctx) => {
       const transform = interpolate(t, PACE_POSES);
-      if (t === 0) return { transform };
+      if (t === 0) return { transform, clipId: 'idle' };
       const leg = PACE_LEGS.find((phase) => phase.start <= t && t < phase.end);
       if (leg) {
         const progress = (t - leg.start) / (leg.end - leg.start);
         const strength = envelope(progress, 0.22);
         transform.offsetY = -0.014 * Math.sin(progress * leg.steps * Math.PI) ** 2 * strength;
         transform.rotation = 0.047 * leg.heading * strength;
-        return { transform, spriteState: state(ctx, leg.sprite, 'running') };
+        return {
+          transform,
+          clipId: leg.sprite as VrmClipId,
+          spriteState: state(ctx, leg.sprite, 'running'),
+        };
       }
-      if (ctx.hasLookDirections && t >= 0.26 && t < 0.42) return { transform, lookDirectionIndex: 4 };
-      return { transform, spriteState: state(ctx, 'idle') };
+      if (ctx.hasLookDirections && t >= 0.26 && t < 0.42) return { transform, clipId: 'idle', lookX: 0.7, lookDirectionIndex: 4 };
+      return { transform, clipId: 'idle', spriteState: state(ctx, 'idle') };
     },
     pulses: [],
   },
   'curious-peek': {
-    label: '歪头观察', durationMs: 2800, weight: 12, lookWeight: 1.25,
+    label: '歪头观察', durationMs: 2800, weight: 11, lookWeight: 1.25,
     pose: (t, ctx) => {
       const transform = interpolate(t, PEEK_POSES, ctx.side);
-      if (t < 0.11 || t >= 0.9) return { transform };
+      if (t < 0.11 || t >= 0.9) return { transform, clipId: 'idle' };
       const expression: PetExpressionId | undefined = t >= 0.22 && t < 0.8 ? 'confused' : undefined;
+      const lookX = (t < 0.64 ? 0.55 : -0.55) * ctx.side;
       return ctx.hasLookDirections
-        ? { transform, lookDirectionIndex: direction((t < 0.64 ? 2 : -2) * ctx.side), expression }
-        : { transform, spriteState: state(ctx, 'review'), expression };
+        ? { transform, clipId: 'review', lookX, lookY: -0.1, lookDirectionIndex: direction((t < 0.64 ? 2 : -2) * ctx.side), expression }
+        : { transform, clipId: 'review', lookX, lookY: -0.1, spriteState: state(ctx, 'review'), expression };
     },
     pulses: [pulse(0.33, 'question', 1, 0.61)],
   },
   'happy-wiggle': {
-    label: '雀跃扭扭', durationMs: 2200, weight: 10,
+    label: '雀跃扭扭', durationMs: 2200, weight: 9,
     pose: (t, ctx) => {
       const strength = envelope(t, 0.12, 0.28) * (1 - 0.65 * t);
       const wiggle = strength * Math.sin(6 * TAU * t);
@@ -260,6 +320,8 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
       return {
         transform: { rotation: 0.13 * wiggle * ctx.side, offsetX: 0.018 * wiggle * ctx.side,
           offsetY: -0.046 * hop, scaleX: 1 + 0.065 * jelly, scaleY: 1 - 0.065 * jelly + 0.028 * hop },
+        clipId: t >= 0.08 && t < 0.55 ? 'waving' : 'waiting',
+        yawRad: 0.28 * wiggle * ctx.side,
         spriteState: t >= 0.08 && t < 0.55 ? state(ctx, 'waving') : undefined,
         expression: t >= 0.06 && t < 0.94 ? 'happy' : undefined,
       };
@@ -267,14 +329,17 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     pulses: [pulse(0.42, 'heart', 3)],
   },
   'spin-peek': {
-    label: '转圈巡视', durationMs: 2400, weight: 6, lookWeight: 1.8,
+    label: '转圈巡视', durationMs: 2400, weight: 7, lookWeight: 1.8,
     pose: (t, ctx) => {
+      const lift = Math.sin(Math.PI * t) ** 2;
+      const yawRad = smoothstep(t) * TAU * ctx.side;
       if (ctx.hasLookDirections) {
-        const lift = Math.sin(Math.PI * t) ** 2;
         const elastic = 0.021 * Math.sin(2 * TAU * t) * lift;
         return {
           transform: { offsetX: 0, offsetY: -0.045 * lift, scaleX: 1 + elastic,
             scaleY: 1 - elastic, rotation: 0.038 * Math.sin(TAU * t) * lift * ctx.side },
+          clipId: 'jumping',
+          yawRad,
           lookDirectionIndex: t >= 0.08 && t < 0.92 ? direction(Math.floor((t - 0.08) * 16 / 0.84) * ctx.side) : undefined,
         };
       }
@@ -282,6 +347,8 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
       const last = ctx.side > 0 ? 'running-left' : 'running-right';
       return {
         transform: interpolate(t, TURN_POSES, ctx.side),
+        clipId: 'idle',
+        yawRad,
         spriteState: t < 0.08 || t >= 0.93 ? undefined
           : t < 0.34 ? state(ctx, first, 'running')
             : t < 0.65 ? state(ctx, 'jumping') : state(ctx, last, 'running'),
@@ -290,16 +357,16 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     pulses: [pulse(0.5, 'star', 2)],
   },
   daydream: {
-    label: '仰望发呆', durationMs: 3800, weight: 10,
+    label: '仰望发呆', durationMs: 3800, weight: 9,
     pose: (t, ctx) => {
       const strength = envelope(t, 0.23, 0.25);
       const transform = { ...IDENTITY_TRANSFORM, offsetY: (-0.04 + 0.015 * Math.cos(2 * TAU * t)) * strength,
         rotation: 0.05 * Math.sin(TAU * t) * strength * ctx.side };
-      if (t < 0.12 || t >= 0.94) return { transform };
+      if (t < 0.12 || t >= 0.94) return { transform, clipId: 'idle', lookY: -0.45 };
       const expression: PetExpressionId | undefined = t >= 0.42 && t < 0.84 ? 'shy' : undefined;
       return ctx.hasLookDirections
-        ? { transform, lookDirectionIndex: direction((t < 0.28 ? -1 : t >= 0.59 && t < 0.78 ? 1 : 0) * ctx.side), expression }
-        : { transform, spriteState: state(ctx, 'waiting'), expression };
+        ? { transform, clipId: 'waiting', lookX: 0.25 * ctx.side, lookY: -0.55, lookDirectionIndex: direction((t < 0.28 ? -1 : t >= 0.59 && t < 0.78 ? 1 : 0) * ctx.side), expression }
+        : { transform, clipId: 'waiting', lookX: 0.25 * ctx.side, lookY: -0.55, spriteState: state(ctx, 'waiting'), expression };
     },
     pulses: [pulse(0.25, 'bubble', 2, 0.58), pulse(0.48, 'bubble', 1, 0.42), pulse(0.68, 'bubble', 2, 0.55)],
   },

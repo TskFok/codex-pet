@@ -99,6 +99,16 @@ describe('PetExpressionController', () => {
         { id, elapsedMs: 260, durationMs: 2000, progress: 0.13, alpha: 1, priority: 3 },
         false,
       );
+      drawExpressionAccent(
+        fullCtx,
+        bounds,
+        IDENTITY_TRANSFORM,
+        { id, elapsedMs: 260, durationMs: 2000, progress: 0.13, alpha: 1, priority: 3 },
+        true,
+        0.5,
+        1,
+        'left',
+      );
     }
     expect(fullCtx.save).toHaveBeenCalled();
     expect(fullCtx.restore).toHaveBeenCalled();
@@ -132,48 +142,42 @@ describe('PetExpressionController', () => {
       },
     );
 
-    const drawImage = vi.fn();
-    const ctx = { clearRect: vi.fn(), drawImage } as unknown as CanvasRenderingContext2D;
-    const canvas = { width: 192, height: 208, clientWidth: 192, clientHeight: 208, getContext: () => ctx } as unknown as HTMLCanvasElement;
+    const canvas = { width: 240, height: 440, clientWidth: 240, clientHeight: 440, getContext: () => null } as unknown as HTMLCanvasElement;
 
     const manifest: PetManifest = {
-      version: 1,
+      version: 2,
       id: 'expr-pet',
       name: '表情测试宠',
-      atlas: { path: 'atlas.webp', width: 192, height: 624, cellWidth: 192, cellHeight: 208 },
-      animations: {
-        idle: { loopStart: 0, frames: [{ rect: { x: 0, y: 0, width: 192, height: 208 }, durationMs: 200 }] },
-      },
-      expressions: {
-        happy: { x: 0, y: 208, width: 192, height: 208 },
-        sleepy: { x: 0, y: 416, width: 192, height: 208 },
-        surprised: { x: 0, y: 208, width: 192, height: 208 },
-        angry: { x: 0, y: 416, width: 192, height: 208 },
+      model: { path: 'model.vrm', scale: 1, yOffset: 0, cameraFov: 26, cameraDistance: 2.45, cameraTargetY: 0.52 },
+      expressionMap: {
+        happy: 'happy',
+        sleepy: 'relaxed',
+        surprised: 'surprised',
+        angry: 'angry',
       },
     };
 
     const onDraw = vi.fn();
-    const renderer = new PetRenderer({ resolveAtlasUrl: () => 'atlas.webp', onDraw });
-    await renderer.mount(canvas, manifest, 'atlas.webp');
+    const renderer = new PetRenderer({ resolveModelUrl: () => 'model.vrm', onDraw });
+    await renderer.mount(canvas, manifest, 'model.vrm');
     renderer.setVisible(true, 0);
 
-    // 显式表情触发 -> 绘制 happy 表情帧
+    // 显式表情触发 -> 记录 happy 状态
     expect(renderer.setExpression('happy', 100, { durationMs: 1200, priority: 3 })).toBe(true);
+    expect(renderer.getActiveExpression()).toBe('happy');
     frames.shift()!(200);
-    expect(onDraw.mock.lastCall?.[2].rect).toEqual(manifest.expressions!.happy);
+    expect(onDraw.mock.lastCall?.[2].clipId).toBe('idle');
 
-    // 打盹待机动作 -> 切换到 sleepy 表情帧
+    // 打盹待机动作 -> 切换到坐姿打盹动作 sit-doze
     renderer.clearExpression();
     renderer.playIdleAction('doze', 300, 1000);
     frames.shift()!(600);
-    expect(onDraw.mock.lastCall?.[2].rect).toEqual(manifest.expressions!.sleepy);
+    expect(onDraw.mock.lastCall?.[2].clipId).toBe('sit-doze');
 
-    // 拖拽提起 -> 初期 surprised，久拖超过 2200ms 切到 angry
+    // 拖拽提起 -> 切换到 drag-dangle 悬空挣扎动作
     renderer.setEdgePeek({ side: null, dragging: true }, 1000);
     frames.shift()!(1200);
-    expect(onDraw.mock.lastCall?.[2].rect).toEqual(manifest.expressions!.surprised);
-    frames.shift()!(3500);
-    expect(onDraw.mock.lastCall?.[2].rect).toEqual(manifest.expressions!.angry);
+    expect(onDraw.mock.lastCall?.[2].clipId).toBe('drag-dangle');
 
     renderer.dispose();
   });

@@ -1,0 +1,7 @@
+Model: Blue Pixie (100Avatars R3)
+Creator: Polygonal-Mind (via Open Source Avatars / ToxSam/open-source-avatars)
+License: CC0 1.0 Universal (Public Domain Dedication)
+Source: https://github.com/ToxSam/open-source-avatars/blob/main/data/avatars/100avatars-r3.json
+
+To the extent possible under law, the creators have waived all copyright and
+related or neighboring rights to this work under CC0 1.0 Universal.

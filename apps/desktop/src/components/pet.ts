@@ -1,6 +1,5 @@
-import type { FrameRect, IdleActionId } from '../types';
-import { PetRenderer } from '../animation/renderer';
-import type { AnimationSample } from '../animation/clock';
+import type { EdgeSide, FrameRect, IdleActionId } from '../types';
+import { PetRenderer, type AnimationSample } from '../animation/renderer';
 import { defaultPet } from '../assets/builtin-pets';
 
 import type { AlphaMask } from '../animation/hit-mask';
@@ -74,16 +73,17 @@ export function mountPet(
     onDraw: (timestamp: number, state: string, sample: AnimationSample) => void;
     onAnimationEnd?: (state: string, timestamp: number) => void;
     onIdleActionStart?: (actionId: IdleActionId, timestamp: number) => void;
+    onEdgeRecoil?: (side: EdgeSide, timestamp: number) => void;
   },
 ): { renderer: PetRenderer; ready: Promise<void>; mountDefault: () => Promise<void> } {
   const manifest = defaultPet.manifest;
-  const atlasUrl = defaultPet.atlasUrl;
+  const modelUrl = defaultPet.modelUrl;
   canvas.width = Math.round(canvas.clientWidth * window.devicePixelRatio);
   canvas.height = Math.round(canvas.clientHeight * window.devicePixelRatio);
   canvas.setAttribute('aria-label', manifest.name);
-  // 图集 URL 在应用入口绑定，清单中的 atlas.path 仍是包内的相对路径。
-  const renderer = new PetRenderer({ ...options, resolveAtlasUrl: () => atlasUrl, viewport: petViewport });
-  const mountDefault = () => renderer.mount(canvas, manifest, atlasUrl);
+  const renderer = new PetRenderer({ ...options, resolveModelUrl: () => modelUrl, viewport: petViewport });
+  const mountDefault = () =>
+    renderer.mount(canvas, manifest, modelUrl, defaultPet.animationOverrideUrls, defaultPet.poseCorrectives);
   const ready = mountDefault();
   renderer.setFps(options.fps);
   if (options.state) renderer.setState(options.state, performance.now());

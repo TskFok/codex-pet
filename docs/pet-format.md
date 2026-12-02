@@ -1,63 +1,60 @@
-# 桌宠动画包格式
+# 桌宠 3D 模型包格式（VRM 1.0 / 0.x）
 
-应用的动画包由 UTF-8 编码的 `pet.json` 和一张静态 PNG 或 WebP 图集组成。旧包导入时生成应用格式第 1 版清单，并逐字节复制图集为 `atlas.png` 或 `atlas.webp`。内部版本与 Codex 旧图集的布局版本独立。
+应用已全面升级为基于 **VRM + 共享 `.vrma` 动作库 + Three.js WebGL2** 的纯 3D 桌宠渲染架构。每个宠物包由 UTF-8 编码的 `pet.json`（第 2 版清单）与主 `.vrm` 角色模型（及可选的 `.vrma` 覆盖动画）组成。
 
-## 第 1 版清单
+## 第 2 版清单（`pet.json`）
 
 ```json
 {
-  "version": 1,
-  "id": "example-pet",
-  "name": "示例桌宠",
-  "atlas": {
-    "path": "atlas.webp",
-    "width": 384,
-    "height": 208,
-    "cellWidth": 192,
-    "cellHeight": 208
+  "version": 2,
+  "id": "chibi-starter-vrm",
+  "name": "小蓝精灵",
+  "model": {
+    "path": "model.vrm",
+    "scale": 1.0,
+    "yOffset": 0.0,
+    "cameraFov": 26,
+    "cameraDistance": 2.45,
+    "cameraTargetY": 0.52
   },
-  "animations": {
-    "idle": {
-      "frames": [
-        {"rect": {"x": 0, "y": 0, "width": 192, "height": 208}, "durationMs": 280},
-        {"rect": {"x": 192, "y": 0, "width": 192, "height": 208}, "durationMs": 110}
-      ],
-      "loopStart": 0
-    }
+  "expressionMap": {
+    "happy": "happy",
+    "excited": "happy",
+    "confused": "neutral",
+    "angry": "angry",
+    "shy": "relaxed",
+    "sleepy": "relaxed",
+    "surprised": "surprised",
+    "dizzy": "sad"
+  },
+  "animationOverrides": {
+    "sit-idle": "animations/custom-sit.vrma"
   }
 }
 ```
 
-- `id` 是跨平台文件名可用的单段标识，`name` 是非空显示名称。
-- `atlas.path` 是包内相对路径，扩展名为 `.png` 或 `.webp`，可用 `/` 分隔子目录。路径各段须为跨平台可用的文件名。绝对路径、`.`、`..`、反斜杠、Windows 设备名、备用数据流、链接和重解析点都会被拒绝。
-- `atlas.width`、`atlas.height`、`atlas.cellWidth` 和 `atlas.cellHeight` 使用正整数像素。图集大小须与实际解码尺寸一致，格子大小须在图集内。清单和图集各自最多 20 MiB，图集宽高各自最多 4096 像素。
-- `animations` 是按动作名称索引的非空对象。每个动作有至少一帧，帧按数组顺序播放。帧使用显式矩形，可跨行排列，也可使用不同于格子大小的矩形。矩形以图集左上角为原点，右、下边界分别可等于图集宽、高。
-- `durationMs` 是正整数毫秒。`loopStart` 是可选的零基帧索引。首次播到末帧后，循环从该索引开始。字段省略时动作播放一次，之后保持末帧，直到上层切换动作。
-- 可选的 `lookDirections` 是 16 个静态矩形，从正北开始顺时针排列，间隔 22.5°，索引 8 为正南。它们独立于普通动作。没有方向素材时省略该字段。
-- 可选的 `expressions` 是按表情名称索引的非空静态矩形映射（如 `happy`、`excited`、`confused`、`angry`、`shy`、`sleepy`、`surprised`、`dizzy`），用于待机、互动、拖拽、鼠标反馈与自主活动的情绪切换。没有表情素材时省略该字段。
+### 字段说明
 
-Rust 的 `pet_core::pet_package::load_pet` 从动画包目录读取并校验清单和图集。桌面前端的 `apps/desktop/src/types.ts` 定义对应的 JSON 类型。
+- `version`：固定为 `2`。
+- `id`：跨平台文件名可用的单段标识；`name`：非空显示名称。
+- `model.path`：包内相对路径，扩展名必须为 `.vrm`（支持 VRM 1.0 `VRMC_vrm` 与 VRM 0.x `VRM` GLB 容器），单文件最大 `32 MiB`。绝对路径、`.`、`..`、反斜杠、Windows 设备名、符号链接和重解析点都会被拒绝。
+- `model.scale`、`yOffset`、`cameraFov`、`cameraDistance`、`cameraTargetY`：可选校准参数；前端加载器会自动将任意比例的 VRM 脚底归一化至 `y = 0`、高度归一化至 `1.0 * scale`，确保坐姿与 3D 工位办公椅/书桌精准对齐。
+- `expressionMap`：可选情绪映射表，将应用内 8 种情绪（`happy`、`excited`、`confused`、`angry`、`shy`、`sleepy`、`surprised`、`dizzy`）映射到模型自身的 VRM 表情预设或自定义表情名。
+- `animationOverrides`：可选动作覆盖映射，键为共享动作名（如 `idle`、`sit-idle`、`work-typing`、`drag-dangle` 等），值为包内相对 `.vrma` 路径（单文件最大 `4 MiB`，须包含 `VRMC_vrm_animation` 扩展）。
 
-## 旧包映射
+## 共享 `.vrma` 动作库
 
-源目录的 `pet.json` 使用 `id`、`displayName` 和 `spritesheetPath`。`displayName` 复制为 `name`。应用清单只保留对应上述字段的信息，旧包描述留在原始清单。缺省的 `spriteVersionNumber` 按 1 处理，显式支持 1 和 2。两个布局都是 8 列，每格 192×208 像素。v1 图集为 1536×1872，v2 为 1536×2288。
+应用内置 22 个标准 `VRMC_vrm_animation` v1.0 共享动作（位于 `apps/desktop/src/assets/animations/`），所有 VRM 角色自动复用，无需逐模型重制动画：
 
-| 行索引 | 动作 | 帧时长（毫秒） | 播放 |
-| --- | --- | --- | --- |
-| 0 | `idle` | 280、110、110、140、140、320 | 从第 0 帧循环 |
-| 1 | `running-right` | 前 7 帧各 120，末帧 220 | 从第 0 帧循环 |
-| 2 | `running-left` | 前 7 帧各 120，末帧 220 | 从第 0 帧循环 |
-| 3 | `waving` | 前 3 帧各 140，末帧 280 | 一次 |
-| 4 | `jumping` | 前 4 帧各 140，末帧 280 | 一次 |
-| 5 | `failed` | 前 7 帧各 140，末帧 240 | 一次 |
-| 6 | `waiting` | 前 5 帧各 150，末帧 260 | 从第 0 帧循环 |
-| 7 | `running` | 前 5 帧各 120，末帧 220 | 从第 0 帧循环 |
-| 8 | `review` | 前 5 帧各 150，末帧 280 | 从第 0 帧循环 |
+- **基础与任务**：`idle`、`running-right`、`running-left`、`running`、`waving`、`jumping`、`waiting`、`review`、`failed`、`stretch`
+- **坐姿与休息**：`sit-enter`、`sit-idle`（坐姿晃脚）、`sit-doze`（坐姿打盹）、`sit-exit`、`sleep-curl`（蜷缩打盹）
+- **全 3D 工位办公**：`work-typing`、`work-sprint`、`work-think`、`work-confirm`
+- **桌宠交互**：`drag-dangle`（被拎悬空扑腾挣扎）、`edge-peek-left`、`edge-peek-right`
 
-待机一轮是 1100 毫秒。v2 的第 9 和第 10 行按顺序对应 `lookDirections` 的 16 个索引。
+可通过 `node scripts/desktop-pet/generate-vrma.mjs` 重新生成基础 `.vrma` 动作，或在 Blender 中导入并艺术精修后直接覆盖替换。
 
-## 安装与重试
+## 导入与协议加载
 
-调用 `import_pet(source, destination)` 时，`destination` 是最终包目录，通常为 `AppPaths::pets` 下一个全新的子目录。导入先校验源清单、路径和图集内容，再在目标的父目录中创建私有暂存目录。两个文件写入并同步后，以原子操作发布目录。目标已存在时返回错误并保留其中内容。发布前失败可以使用同一目标重试。若发布完成后同步父目录失败，调用方可使用 `load_pet` 确认已发布的完整包。
-
-应用素材存放在应用数据目录的 `pets/` 内，历史日志的清空仅影响历史数据。直接从内部包重新加载时，图集从该包的相对路径读取。
+- **一键单文件导入**：`pet_core::pet_package::import_pet_to_library_with_reserved` 同时支持导入完整目录包或单个 `.vrm` 文件；导入单文件时会自动校验 GLB/VRM 头、提取模型元信息名称并生成默认 `pet.json`，原子发布到 `AppPaths::pets/<id>/`。
+- **零 Base64 二进制流加载**：桌面端注册了 Tauri 自定义协议 `pet-asset://`（Windows 为 `http://pet-asset.localhost`），按 `pet_core::pet_package::load_pet_file` 校验安全路径后直接返回 `model/gltf-binary` 原始字节流。
+- **旧配置平滑迁移**：历史 `preferences.json` 中指向旧 2D 内置宠物（`yueying-cape-dancer`、`deepseek-whale-maid`）的配置会在加载时自动回退至默认 3D 宠物 `chibi-starter-vrm`。

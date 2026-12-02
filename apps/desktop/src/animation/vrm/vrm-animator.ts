@@ -1,0 +1,400 @@
+import * as THREE from 'three';
+import { VRMExpressionPresetName, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
+import { SHARED_VRMA_CLIPS, type VrmClipId } from '../../assets/animations';
+import type { PetExpressionId, PetManifest, PoseCorrectiveConfig } from '../../types';
+import type { LoadedVrmAsset } from './vrm-loader';
+
+const DEFAULT_EXPRESSION_MAP: Readonly<Record<PetExpressionId, string>> = {
+  happy: VRMExpressionPresetName.Happy,
+  excited: VRMExpressionPresetName.Happy,
+  confused: VRMExpressionPresetName.Neutral,
+  angry: VRMExpressionPresetName.Angry,
+  shy: VRMExpressionPresetName.Relaxed,
+  sleepy: VRMExpressionPresetName.Relaxed,
+  surprised: VRMExpressionPresetName.Surprised,
+  dizzy: VRMExpressionPresetName.Sad,
+  smug: VRMExpressionPresetName.Happy,
+  wink: VRMExpressionPresetName.Happy,
+};
+
+const EXPRESSION_PRESETS = [
+  VRMExpressionPresetName.Happy,
+  VRMExpressionPresetName.Angry,
+  VRMExpressionPresetName.Sad,
+  VRMExpressionPresetName.Relaxed,
+  VRMExpressionPresetName.Surprised,
+  VRMExpressionPresetName.Neutral,
+] as const;
+
+interface CompiledCorrectiveTrigger {
+  bone: THREE.Object3D;
+  conversion: THREE.Quaternion;
+  conversionInv: THREE.Quaternion;
+  inverseRest: THREE.Quaternion;
+  target: THREE.Quaternion;
+  low: number;
+  high: number;
+}
+
+interface CompiledCorrectiveRule {
+  expression: string;
+  triggers: CompiledCorrectiveTrigger[];
+}
+
+export interface VrmPoseCommand {
+  clipId: VrmClipId;
+  /** 一次性动作播完是否需要回调通知上层 */
+  notifyOnce?: boolean;
+  /** 可选覆盖表情（与骨骼动作完全正交叠加） */
+  expression?: PetExpressionId;
+  /** 表情叠加强度 [0, 1] */
+  expressionWeight?: number;
+  /** 连续视线瞄准点（归一化 [-1, 1]，向右/向下为正） */
+  lookX?: number;
+  lookY?: number;
+  /** 是否开启视线追踪 */
+  lookActive?: boolean;
+  /** 根节点 3D 世界位置偏移 */
+  position?: { x: number; y: number; z: number };
+  /** 根节点 3D 欧拉角（弧度） */
+  rotation?: { x: number; y: number; z: number };
+  /** 围绕后颈支点摆动（拖拽提溜专用） */
+  collarPivotAngle?: number;
+  /** 外部惯性风力（用于 SpringBone 头发/鲸尾/裙摆甩动） */
+  inertiaX?: number;
+  inertiaY?: number;
+  /** 可选缩放脉冲（点击弹性） */
+  scaleX?: number;
+  scaleY?: number;
+}
+
+function quatFromWxyz(wxyz: readonly number[]): THREE.Quaternion {
+  return new THREE.Quaternion(wxyz[1], wxyz[2], wxyz[3], wxyz[0]).normalize();
+}
+
+export class VrmAnimator {
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly actions = new Map<VrmClipId, THREE.AnimationAction>();
+  private readonly expressionWeights = new Map<string, number>();
+  private readonly managedExpressions = new Set<string>(EXPRESSION_PRESETS);
+  private readonly correctives: CompiledCorrectiveRule[] = [];
+  private readonly lookTarget = new THREE.Object3D();
+  private readonly basePivot = new THREE.Vector3();
+  private readonly headWorldPos = new THREE.Vector3();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly appliedLookOffset = new THREE.Quaternion();
+  private hasAppliedLookOffset = false;
+  private readonly collarPivotY: number;
+  private currentClip?: VrmClipId;
+  private currentAction?: THREE.AnimationAction;
+  private clipFinished = false;
+  private blinkTimer = 2.4;
+  private blinkPhase = -1;
+  private lookSmoothed = new THREE.Vector2(0, 0);
+
+  constructor(
+    private readonly asset: LoadedVrmAsset,
+    private readonly manifest: PetManifest,
+    scene: THREE.Scene,
+    poseCorrectives?: PoseCorrectiveConfig,
+  ) {
+    this.mixer = new THREE.AnimationMixer(asset.vrm.scene);
+
+    // 收集清单映射中的所有自定义表情名（如 excited、sleepy、mouthClosed），确保清除时绝不残留
+    if (manifest.expressionMap) {
+      for (const target of Object.values(manifest.expressionMap)) {
+        if (target) this.managedExpressions.add(target);
+      }
+    }
+
+    // 编译可选的姿态校正形态键规则（如 DeepSeek娘的 18 组裙摆/长发防穿模校正键）
+    if (poseCorrectives?.correctives && asset.vrm.humanoid) {
+      for (const rule of poseCorrectives.correctives) {
+        if (!asset.vrm.expressionManager?.getExpression(rule.expression)) continue;
+        const triggers: CompiledCorrectiveTrigger[] = [];
+        let valid = true;
+        for (const t of rule.triggers) {
+          const bone = asset.vrm.humanoid.getRawBoneNode(t.vrm_humanoid_bone as VRMHumanBoneName);
+          if (!bone) {
+            valid = false;
+            break;
+          }
+          const conversion = quatFromWxyz(t.vrm_to_blender_basis_quaternion_wxyz);
+          triggers.push({
+            bone,
+            conversion,
+            conversionInv: conversion.clone().invert(),
+            inverseRest: quatFromWxyz(t.vrm_raw_local_rest_quaternion_wxyz).invert(),
+            target: quatFromWxyz(t.target_quaternion_wxyz),
+            low: t.cos_zero,
+            high: t.cos_full,
+          });
+        }
+        if (valid && triggers.length > 0) {
+          this.correctives.push({ expression: rule.expression, triggers });
+        }
+      }
+    }
+
+    // 根据实际归一化后的颈/头骨高度自动确定拖拽后领支点高度
+    asset.root.updateMatrixWorld(true);
+    const neckNode =
+      asset.vrm.humanoid?.getNormalizedBoneNode('neck') ??
+      asset.vrm.humanoid?.getNormalizedBoneNode('head');
+    if (neckNode) {
+      neckNode.getWorldPosition(this.headWorldPos);
+      this.collarPivotY = Math.max(0.35, Math.min(0.85, this.headWorldPos.y));
+    } else {
+      this.collarPivotY = 0.65;
+    }
+
+    this.lookTarget.position.set(0, this.collarPivotY + 0.08, 2.2);
+    scene.add(this.lookTarget);
+    if (asset.vrm.lookAt) {
+      asset.vrm.lookAt.target = this.lookTarget;
+    }
+
+    for (const [id, clip] of asset.clips.entries()) {
+      const action = this.mixer.clipAction(clip);
+      const spec = SHARED_VRMA_CLIPS[id];
+      if (!spec.loop) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      } else {
+        action.setLoop(THREE.LoopRepeat, Infinity);
+      }
+      this.actions.set(id, action);
+    }
+
+    this.mixer.addEventListener('finished', (event) => {
+      if (event.action === this.currentAction) {
+        this.clipFinished = true;
+      }
+    });
+  }
+
+  get activeClip(): VrmClipId | undefined {
+    return this.currentClip;
+  }
+
+  get isClipFinished(): boolean {
+    return this.clipFinished;
+  }
+
+  playClip(clipId: VrmClipId, forceRestart = false): void {
+    if (this.currentClip === clipId && !forceRestart) return;
+    const next = this.actions.get(clipId) ?? this.actions.get('idle');
+    if (!next) return;
+
+    const spec = SHARED_VRMA_CLIPS[clipId];
+    const prev = this.currentAction;
+    this.currentClip = clipId;
+    this.clipFinished = false;
+
+    next.reset();
+    next.enabled = true;
+    next.setEffectiveTimeScale(1);
+    next.setEffectiveWeight(1);
+    next.play();
+
+    if (prev && prev !== next) {
+      prev.crossFadeTo(next, spec.fadeSec, false);
+    }
+    this.currentAction = next;
+  }
+
+  private resolveExpressionName(id: PetExpressionId | undefined): string | undefined {
+    if (!id) return undefined;
+    const mapped = this.manifest.expressionMap?.[id] ?? DEFAULT_EXPRESSION_MAP[id];
+    const manager = this.asset.vrm.expressionManager;
+    if (manager && mapped && !manager.getExpression(mapped)) {
+      return DEFAULT_EXPRESSION_MAP[id];
+    }
+    return mapped;
+  }
+
+  private updateExpressions(dt: number, expression?: PetExpressionId, targetWeight = 1): void {
+    const manager = this.asset.vrm.expressionManager;
+    if (!manager) return;
+
+    const activeName = this.resolveExpressionName(expression);
+    if (activeName) this.managedExpressions.add(activeName);
+
+    const blend = 1 - Math.exp(-14 * dt);
+    for (const name of this.managedExpressions) {
+      const exprObj = manager.getExpression(name);
+      if (!exprObj) continue;
+      const desired = name === activeName ? Math.max(0, Math.min(1, targetWeight)) : 0;
+      let next: number;
+      if (exprObj.isBinary) {
+        // 含表情叠层的二值表情直接清晰切换，避免缓慢插值跨越 0.5 阈值时产生延迟
+        next = desired > 0.35 ? 1 : 0;
+      } else {
+        const prev = this.expressionWeights.get(name) ?? 0;
+        next = prev + (desired - prev) * blend;
+        if (next < 0.004) next = 0;
+      }
+      this.expressionWeights.set(name, next);
+      manager.setValue(name, next);
+    }
+
+    // 自然眨眼：若模型自带独立 sleepy 表情则交由原生 overrideBlink 接管，wink 单眼眨期间也暂停双眼自动眨眼
+    const hasNativeSleepy = Boolean(manager.getExpression('sleepy'));
+    const activeExprObj = activeName ? manager.getExpression(activeName) : undefined;
+    const blocksBlink = activeExprObj?.overrideBlink === 'block';
+    const suppressBlink =
+      blocksBlink ||
+      expression === 'happy' ||
+      expression === 'wink' ||
+      (expression === 'sleepy' && !hasNativeSleepy);
+    let blinkWeight = expression === 'sleepy' && !hasNativeSleepy ? 0.72 : 0;
+
+    if (!suppressBlink) {
+      if (this.blinkPhase >= 0) {
+        this.blinkPhase += dt / 0.16;
+        if (this.blinkPhase >= 1) {
+          this.blinkPhase = -1;
+          this.blinkTimer = 2.6 + Math.random() * 2.8;
+        } else {
+          blinkWeight = Math.sin(this.blinkPhase * Math.PI);
+        }
+      } else {
+        this.blinkTimer -= dt;
+        if (this.blinkTimer <= 0) {
+          this.blinkPhase = 0;
+        }
+      }
+    } else {
+      this.blinkPhase = -1;
+    }
+
+    if (manager.getExpression(VRMExpressionPresetName.Blink)) {
+      manager.setValue(VRMExpressionPresetName.Blink, blinkWeight);
+    }
+  }
+
+  private updatePoseCorrectives(): void {
+    if (this.correctives.length === 0) return;
+    const manager = this.asset.vrm.expressionManager;
+    if (!manager) return;
+
+    // 先将归一化人形骨骼同步至原始骨骼，再按 Blender 标定四元数规则计算防穿模校正权重
+    this.asset.vrm.humanoid?.update();
+    for (const rule of this.correctives) {
+      let weight = 1;
+      for (const t of rule.triggers) {
+        this.tmpQuat
+          .copy(t.bone.quaternion)
+          .premultiply(t.inverseRest)
+          .premultiply(t.conversion)
+          .multiply(t.conversionInv)
+          .normalize();
+        const dot = Math.abs(this.tmpQuat.dot(t.target));
+        const span = t.high - t.low;
+        const normalized = span > 1e-6 ? THREE.MathUtils.clamp((dot - t.low) / span, 0, 1) : dot >= t.high ? 1 : 0;
+        weight *= 0.5 - 0.5 * Math.cos(Math.PI * normalized);
+      }
+      manager.setValue(rule.expression, weight);
+    }
+  }
+
+  private clearAppliedLookOffset(): void {
+    if (!this.hasAppliedLookOffset) return;
+    const head = this.asset.vrm.humanoid?.getNormalizedBoneNode('head');
+    if (head) {
+      head.quaternion.multiply(this.tmpQuat.copy(this.appliedLookOffset).invert()).normalize();
+    }
+    this.appliedLookOffset.identity();
+    this.hasAppliedLookOffset = false;
+  }
+
+  private updateLookAt(dt: number, command: VrmPoseCommand): void {
+    const desiredX = command.lookActive ? Math.max(-1, Math.min(1, command.lookX ?? 0)) : 0;
+    const desiredY = command.lookActive ? Math.max(-1, Math.min(1, command.lookY ?? 0)) : 0;
+    const smooth = 1 - Math.exp(-9 * dt);
+    this.lookSmoothed.x += (desiredX - this.lookSmoothed.x) * smooth;
+    this.lookSmoothed.y += (desiredY - this.lookSmoothed.y) * smooth;
+
+    // 锚定到实时头骨世界坐标，保证站姿、坐姿与蜷缩态下的瞳孔视线方向均精确
+    const vrm: VRM = this.asset.vrm;
+    const head = vrm.humanoid?.getNormalizedBoneNode('head');
+    if (head) {
+      head.getWorldPosition(this.headWorldPos);
+      this.lookTarget.position.set(
+        this.headWorldPos.x + this.lookSmoothed.x * 1.15,
+        this.headWorldPos.y - this.lookSmoothed.y * 0.72,
+        this.headWorldPos.z + 2.0,
+      );
+      if (Math.hypot(this.lookSmoothed.x, this.lookSmoothed.y) > 0.005) {
+        // 使用可逆四元数叠加并记录本帧偏移，下帧在 AnimationMixer 采样前还原，
+        // 避免关键帧静止或 LoopOnce 钳位时 Three.js 跳过覆写导致头部无限累加旋转。
+        this.tmpEuler.set(this.lookSmoothed.y * 0.14, this.lookSmoothed.x * 0.24, 0, 'YXZ');
+        this.appliedLookOffset.setFromEuler(this.tmpEuler);
+        head.quaternion.multiply(this.appliedLookOffset).normalize();
+        this.hasAppliedLookOffset = true;
+      }
+    } else {
+      const rootPos = this.asset.root.position;
+      this.lookTarget.position.set(
+        rootPos.x + this.lookSmoothed.x * 1.15,
+        rootPos.y + this.collarPivotY + 0.08 - this.lookSmoothed.y * 0.72,
+        rootPos.z + 2.0,
+      );
+    }
+  }
+
+  private updateRootTransform(command: VrmPoseCommand): void {
+    const root = this.asset.root;
+    const pos = command.position ?? { x: 0, y: 0, z: 0 };
+    const rot = command.rotation ?? { x: 0, y: 0, z: 0 };
+    const sx = command.scaleX ?? 1;
+    const sy = command.scaleY ?? 1;
+
+    root.scale.set(sx, sy, (sx + sy) * 0.5);
+
+    if (command.collarPivotAngle && Math.abs(command.collarPivotAngle) > 1e-4) {
+      const angle = command.collarPivotAngle;
+      const py = this.collarPivotY;
+      this.basePivot.set(0, -py, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), angle);
+      root.position.set(pos.x + this.basePivot.x, pos.y + py + this.basePivot.y, pos.z);
+      root.rotation.set(rot.x, rot.y, rot.z + angle);
+    } else {
+      root.position.set(pos.x, pos.y, pos.z);
+      root.rotation.set(rot.x, rot.y, rot.z);
+    }
+    root.updateMatrixWorld(true);
+  }
+
+  private updateSpringBones(dt: number, inertiaX = 0, inertiaY = 0): void {
+    const springManager = this.asset.vrm.springBoneManager;
+    if (springManager && (Math.abs(inertiaX) > 1e-3 || Math.abs(inertiaY) > 1e-3)) {
+      for (const joint of springManager.joints) {
+        const dir = joint.settings.gravityDir;
+        dir.set(-inertiaX * 0.45, -1 + inertiaY * 0.2, 0).normalize();
+      }
+    } else if (springManager) {
+      for (const joint of springManager.joints) {
+        joint.settings.gravityDir.set(0, -1, 0);
+      }
+    }
+    this.asset.vrm.update(dt);
+  }
+
+  update(dtSec: number, command: VrmPoseCommand, forceRestart = false): void {
+    const dt = Math.max(0, Math.min(0.05, dtSec));
+    this.clearAppliedLookOffset();
+    this.playClip(command.clipId, forceRestart);
+    this.mixer.update(dt);
+    this.updateRootTransform(command);
+    this.updateLookAt(dt, command);
+    this.updateExpressions(dt, command.expression, command.expressionWeight ?? 1);
+    this.updatePoseCorrectives();
+    this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0);
+  }
+
+  dispose(scene: THREE.Scene): void {
+    this.mixer.stopAllAction();
+    scene.remove(this.lookTarget);
+  }
+}

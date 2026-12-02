@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "id": "chibi-starter-vrm",
+  "name": "小蓝精灵",
+  "model": {
+    "path": "model.vrm",
+    "scale": 1.0,
+    "yOffset": 0.0,
+    "cameraFov": 26,
+    "cameraDistance": 2.45,
+    "cameraTargetY": 0.52
+  },
+  "expressionMap": {
+    "happy": "happy",
+    "excited": "happy",
+    "confused": "neutral",
+    "angry": "angry",
+    "shy": "relaxed",
+    "sleepy": "relaxed",
+    "surprised": "surprised",
+    "dizzy": "sad"
+  }
+}

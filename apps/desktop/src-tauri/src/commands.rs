@@ -10,16 +10,12 @@ use crate::{
         BUILTIN_PET_IDS, BUILTIN_PETS, Preferences, Settings, SettingsPatch, is_builtin_pet,
     },
 };
-use base64::Engine;
 use pet_core::{
     AppPaths, PetSnapshot, SessionKey, StorageError, paths,
     pet_package::{self, PetManifest},
 };
 use serde::Serialize;
-use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -56,6 +52,13 @@ pub fn get_edge_state(app: tauri::AppHandle) -> EdgePeekState {
 #[tauri::command]
 pub fn undock_pet_edge(app: tauri::AppHandle) -> Result<bool> {
     platform::undock_pet_edge(&app).map_err(|e| CommandError::new("placement", e))
+}
+
+#[tauri::command]
+pub async fn reposition_pet_edge(app: tauri::AppHandle, delta_y: f64) -> Result<bool> {
+    platform::reposition_pet_edge(&app, delta_y)
+        .await
+        .map_err(|e| CommandError::new("placement", e))
 }
 
 #[derive(Default)]
@@ -392,8 +395,9 @@ pub struct PetChoice {
 #[tauri::command]
 pub async fn choose_pet_directory() -> Result<Option<PathBuf>> {
     Ok(rfd::AsyncFileDialog::new()
-        .set_title("选择含 pet.json 和图集的宠物包目录")
-        .pick_folder()
+        .set_title("选择 VRM 3D 模型（.vrm）")
+        .add_filter("VRM 3D 模型", &["vrm"])
+        .pick_file()
         .await
         .map(|f| f.path().into()))
 }
@@ -402,7 +406,7 @@ pub async fn import_pet_package(path: PathBuf) -> Result<PetManifest> {
     if !path.is_absolute() {
         return Err(CommandError::new(
             "pet_package",
-            "请选择绝对路径的宠物包目录",
+            "请选择绝对路径的 VRM 模型或宠物包目录",
         ));
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -423,15 +427,22 @@ fn library_path(paths: &AppPaths, id: &str) -> Result<PathBuf> {
     }
     Ok(paths.pets.join(id))
 }
-fn verified_pet(paths: &AppPaths, id: &str) -> Result<(PetManifest, Vec<u8>)> {
-    let (manifest, bytes) = pet_package::load_pet_with_atlas(&library_path(paths, id)?)?;
+fn verified_pet(paths: &AppPaths, id: &str) -> Result<PetManifest> {
+    let manifest = pet_package::load_pet(&library_path(paths, id)?)?;
     if manifest.id != id {
         return Err(CommandError::new(
             "pet_package",
             "宠物包目录和注册标识不匹配",
         ));
     }
-    Ok((manifest, bytes))
+    Ok(manifest)
+}
+pub(crate) fn pet_asset_url(pet_id: &str, relative_path: &str) -> String {
+    #[cfg(target_os = "windows")]
+    let origin = "http://pet-asset.localhost";
+    #[cfg(not(target_os = "windows"))]
+    let origin = "pet-asset://localhost";
+    format!("{origin}/{pet_id}/{relative_path}")
 }
 pub(crate) fn builtin_pet_choices() -> Vec<PetChoice> {
     BUILTIN_PETS
@@ -476,27 +487,24 @@ pub async fn list_pets() -> Result<Vec<PetChoice>> {
 #[serde(rename_all = "camelCase")]
 pub struct PetAsset {
     manifest: PetManifest,
-    atlas_url: String,
+    model_url: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    animation_override_urls: BTreeMap<String, String>,
 }
 #[tauri::command]
 pub async fn get_pet_asset(id: String) -> Result<PetAsset> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (manifest, bytes) = verified_pet(&notification_paths()?, &id)?;
-        let mime = if Path::new(&manifest.atlas.path)
-            .extension()
-            .is_some_and(|s| s == "png")
-        {
-            "image/png"
-        } else {
-            "image/webp"
-        };
-        let atlas_url = format!(
-            "data:{mime};base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        );
+        let manifest = verified_pet(&notification_paths()?, &id)?;
+        let model_url = pet_asset_url(&manifest.id, &manifest.model.path);
+        let animation_override_urls = manifest
+            .animation_overrides
+            .iter()
+            .map(|(state, rel)| (state.clone(), pet_asset_url(&manifest.id, rel)))
+            .collect();
         Ok(PetAsset {
             manifest,
-            atlas_url,
+            model_url,
+            animation_override_urls,
         })
     })
     .await
@@ -632,7 +640,7 @@ mod settings_commit_tests {
         }
     }
     #[test]
-    fn empty_library_lists_both_builtin_pets_in_default_order() {
+    fn empty_library_lists_builtin_vrm_pet_in_default_order() {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::under(&dir.path().canonicalize().unwrap().join("app"));
         let choices = list_pet_choices(&paths).unwrap();
@@ -642,8 +650,8 @@ mod settings_commit_tests {
                 .map(|pet| (pet.id.as_str(), pet.name.as_str()))
                 .collect::<Vec<_>>(),
             [
-                ("yueying-cape-dancer", "夏乌拉"),
-                ("deepseek-whale-maid", "DeepSeek娘"),
+                ("deepseek-whale-maid-3d", "DeepSeek娘"),
+                ("chibi-starter-vrm", "小蓝精灵"),
             ]
         );
     }
@@ -665,10 +673,10 @@ mod settings_commit_tests {
         };
         assert_eq!(
             Preferences::load(&paths).unwrap().pet_id,
-            "yueying-cape-dancer"
+            "deepseek-whale-maid-3d"
         );
-        let selected = select("deepseek-whale-maid").unwrap();
-        assert_eq!(selected.preferences.pet_id, "deepseek-whale-maid");
+        let selected = select("chibi-starter-vrm").unwrap();
+        assert_eq!(selected.preferences.pet_id, "chibi-starter-vrm");
         assert!(!paths.pets.exists());
         assert!(matches!(
             select("unknown-pet"),

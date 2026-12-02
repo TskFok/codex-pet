@@ -39,6 +39,8 @@ const EXPRESSION_PRESETS: &[(&str, &str, &str)] = &[
     ("sleepy", "困倦", "呼噜… 有点困了，稍微眯一小会儿…"),
     ("surprised", "惊讶", "呜哇！吓了我一大跳！"),
     ("dizzy", "晕乎", "天旋地转… 眼前全是小星星…"),
+    ("smug", "得意", "嘿嘿，这波隐身技巧是不是天衣无缝~"),
+    ("wink", "眨眼", "被你发现啦 ♪ 算你眼力厉害！"),
 ];
 
 #[derive(Debug, PartialEq)]

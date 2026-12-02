@@ -5,6 +5,7 @@ import { builtinPets, defaultPet } from '../assets/builtin-pets';
 import type { AlphaMask } from '../animation/hit-mask';
 import type {
   EdgePeekState,
+  EdgeSide,
   FrameRect,
   IdleActionId,
   NotificationRecord,
@@ -219,12 +220,24 @@ export function bindReminder(
   let edgeState: EdgePeekState = { side: null, dragging: false };
   let edgeRevision = 0;
   let undocking = false;
+  let edgeRepositionTimer: ReturnType<typeof setTimeout> | undefined;
+  let edgeRepositionDirection = 1;
+
+  function clearEdgeRepositionTimer() {
+    if (edgeRepositionTimer !== undefined) {
+      clearTimeout(edgeRepositionTimer);
+      edgeRepositionTimer = undefined;
+    }
+  }
 
   function applyEdgeState(next: EdgePeekState) {
     if (stopped || validationState) return;
     const entered = next.side !== null && edgeState.side === null;
     const dragChanged = next.dragging !== edgeState.dragging;
     const startedDrag = next.dragging && !edgeState.dragging;
+    if (!next.side || next.dragging) {
+      clearEdgeRepositionTimer();
+    }
     edgeState = next;
     const now = performance.now();
     pet.renderer.setEdgePeek?.(next, now);
@@ -595,6 +608,7 @@ export function bindReminder(
     if (edgeState.side) {
       if (edgeState.dragging || undocking) return;
       if ((event.clickCount ?? 1) >= 2) {
+        clearEdgeRepositionTimer();
         undocking = true;
         void api.undockPetEdge().then((moved) => {
           if (!moved || stopped || edgeState.dragging) return;
@@ -602,8 +616,24 @@ export function bindReminder(
           applyInteraction(interactions.handleEdgeUndock(time, { petName }), time, { fromClick: true });
         }).catch(console.error).finally(() => { undocking = false; });
       } else {
-        pet.renderer.triggerEdgePeekStartle?.(now);
-        applyInteraction(interactions.handleEdgeClick(event, now, { petName }), now, { fromClick: true });
+        const stage = pet.renderer.triggerEdgePeekCaught
+          ? pet.renderer.triggerEdgePeekCaught(now)
+          : (pet.renderer.triggerEdgePeekStartle?.(now), 'startle' as const);
+        applyInteraction(interactions.handleEdgeClick(event, now, { petName }, stage), now, { fromClick: true });
+        clearEdgeRepositionTimer();
+        if (stage === 'startle' && !validationState && !hasUrgentAttention()) {
+          // 捉迷藏彩蛋：被点中惊跳缩回后，偷偷沿着当前屏幕侧边换个高度继续藏
+          const dockedSide = edgeState.side;
+          const deltaY = edgeRepositionDirection * (120 + Math.round(Math.random() * 50));
+          edgeRepositionDirection *= -1;
+          edgeRepositionTimer = setTimeout(() => {
+            edgeRepositionTimer = undefined;
+            if (stopped || undocking || edgeState.dragging || edgeState.side !== dockedSide || hasUrgentAttention()) {
+              return;
+            }
+            void Promise.resolve(api.repositionPetEdge(deltaY)).catch(() => {});
+          }, 380);
+        }
       }
       return;
     }
@@ -627,7 +657,10 @@ export function bindReminder(
 
   function handlePointer(event: PetPointerEvent) {
     if (stopped || edgeState.dragging || (!edgeState.side && (!mouseAllowed() || interactionStep))) return;
-    const zone = !edgeState.side && event.hoveringPet && !event.hoveringBubble ? classifyHitZone(event.x, event.y) : undefined;
+    const zone =
+      !edgeState.side && event.hoveringPet && !event.hoveringBubble
+        ? pet.renderer.hitZoneAt?.(event.x, event.y) ?? classifyHitZone(event.x, event.y)
+        : undefined;
     const sound = pet.renderer.handlePointer?.(event, zone, performance.now());
     if (sound && (settings?.interactionSound ?? true)) {
       void Promise.resolve(api.playPetSound(sound)).catch(console.error);
@@ -1542,7 +1575,13 @@ export function bindReminder(
     try {
       const asset = builtinPets.get(petId) ?? await api.asset(petId);
       if (token !== change || stopped) return;
-      await pet.renderer.mount(canvas, asset.manifest, asset.atlasUrl);
+      await pet.renderer.mount(
+        canvas,
+        asset.manifest,
+        asset.modelUrl,
+        asset.animationOverrideUrls,
+        asset.poseCorrectives,
+      );
       if (token !== change || stopped) return;
       petName = asset.manifest.name;
       canvas.setAttribute('aria-label', petName);
@@ -1717,6 +1756,15 @@ export function bindReminder(
         void Promise.resolve(api.playPetSound('ambient_murmur')).catch(console.error);
       }
     },
+    edgeRecoiled(side: EdgeSide, timestamp: number) {
+      if (stopped || validationState || edgeState.dragging || edgeState.side !== side || hasUrgentAttention()) {
+        return;
+      }
+      const outcome = interactions.handleEdgeRecoil(side, timestamp, { petName });
+      if (outcome) {
+        applyInteraction(outcome, timestamp);
+      }
+    },
     animationEnded(state: string, timestamp: number) {
       if (stopped || validationState) return;
       if (interactionStep && !interactionStep.timed && interactionStep.state === state) {
@@ -1748,6 +1796,7 @@ export function bindReminder(
     stop() {
       stopped = true;
       const now = performance.now();
+      clearEdgeRepositionTimer();
       clearAllReminderAutoCloseTimers();
       clearAllEphemeralBubbles();
       clearInteractionAnimation();

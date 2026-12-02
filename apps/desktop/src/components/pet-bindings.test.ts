@@ -8,8 +8,8 @@ import { bindReminder } from './pet-bindings';
 import { mountPet } from './pet';
 import type { EdgePeekState, PetSnapshot, Settings } from '../types';
 import fixture from '../../../../tests/fixtures/events/child-folding.json';
-import defaultAtlasUrl from '../../../../pet-output/yueying-cape-dancer/package/spritesheet.webp?url';
-import whaleMaidAtlasUrl from '../../../../pet-output/deepseek-whale-maid/package/spritesheet.webp?url';
+import defaultModelUrl from '../../../../pet-output/deepseek-whale-maid-3d/package/model.vrm?url';
+import starterModelUrl from '../../../../pet-output/chibi-starter-vrm/package/model.vrm?url';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 
@@ -30,13 +30,13 @@ function singleAttentionSnapshot(): PetSnapshot {
   return snap;
 }
 
-it('直接通过内置图集切换 DeepSeek 娘和夏乌拉，并更新桌宠名称', async () => {
+it('直接通过内置 VRM 模型加载默认桌宠，切换自定义 3D 模型与切回默认均正确更新名称', async () => {
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
   vi.stubGlobal('window', { devicePixelRatio: 1 });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const prefs: Settings = {
-    revision: 1, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'deepseek-whale-maid',
+    revision: 1, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'custom-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   let receive!: (value: Settings) => void;
@@ -44,19 +44,48 @@ it('直接通过内置图集切换 DeepSeek 娘和夏乌拉，并更新桌宠名
   vi.spyOn(api, 'settingsEvents').mockImplementation(async (update) => { receive = update; return () => {}; });
   vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
   vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
-  const asset = vi.spyOn(api, 'asset').mockRejectedValue(new Error('没有导入宠物'));
+  const asset = vi.spyOn(api, 'asset').mockResolvedValue({
+    manifest: {
+      version: 2,
+      id: 'custom-vrm',
+      name: '自定义3D宠',
+      model: { path: 'model.vrm', scale: 1, yOffset: 0, cameraFov: 26, cameraDistance: 2.45, cameraTargetY: 0.52 },
+    },
+    modelUrl: 'pet-asset://localhost/custom-vrm/model.vrm',
+  });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const mount = vi.spyOn(PetRenderer.prototype, 'mount').mockResolvedValue(undefined);
   const canvas = document.querySelector('canvas')!;
   const pet = mountPet(canvas, { fps: 30, staticFrame: false, onPose: vi.fn(), onDraw: vi.fn() });
   const handle = bindReminder(canvas, pet, vi.fn(), vi.fn());
   try {
+    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('自定义3D宠'));
+    expect(mount).toHaveBeenLastCalledWith(
+      canvas,
+      expect.objectContaining({ id: 'custom-vrm' }),
+      'pet-asset://localhost/custom-vrm/model.vrm',
+      undefined,
+      undefined,
+    );
+    receive({ ...prefs, revision: 2, petId: 'chibi-starter-vrm' });
+    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('小蓝精灵'));
+    expect(mount).toHaveBeenLastCalledWith(
+      canvas,
+      expect.objectContaining({ id: 'chibi-starter-vrm' }),
+      starterModelUrl,
+      undefined,
+      undefined,
+    );
+    receive({ ...prefs, revision: 3, petId: 'deepseek-whale-maid-3d' });
     await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('DeepSeek娘'));
-    expect(mount).toHaveBeenLastCalledWith(canvas, expect.objectContaining({ id: prefs.petId }), whaleMaidAtlasUrl);
-    receive({ ...prefs, revision: 2, petId: 'yueying-cape-dancer' });
-    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('夏乌拉'));
-    expect(mount).toHaveBeenLastCalledWith(canvas, expect.objectContaining({ id: 'yueying-cape-dancer' }), defaultAtlasUrl);
-    expect(asset).not.toHaveBeenCalled();
+    expect(mount).toHaveBeenLastCalledWith(
+      canvas,
+      expect.objectContaining({ id: 'deepseek-whale-maid-3d' }),
+      defaultModelUrl,
+      undefined,
+      expect.objectContaining({ correctives: expect.any(Array) }),
+    );
+    expect(asset).toHaveBeenCalledTimes(1);
   } finally {
     handle.stop();
     vi.restoreAllMocks();
@@ -107,7 +136,7 @@ it('设置读取失败或晚到时，连续快照也不泄露已静音的项目�
     sound: true,
     autostart: false,
     mutedSources: ['codex'],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   try {
@@ -151,7 +180,7 @@ it('按气泡真实按钮位置发布命中，并忽略上一会话晚到的原�
   let update!: (value: PetSnapshot) => void;
   const snapshot = singleAttentionSnapshot();
   const prefs: Settings = {
-    revision: 3, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'yueying-cape-dancer',
+    revision: 3, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -218,7 +247,7 @@ it('缩放或 DPI 变化及气泡按钮越界时按新掩码重测并裁剪，�
   });
   const snapshot = singleAttentionSnapshot();
   const prefs: Settings = {
-    revision: 3, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'yueying-cape-dancer',
+    revision: 3, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1.5, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -276,7 +305,7 @@ it('气泡初始即注册打开应用按钮热区，无需先点击打开会话�
   });
   const snapshot = singleAttentionSnapshot();
   const prefs: Settings = {
-    revision: 3, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'yueying-cape-dancer',
+    revision: 3, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -335,7 +364,7 @@ it('点击关闭按钮隐藏提示框并释放气泡热区，无关刷新不重�
   let update!: (value: PetSnapshot) => void;
   const snapshot = singleAttentionSnapshot();
   const prefs: Settings = {
-    revision: 3, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'yueying-cape-dancer',
+    revision: 3, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -416,7 +445,7 @@ it('宠物加载失败提示框也包含关闭按钮且可关闭', async () => {
     handle.pose({ width: 240, height: 320, runs: [] }, { x: 0, y: 0, width: 240, height: 320 });
     await vi.waitFor(() => expect(stack.hidden).toBe(false));
     expect(stack.textContent).toContain('无法加载所选桌宠');
-    expect(canvas.getAttribute('aria-label')).toBe('夏乌拉');
+    expect(canvas.getAttribute('aria-label')).toBe('DeepSeek娘');
     expect(poses.mock.lastCall?.[0].bubbleInput?.buttons.map(b => b.action)).toEqual(['close']);
     deliverBubbleAction(poses.mock.lastCall![0].bubbleInput!.stamp, 'close');
     expect(stack.hidden).toBe(true);
@@ -457,7 +486,7 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -580,7 +609,7 @@ it('支持点击桌宠触发部位互动、双击快捷面板按钮及真实任�
   let update!: (value: PetSnapshot) => void;
   const idleSnapshot: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
   const prefs: Settings = {
-    revision: 1, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'yueying-cape-dancer',
+    revision: 1, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -675,7 +704,7 @@ it('响应 DeepSeek 自主活动事件，用户点击可打断，紧急待审批
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     deepseekEnabled: true,
     deepseekModel: 'deepseek-chat',
     deepseekApiKeyConfigured: true,
@@ -776,7 +805,7 @@ it('气泡按是否包含操作按钮切换 has-actions 类，并在多行发言
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -911,7 +940,7 @@ it('任务完成后支持多气泡向上逐层叠加，新的任务提醒、自�
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -1093,7 +1122,7 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   let update!: (value: PetSnapshot) => void;
@@ -1225,7 +1254,7 @@ it('点击全部关闭按钮可一次性关闭所有可见、排队中及互动�
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   let update!: (value: PetSnapshot) => void;
@@ -1400,7 +1429,7 @@ it('多个气泡超出容器可用高度时自动按优先级裁剪，避免顶�
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   let update!: (value: PetSnapshot) => void;
@@ -1528,7 +1557,7 @@ it('任务气泡默认到期自动关闭并释放热区（不标记已读），�
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(basePrefs);
@@ -1676,7 +1705,7 @@ it('多气泡排队时仅对可见任务气泡计时，前批自动关闭后排�
     sound: false,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     bubbleAutoCloseSeconds: 5,
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
@@ -1745,7 +1774,7 @@ it('按独立音效开关触发桌面互动、同一自由活动去重轻音效�
     soundVolume: 0.7,
     autostart: false,
     mutedSources: ['antigravity'],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   const baseSnapshot: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
@@ -1893,7 +1922,7 @@ it('关闭提示 Subagent 信息开关后，子代理完成与待处理不弹气
     autostart: false,
     mutedSources: [],
     notifySubagents: false,
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   const subKey = { source: 'codex' as const, installationId: 'cx', sessionId: 'child-thread' };
@@ -2006,7 +2035,7 @@ it('自动待机编排服从运行、待审批、点击和拖拽动作的优先�
   const idle: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
   vi.spyOn(api, 'settings').mockResolvedValue({
     revision: 1, fps: 30, sound: false, interactionSound: false, autostart: false, mutedSources: [],
-    petId: 'yueying-cape-dancer', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+    petId: 'chibi-starter-vrm', placement: { x: 0, y: 0, scale: 1, monitorId: null },
   });
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
   vi.spyOn(api, 'snapshot').mockResolvedValue(idle);
@@ -2058,7 +2087,7 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.spyOn(api, 'settings').mockResolvedValue({
     revision: 1, fps: 30, sound: false, interactionSound: false, autostart: false, mutedSources: [],
-    petId: 'yueying-cape-dancer', placement: { x: 0, y: 0, scale: 1, monitorId: 'left' },
+    petId: 'chibi-starter-vrm', placement: { x: 0, y: 0, scale: 1, monitorId: 'left' },
   });
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
   vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
@@ -2067,6 +2096,7 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
   let resolveState!: (state: EdgePeekState) => void;
   vi.mocked(api.getEdgeState).mockImplementation(() => new Promise((resolve) => { resolveState = resolve; }));
   const undock = vi.spyOn(api, 'undockPetEdge').mockResolvedValue(true);
+  const reposition = vi.spyOn(api, 'repositionPetEdge').mockResolvedValue(true);
   const renderer = {
     setState: vi.fn(), setFps: vi.fn(), setEdgePeek: vi.fn(), setEdgePeekUrgent: vi.fn(),
     triggerEdgePeekStartle: vi.fn(), triggerInteractionEffect: vi.fn(),
@@ -2086,16 +2116,21 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
 
     deliver('pet:drag-end', { edge: 'left', dx: -200, dy: 0 });
     expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: 'left', dragging: false }, expect.any(Number));
-    expect(stack.textContent).toContain('偷偷躲在屏幕边边');
+    expect(stack.textContent).toContain('深海隐身术启动');
     expect(renderer.setState).not.toHaveBeenCalledWith('jumping', expect.any(Number), true);
 
     handle.click({ x: 0.08, y: 0.71, clickCount: 1 });
     expect(renderer.triggerEdgePeekStartle).toHaveBeenCalledTimes(1);
-    expect(stack.textContent).toContain('被发现啦');
+    expect(stack.textContent).toContain('被抓包啦');
+    await vi.waitFor(() => expect(reposition).toHaveBeenCalledTimes(1), { timeout: 1000 });
+
+    handle.edgeRecoiled('left', performance.now() + 20_000);
+    expect(stack.textContent).toContain('光标雷达');
+
     handle.click({ x: 0.08, y: 0.71, clickCount: 2 });
     expect(undock).toHaveBeenCalledOnce();
     deliver('pet:edge-state', { side: null, dragging: false });
-    await vi.waitFor(() => expect(stack.textContent).toContain('我出来啦'));
+    await vi.waitFor(() => expect(stack.textContent).toContain('浮出水面'));
     expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: null, dragging: false }, expect.any(Number));
 
     update({ ...singleAttentionSnapshot(), revision: 2 });
@@ -2117,7 +2152,7 @@ it('DeepSeek 可显式播放待机动作，常规快照不会抢占，活动结�
   const idle: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
   vi.spyOn(api, 'settings').mockResolvedValue({
     revision: 1, fps: 30, sound: false, ambientSound: false, autostart: false, mutedSources: [],
-    petId: 'yueying-cape-dancer', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+    petId: 'chibi-starter-vrm', placement: { x: 0, y: 0, scale: 1, monitorId: null },
   });
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
   vi.spyOn(api, 'snapshot').mockResolvedValue(idle);
@@ -2170,7 +2205,7 @@ it('转发原生指针的有效分区，遵守音效和高优先级状态，并�
   let updateSettings!: (settings: Settings) => void;
   let updateSnapshot!: (snapshot: PetSnapshot) => void;
   const prefs: Settings = {
-    revision: 1, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'yueying-cape-dancer',
+    revision: 1, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   const idle: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
@@ -2250,7 +2285,7 @@ it('本地待机自由活动触发碎碎念并遵守优先级，休息间隙的�
     ambientSound: true,
     autostart: false,
     mutedSources: [],
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     deepseekEnabled: false,
     deepseekApiKeyConfigured: false,
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
@@ -2287,7 +2322,7 @@ it('本地待机自由活动触发碎碎念并遵守优先级，休息间隙的�
     handle.idleActionStarted('stretch', 5_000);
     expect(stack.hidden).toBe(false);
     expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
-    expect(stack.textContent).toContain('夏乌拉');
+    expect(stack.textContent).toContain('DeepSeek娘');
     expect(playPetSound).toHaveBeenCalledTimes(1);
     expect(playPetSound).toHaveBeenLastCalledWith('ambient_murmur');
 
@@ -2406,7 +2441,7 @@ it('启动时不弹出历史已结束或失败任务气泡，即使设置晚到�
     autostart: false,
     mutedSources: [],
     notifySubagents: false,
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockImplementation(() => new Promise((resolve) => { resolveSettings = resolve; }));
@@ -2503,7 +2538,7 @@ it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，�
     autostart: false,
     mutedSources: [],
     bubbleAutoCloseSeconds: 5,
-    petId: 'yueying-cape-dancer',
+    petId: 'chibi-starter-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
@@ -2641,7 +2676,7 @@ it('拖拽移动桌宠时转发 pet:drag-move、暂停待机编排与指针反�
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.spyOn(api, 'settings').mockResolvedValue({
     revision: 1, fps: 30, sound: false, interactionSound: false, ambientSound: false, autostart: false,
-    mutedSources: [], petId: 'yueying-cape-dancer', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+    mutedSources: [], petId: 'chibi-starter-vrm', placement: { x: 0, y: 0, scale: 1, monitorId: null },
   });
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
   vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });

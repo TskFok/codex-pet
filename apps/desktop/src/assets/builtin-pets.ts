@@ -1,18 +1,27 @@
-import defaultAtlasUrl from '../../../../pet-output/yueying-cape-dancer/package/spritesheet.webp?url';
-import whaleMaidAtlasUrl from '../../../../pet-output/deepseek-whale-maid/package/spritesheet.webp?url';
-import type { PetAsset, PetManifest } from '../types';
-import defaultManifest from './yueying.json';
-import whaleMaidManifest from './deepseek-whale-maid.json';
+import whaleMaidModelUrl from '../../../../pet-output/deepseek-whale-maid-3d/package/model.vrm?url';
+import starterModelUrl from '../../../../pet-output/chibi-starter-vrm/package/model.vrm?url';
+import type { PetAsset, PetManifest, PoseCorrectiveConfig } from '../types';
+import whaleMaidManifest from './deepseek-whale-maid-3d.json';
+import whaleMaidCorrectives from './deepseek-whale-maid-3d-correctives.json';
+import starterManifest from './chibi-starter-vrm.json';
 
-function builtinAsset(manifest: Omit<PetManifest, 'version'> & { version: number }, atlasUrl: string): PetAsset {
-  if (manifest.version !== 1) throw new Error(`不支持此内置桌宠清单版本：${manifest.id}`);
-  return { manifest: { ...manifest, version: manifest.version }, atlasUrl };
+function builtinAsset(
+  manifest: Omit<PetManifest, 'version'> & { version: number },
+  modelUrl: string,
+  poseCorrectives?: PoseCorrectiveConfig,
+): PetAsset {
+  if (manifest.version !== 2) throw new Error(`不支持此内置 3D 桌宠清单版本：${manifest.id}`);
+  return { manifest: { ...manifest, version: 2 }, modelUrl, poseCorrectives };
 }
 
-export const defaultPet = builtinAsset(defaultManifest, defaultAtlasUrl);
-const whaleMaid = builtinAsset(whaleMaidManifest, whaleMaidAtlasUrl);
+export const defaultPet = builtinAsset(
+  whaleMaidManifest,
+  whaleMaidModelUrl,
+  whaleMaidCorrectives as PoseCorrectiveConfig,
+);
+const starterPet = builtinAsset(starterManifest, starterModelUrl);
 
 export const builtinPets: ReadonlyMap<string, PetAsset> = new Map([
   [defaultPet.manifest.id, defaultPet],
-  [whaleMaid.manifest.id, whaleMaid],
+  [starterPet.manifest.id, starterPet],
 ]);

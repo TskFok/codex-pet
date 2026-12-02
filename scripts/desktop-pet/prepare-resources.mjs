@@ -12,8 +12,8 @@ import {
 
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-const DEFAULT_PET_ID = 'yueying-cape-dancer';
-const DEFAULT_PET_FILES = ['pet.json', 'spritesheet.webp'];
+const DEFAULT_PET_ID = 'deepseek-whale-maid-3d';
+const DEFAULT_PET_FILES = ['pet.json', 'model.vrm'];
 const HARNESS_TEMPLATE_FILES = ['package.json', 'cordis.patch.json', 'README.md', 'compatibility.json'];
 
 async function pathExists(p) {

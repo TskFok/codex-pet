@@ -57,6 +57,7 @@ fn main() {
         "pointer_input",
         "preview_pet_sound",
         "record_diagnostic",
+        "reposition_pet_edge",
         "runtime_info",
         "show_pet_menu",
         "test_deepseek_connection",
