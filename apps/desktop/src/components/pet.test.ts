@@ -33,11 +33,11 @@ it('内置 DeepSeek 娘 3D VRM 1.0 清单、18 组姿态校正键与 22 组共�
     },
   });
   expect(whaleMaidCorrectives.correctives).toHaveLength(18);
-  expect(VRM_CLIP_IDS.length).toBeGreaterThanOrEqual(28);
+  expect(VRM_CLIP_IDS.length).toBeGreaterThanOrEqual(30);
   for (const required of [
     'idle', 'running-right', 'running-left', 'waving', 'jumping', 'failed', 'waiting', 'review',
     'stretch', 'sit-enter', 'sit-idle', 'sit-doze', 'sit-exit', 'sleep-curl',
-    'work-typing', 'work-sprint', 'work-think', 'work-confirm',
+    'work-enter', 'work-typing', 'work-sprint', 'work-think', 'work-confirm', 'work-exit',
     'drag-dangle',
     'edge-hide-left', 'edge-hide-right',
     'edge-peek-left', 'edge-peek-right',

@@ -507,13 +507,11 @@ pub(super) fn position(
 }
 
 pub(super) fn desktop_context() -> tauri::Result<Option<DesktopContext>> {
-    Ok(capture_placement()?
-        .and_then(|(position, area)| desktop_context_for(position, &[area])))
+    Ok(capture_placement()?.and_then(|(position, area)| desktop_context_for(position, &[area])))
 }
 
 pub(super) fn capture_placement() -> tauri::Result<Option<(WindowPlacement, WorkArea)>> {
-    MainThreadMarker::new()
-        .ok_or_else(|| std::io::Error::other("查询桌面工作区必须在主线程"))?;
+    MainThreadMarker::new().ok_or_else(|| std::io::Error::other("查询桌面工作区必须在主线程"))?;
     let Some(proxy) = PROXY.with(|s| s.borrow().as_ref().map(|p| p.proxy.clone())) else {
         return Ok(None);
     };

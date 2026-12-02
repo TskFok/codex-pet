@@ -285,8 +285,7 @@ pub(super) fn position(
 }
 
 pub(super) fn desktop_context(app: &tauri::AppHandle) -> tauri::Result<Option<DesktopContext>> {
-    Ok(capture_placement(app)?
-        .and_then(|(position, area)| desktop_context_for(position, &[area])))
+    Ok(capture_placement(app)?.and_then(|(position, area)| desktop_context_for(position, &[area])))
 }
 
 pub(super) fn capture_placement(

@@ -90,11 +90,8 @@ fn edge_snap_stays_within_the_selected_monitor_at_mixed_dpi_and_scale() {
     ] {
         let max_x = screen.width / screen.scale_factor - WIDTH * scale;
         let threshold = 24. * scale;
-        let capture = |x: f64| screen.capture(
-            screen.x + x * screen.scale_factor,
-            screen.y - 50.,
-            scale,
-        );
+        let capture =
+            |x: f64| screen.capture(screen.x + x * screen.scale_factor, screen.y - 50., scale);
         for (raw_x, expected_side, snapped_x) in [
             (-130., EdgeSide::Left, 0.),
             (threshold - 1., EdgeSide::Left, 0.),
@@ -102,7 +99,10 @@ fn edge_snap_stays_within_the_selected_monitor_at_mixed_dpi_and_scale() {
             (max_x + 120., EdgeSide::Right, max_x),
         ] {
             let (side, fit) = snap_edge_placement(capture(raw_x), &screen).unwrap();
-            assert_eq!((side, fit.x, fit.y, fit.scale), (expected_side, snapped_x, 0., scale));
+            assert_eq!(
+                (side, fit.x, fit.y, fit.scale),
+                (expected_side, snapped_x, 0., scale)
+            );
             let (x, _) = screen.position(&fit);
             assert!(x >= screen.x - 1e-8);
             assert!(x + WIDTH * scale * screen.scale_factor <= screen.x + screen.width + 1e-8);
@@ -126,7 +126,11 @@ fn edge_snap_ignores_invalid_or_mismatched_work_areas_and_windows_that_fill_the_
 #[test]
 fn edge_state_matches_the_frontend_event_contract() {
     assert_eq!(
-        serde_json::to_value(EdgePeekState { side: Some(EdgeSide::Right), dragging: true }).unwrap(),
+        serde_json::to_value(EdgePeekState {
+            side: Some(EdgeSide::Right),
+            dragging: true
+        })
+        .unwrap(),
         serde_json::json!({ "side": "right", "dragging": true })
     );
     assert_eq!(

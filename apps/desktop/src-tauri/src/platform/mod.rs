@@ -296,10 +296,7 @@ pub(crate) fn restore_placement(app: &tauri::AppHandle) -> tauri::Result<()> {
     place_pet(app, saved, side)
 }
 
-pub(crate) fn apply_placement(
-    app: &tauri::AppHandle,
-    saved: WindowPlacement,
-) -> tauri::Result<()> {
+pub(crate) fn apply_placement(app: &tauri::AppHandle, saved: WindowPlacement) -> tauri::Result<()> {
     let (previous, side) = app.state::<PlacementState>().dock();
     let side = side.filter(|_| previous.x == saved.x && previous.monitor_id == saved.monitor_id);
     place_pet(app, saved, side)
@@ -489,7 +486,9 @@ pub(crate) async fn step_placement(
                 }
                 let moved = move_pet(&app_handle, target, None).ok().flatten();
                 if persist && let Some(ref pos) = moved {
-                    app_handle.state::<PlacementState>().remember(pos.clone(), None);
+                    app_handle
+                        .state::<PlacementState>()
+                        .remember(pos.clone(), None);
                 }
                 let _ = tx.send(moved);
             })

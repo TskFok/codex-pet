@@ -124,7 +124,10 @@ fn imports_standalone_vrm_file_and_generates_manifest() {
     assert_eq!(manifest.id, "my-cute-chibi");
     assert_eq!(manifest.name, "小鲸 3D");
     assert_eq!(manifest.model.path, "model.vrm");
-    assert_eq!(manifest.expression_map.get("happy").map(String::as_str), Some("happy"));
+    assert_eq!(
+        manifest.expression_map.get("happy").map(String::as_str),
+        Some("happy")
+    );
 
     let loaded = load_pet(&library.join("my-cute-chibi")).unwrap();
     assert_eq!(loaded, manifest);
@@ -152,7 +155,11 @@ fn library_import_rejects_reserved_builtin_ids_case_insensitively() {
 fn rejects_non_vrm_glb_and_legacy_v1_manifest() {
     let (_temp, root) = sandbox();
     let bad_glb = root.join("plain.vrm");
-    fs::write(&bad_glb, build_glb(&json!({ "asset": { "version": "2.0" } }))).unwrap();
+    fs::write(
+        &bad_glb,
+        build_glb(&json!({ "asset": { "version": "2.0" } })),
+    )
+    .unwrap();
     assert!(matches!(
         import_pet(&bad_glb, &root.join("out1")),
         Err(PetError::Model(_))
@@ -192,4 +199,52 @@ fn imports_package_with_custom_vrma_override() {
     assert_eq!(imported.animation_overrides["sit-idle"], "anims/sit.vrma");
     let anim = load_pet_file(&dest, "anims/sit.vrma").unwrap();
     assert_eq!(&anim[0..4], b"glTF");
+}
+
+#[test]
+fn validates_optional_arm_clearance_and_preserves_it_on_import() {
+    let (_temp, root) = sandbox();
+    let source = root.join("source");
+    let mut manifest = vrm_manifest("skirt", "蓬蓬裙", "model.vrm");
+    write_manifest(&source, &manifest);
+    fs::write(source.join("model.vrm"), valid_vrm1_bytes("蓬蓬裙")).unwrap();
+    let legacy = load_pet(&source).unwrap();
+    assert!(legacy.arm_clearance.is_none());
+    assert!(
+        serde_json::to_value(legacy)
+            .unwrap()
+            .get("armClearance")
+            .is_none()
+    );
+
+    let clearance: Value = serde_json::from_str::<Value>(include_str!(
+        "../../../apps/desktop/src/assets/deepseek-whale-maid-3d.json"
+    ))
+    .unwrap()["armClearance"]
+        .clone();
+    manifest["armClearance"] = clearance.clone();
+    write_manifest(&source, &manifest);
+    let destination = root.join("pets").join("imported");
+    let imported = import_pet(&source, &destination).unwrap();
+    assert_eq!(load_pet(&destination).unwrap(), imported);
+    assert!(imported.arm_clearance.unwrap().skirt_spring.is_some());
+
+    for (path, invalid) in [
+        ("/sections/1/y", clearance["sections"][0]["y"].clone()),
+        ("/sections/0/radiusX", json!(0)),
+        ("/margin", json!(-0.01)),
+        ("/smoothingRate", json!(121)),
+        ("/skirtSpring/jointPrefixes", json!([""])),
+        ("/skirtSpring/stiffnessScale", json!(1.1)),
+        ("/skirtSpring/minHitRadius", json!(1.0)),
+    ] {
+        let mut invalid_clearance = clearance.clone();
+        *invalid_clearance.pointer_mut(path).unwrap() = invalid;
+        manifest["armClearance"] = invalid_clearance;
+        write_manifest(&source, &manifest);
+        assert!(matches!(
+            load_pet(&source),
+            Err(PetError::InvalidManifest(_))
+        ));
+    }
 }
