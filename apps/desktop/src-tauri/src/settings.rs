@@ -6,11 +6,13 @@ use std::{fmt, fs::OpenOptions, io::Read};
 pub const DEFAULT_PET: &str = "deepseek-whale-maid-3d";
 pub const DEFAULT_PET_NAME: &str = "DeepSeek娘";
 pub const STARTER_VRM_PET: &str = "chibi-starter-vrm";
+pub const CHATGPT_DRAGON_PET: &str = "chatgpt-dragon-3d";
 pub const BUILTIN_PETS: &[(&str, &str)] = &[
     (DEFAULT_PET, DEFAULT_PET_NAME),
     (STARTER_VRM_PET, "小蓝精灵"),
+    (CHATGPT_DRAGON_PET, "ChatGPT娘"),
 ];
-pub const BUILTIN_PET_IDS: &[&str] = &[DEFAULT_PET, STARTER_VRM_PET];
+pub const BUILTIN_PET_IDS: &[&str] = &[DEFAULT_PET, STARTER_VRM_PET, CHATGPT_DRAGON_PET];
 const RETIRED_2D_BUILTIN_IDS: &[&str] = &["yueying-cape-dancer", "deepseek-whale-maid"];
 pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEEPSEEK_MODELS: &[&str] = &["deepseek-chat", "deepseek-reasoner"];

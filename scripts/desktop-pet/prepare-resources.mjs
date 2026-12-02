@@ -9,11 +9,10 @@ import {
   hostDefaultTarget,
   sha256File,
 } from './binary-arch.mjs';
+import { BUILTIN_PET_IDS, DEFAULT_PET_ID, PET_PACKAGE_FILES } from './builtin-pets.mjs';
 
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-const DEFAULT_PET_ID = 'deepseek-whale-maid-3d';
-const DEFAULT_PET_FILES = ['pet.json', 'model.vrm'];
 const HARNESS_TEMPLATE_FILES = ['package.json', 'cordis.patch.json', 'README.md', 'compatibility.json'];
 
 async function pathExists(p) {
@@ -126,12 +125,15 @@ export async function prepareResources(options = {}) {
 
   // 复制前记录源 pet-output 校验和，结束后再次核对未发生任何写入。
   const sourceBefore = {};
-  for (const file of DEFAULT_PET_FILES) {
-    const srcPath = join(petPackageDir, file);
-    if (!(await pathExists(srcPath))) {
-      throw new Error(`缺少默认宠物源素材：${srcPath}`);
+  for (const id of BUILTIN_PET_IDS) {
+    for (const file of PET_PACKAGE_FILES) {
+      const relative = `${id}/package/${file}`;
+      const srcPath = join(petOutputDir, relative);
+      if (!(await pathExists(srcPath))) {
+        throw new Error(`缺少内置桌宠源素材：${srcPath}`);
+      }
+      sourceBefore[relative] = await sha256File(srcPath);
     }
-    sourceBefore[`${DEFAULT_PET_ID}/package/${file}`] = await sha256File(srcPath);
   }
 
   const bridgeSource = await resolveOrBuildBridge({
@@ -165,7 +167,7 @@ export async function prepareResources(options = {}) {
     await mkdir(stageBinaries, { recursive: true });
 
     const defaultPetHashes = {};
-    for (const file of DEFAULT_PET_FILES) {
+    for (const file of PET_PACKAGE_FILES) {
       const src = join(petPackageDir, file);
       const dst = join(stageDefaultPet, file);
       await copyFile(src, dst);
@@ -198,11 +200,10 @@ export async function prepareResources(options = {}) {
     const bridgeSha256 = await sha256File(stageBridge);
 
     // 校验源 pet-output 未被覆盖或修改
-    for (const file of DEFAULT_PET_FILES) {
-      const afterHash = await sha256File(join(petPackageDir, file));
-      const key = `${DEFAULT_PET_ID}/package/${file}`;
-      if (afterHash !== sourceBefore[key]) {
-        throw new Error(`检测到源素材被修改：${key}`);
+    for (const [relative, beforeHash] of Object.entries(sourceBefore)) {
+      const afterHash = await sha256File(join(petOutputDir, relative));
+      if (afterHash !== beforeHash) {
+        throw new Error(`检测到源素材被修改：${relative}`);
       }
     }
 
@@ -223,6 +224,7 @@ export async function prepareResources(options = {}) {
         id: DEFAULT_PET_ID,
         files: defaultPetHashes,
       },
+      builtinPets: BUILTIN_PET_IDS,
       harnessBundle: {
         files: harnessBundleHashes,
       },

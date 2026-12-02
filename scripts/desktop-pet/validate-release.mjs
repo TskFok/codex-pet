@@ -8,6 +8,7 @@ import {
   detectBinaryKind,
   sha256File,
 } from './binary-arch.mjs';
+import { BUILTIN_PET_IDS, DEFAULT_PET_ID, PET_PACKAGE_FILES } from './builtin-pets.mjs';
 
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
@@ -16,6 +17,14 @@ const IMMUTABLE_SOURCE_HASHES = {
     '14bfdb78e371c1d58e4b7dea63c0cfc41f04ae0f55443e4ae7ffbe27c6f64951',
   'deepseek-whale-maid-3d/package/model.vrm':
     'b914b987b706a118d285753fbbee178eaf4040ea7ccd83d198264621ef946b3a',
+  'chibi-starter-vrm/package/pet.json':
+    'df974a3e5d1eafefd100b728061033e1444b637237c92fde5846f057ceec491f',
+  'chibi-starter-vrm/package/model.vrm':
+    '6560fcb630f19ceca6a7647728a9b6fd693fa5a29e7c6095a4ef20f746bef677',
+  'chatgpt-dragon-3d/package/pet.json':
+    'd50136cbfaf22f8568121ce4f988d7d493e57fc756a20394e043d066862453b1',
+  'chatgpt-dragon-3d/package/model.vrm':
+    '227696351c29a1c1fe6a63555308829bfae685834038e66f209668097a42bd9e',
 };
 
 const REQUIRED_WINDOWS_INSTALL_CHECKS = [
@@ -135,6 +144,16 @@ async function validateTargetArtifacts(targetTriple, artifactsRoot, petOutputDir
   if (manifest.unsignedTestBuild !== true) {
     errors.push(`${targetTriple} 资源清单未明确标注测试产物未签名（unsignedTestBuild: true）`);
   }
+  if (manifest.defaultPet?.id !== DEFAULT_PET_ID) {
+    errors.push(`${targetTriple} 资源清单默认桌宠应为 ${DEFAULT_PET_ID}`);
+  }
+  if (
+    !Array.isArray(manifest.builtinPets) ||
+    manifest.builtinPets.length !== BUILTIN_PET_IDS.length ||
+    BUILTIN_PET_IDS.some((id, index) => manifest.builtinPets[index] !== id)
+  ) {
+    errors.push(`${targetTriple} 资源清单内置桌宠应为 ${BUILTIN_PET_IDS.join('、')}`);
+  }
   if (!manifest.bridge?.sha256 || manifest.bridge?.fileName !== spec.bridgeFileName) {
     errors.push(`${targetTriple} 资源清单缺少有效的转发器摘要记录`);
   } else if (bridgePath) {
@@ -146,8 +165,7 @@ async function validateTargetArtifacts(targetTriple, artifactsRoot, petOutputDir
 
   // 检查随包 default-pet 与 harness-bundle 文件
   const requiredFiles = [
-    ['default-pet/pet.json', manifest.defaultPet?.files?.['pet.json']],
-    ['default-pet/model.vrm', manifest.defaultPet?.files?.['model.vrm']],
+    ...PET_PACKAGE_FILES.map((file) => [`default-pet/${file}`, manifest.defaultPet?.files?.[file]]),
     ['harness-bundle/dist/index.js', manifest.harnessBundle?.files?.['dist/index.js']],
     ['harness-bundle/cordis.patch.json', manifest.harnessBundle?.files?.['cordis.patch.json']],
     ['harness-bundle/package.json', manifest.harnessBundle?.files?.['package.json']],

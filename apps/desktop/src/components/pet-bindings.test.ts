@@ -10,6 +10,7 @@ import type { EdgePeekState, PetSnapshot, Settings } from '../types';
 import fixture from '../../../../tests/fixtures/events/child-folding.json';
 import defaultModelUrl from '../../../../pet-output/deepseek-whale-maid-3d/package/model.vrm?url';
 import starterModelUrl from '../../../../pet-output/chibi-starter-vrm/package/model.vrm?url';
+import dragonModelUrl from '../../../../pet-output/chatgpt-dragon-3d/package/model.vrm?url';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 
@@ -30,7 +31,7 @@ function singleAttentionSnapshot(): PetSnapshot {
   return snap;
 }
 
-it('直接通过内置 VRM 模型加载默认桌宠，切换自定义 3D 模型与切回默认均正确更新名称', async () => {
+it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名称', async () => {
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
   vi.stubGlobal('window', { devicePixelRatio: 1 });
@@ -76,7 +77,30 @@ it('直接通过内置 VRM 模型加载默认桌宠，切换自定义 3D 模型�
       undefined,
       undefined,
     );
-    receive({ ...prefs, revision: 3, petId: 'deepseek-whale-maid-3d' });
+    receive({ ...prefs, revision: 3, petId: 'chatgpt-dragon-3d' });
+    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('ChatGPT娘'));
+    expect(mount).toHaveBeenLastCalledWith(
+      canvas,
+      expect.objectContaining({
+        id: 'chatgpt-dragon-3d',
+        expressionMap: {
+          happy: 'happy',
+          excited: 'excited',
+          confused: 'thinking',
+          angry: 'angry',
+          shy: 'relaxed',
+          sleepy: 'sleepy',
+          surprised: 'surprised',
+          dizzy: 'sad',
+          smug: 'smug',
+          wink: 'wink',
+        },
+      }),
+      dragonModelUrl,
+      undefined,
+      undefined,
+    );
+    receive({ ...prefs, revision: 4, petId: 'deepseek-whale-maid-3d' });
     await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('DeepSeek娘'));
     expect(mount).toHaveBeenLastCalledWith(
       canvas,

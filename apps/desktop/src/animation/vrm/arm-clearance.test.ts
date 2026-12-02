@@ -16,6 +16,7 @@ const report = Boolean(baseline || process.env.VRMA_CLEARANCE_REPORT);
 const sides = ['left', 'right'] as const;
 const tolerance = 0.015;
 const dt = 1 / 60;
+const dragonManifest = builtinPets.get('chatgpt-dragon-3d')!.manifest;
 
 function withoutTextures(bytes: Buffer): Buffer {
   const binOffset = 20 + bytes.readUInt32LE(12);
@@ -82,8 +83,8 @@ class SkirtSurface {
   private readonly ray = new THREE.Ray();
   private readonly hit = new THREE.Vector3();
 
-  constructor(asset: LoadedVrmAsset) {
-    const mesh = asset.vrm.scene.getObjectByName('output_unwrapped');
+  constructor(asset: LoadedVrmAsset, meshName = 'output_unwrapped', jointPrefix = 'Skirt_') {
+    const mesh = asset.vrm.scene.getObjectByName(meshName);
     const hips = asset.vrm.humanoid.getRawBoneNode('hips');
     if (!(mesh instanceof THREE.SkinnedMesh) || !hips) throw new Error('缺少裙摆网格或髋骨');
     this.mesh = mesh;
@@ -93,7 +94,7 @@ class SkirtSurface {
     const joints = mesh.geometry.getAttribute('skinIndex');
     const weights = mesh.geometry.getAttribute('skinWeight');
     const skirtJoints = new Set(mesh.skeleton.bones.flatMap((bone, index) =>
-      bone.name.startsWith('Skirt_') ? [index] : [],
+      bone.name.startsWith(jointPrefix) ? [index] : [],
     ));
     const skirtVertices = new Set<number>();
     for (let i = 0; i < joints.count; i++) {
@@ -175,8 +176,10 @@ function trackArms(asset: LoadedVrmAsset) {
   };
 }
 
-it('仅柔化配置匹配的侧裙弹簧骨，并在销毁时恢复设置', async () => {
-  const { manifest } = defaultPet;
+it.each([
+  { manifest: defaultPet.manifest, expectedJoints: 24 },
+  { manifest: dragonManifest, expectedJoints: 18 },
+])('$manifest.name 仅柔化配置匹配的侧裙弹簧骨，并在销毁时恢复设置', async ({ manifest, expectedJoints }) => {
   const asset = await loadPet(manifest);
   const settings = Array.from(asset.vrm.springBoneManager!.joints, (joint) => ({
     joint, stiffness: joint.settings.stiffness, hitRadius: joint.settings.hitRadius,
@@ -191,7 +194,7 @@ it('仅柔化配置匹配的侧裙弹簧骨，并在销毁时恢复设置', asyn
       expect(joint.settings.stiffness).toBe(matches ? stiffness * spring.stiffnessScale : stiffness);
       expect(joint.settings.hitRadius).toBe(matches ? Math.max(hitRadius, spring.minHitRadius) : hitRadius);
     }
-    expect(softened).toBe(24);
+    expect(softened).toBe(expectedJoints);
   } finally {
     animator.dispose(scene);
     asset.dispose();
@@ -201,6 +204,69 @@ it('仅柔化配置匹配的侧裙弹簧骨，并在销毁时恢复设置', asyn
     expect(joint.settings.hitRadius).toBe(hitRadius);
   }
 });
+
+it('加载真实 ChatGPT 娘 VRM，播放共享动作并避让裙摆', async () => {
+  const asset = await loadPet(dragonManifest);
+  try {
+    expect(asset.vrm.meta.metaVersion).toBe('1');
+    expect(asset.vrm.springBoneManager?.joints.size).toBe(52);
+    const manager = asset.vrm.expressionManager!;
+    for (const target of [...Object.values(dragonManifest.expressionMap ?? {}), 'blink']) {
+      expect(manager.getExpression(target)?.isBinary, target).toBe(true);
+    }
+    const facialOverlay = asset.vrm.scene.getObjectByName('FacialExpressionsOverlay');
+    expect(facialOverlay).toBeInstanceOf(THREE.SkinnedMesh);
+    const overlay = facialOverlay as THREE.SkinnedMesh;
+    const { scene, animator } = createAnimator(asset, dragonManifest);
+    try {
+      animator.update(dt, { clipId: 'idle', expression: 'confused' });
+      expect(manager.getValue('thinking')).toBe(1);
+      expect(overlay.morphTargetInfluences).toContain(1);
+      animator.update(dt, { clipId: 'idle' });
+      expect(manager.getValue('thinking')).toBe(0);
+      expect(overlay.morphTargetInfluences).not.toContain(1);
+
+      let blinkPeak = 0;
+      for (let frame = 0; frame < 180; frame++) {
+        animator.update(dt, { clipId: 'idle' });
+        blinkPeak = Math.max(blinkPeak, ...overlay.morphTargetInfluences!);
+      }
+      expect(blinkPeak).toBe(1);
+      for (let frame = 0; frame < 24; frame++) {
+        animator.update(dt, { clipId: 'idle', lookActive: true, lookX: 1 });
+      }
+      expect(manager.getValue('lookLeft')).toBeGreaterThan(0.1);
+    } finally {
+      animator.dispose(scene);
+    }
+    const bounds = new THREE.Box3().setFromObject(asset.root);
+    expect(bounds.min.y).toBeCloseTo(0);
+    expect(bounds.max.y).toBeCloseTo(dragonManifest.model.scale);
+    expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
+
+    const surface = new SkirtSurface(asset, 'ChatGPT_Character', 'skirt_');
+    for (const clipId of VRM_CLIP_IDS) {
+      const duration = asset.clips.get(clipId)!.duration;
+      asset.vrm.springBoneManager?.reset();
+      const { scene, animator } = createAnimator(asset, dragonManifest);
+      try {
+        for (let frame = 0; frame <= Math.ceil(duration / dt); frame++) {
+          animator.update(frame === 0 ? 0 : dt, { clipId, expression: 'happy' });
+          if (frame % 8 !== 0) continue;
+          for (const arm of surface.sample(asset)) {
+            for (const [name, point] of Object.entries(arm)) {
+              expect(surface.penetration(point), `${clipId} 帧 ${frame} ${name}`).toBeLessThanOrEqual(tolerance);
+            }
+          }
+        }
+      } finally {
+        animator.dispose(scene);
+      }
+    }
+  } finally {
+    asset.dispose();
+  }
+}, 90_000);
 
 it('真实 DeepSeek 娘的 30 个动作在首帧、多个相位及交叉淡化时均避开裙摆', async () => {
   const files = (await readdir(animations)).filter((name) => name.endsWith('.vrma'));
