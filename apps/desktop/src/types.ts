@@ -7,22 +7,13 @@ export interface FrameRect {
   height: number;
 }
 
-export interface AnimationFrame {
-  rect: FrameRect;
-  durationMs: number;
-}
-
-export interface Animation {
-  frames: AnimationFrame[];
-  loopStart?: number;
-}
-
-export interface Atlas {
+export interface ModelSpec {
   path: string;
-  width: number;
-  height: number;
-  cellWidth: number;
-  cellHeight: number;
+  scale: number;
+  yOffset: number;
+  cameraFov: number;
+  cameraDistance: number;
+  cameraTargetY: number;
 }
 
 export type PetExpressionId =
@@ -33,16 +24,17 @@ export type PetExpressionId =
   | 'shy'
   | 'sleepy'
   | 'surprised'
-  | 'dizzy';
+  | 'dizzy'
+  | 'smug'
+  | 'wink';
 
 export interface PetManifest {
-  version: 1;
+  version: 2;
   id: string;
   name: string;
-  atlas: Atlas;
-  animations: Record<string, Animation>;
-  lookDirections?: FrameRect[];
-  expressions?: Record<string, FrameRect>;
+  model: ModelSpec;
+  expressionMap?: Record<string, string>;
+  animationOverrides?: Record<string, string>;
 }
 
 export type Source = 'codex' | 'deepseek' | 'antigravity';
@@ -203,7 +195,10 @@ export type IdleActionId =
   | 'curious-peek'
   | 'happy-wiggle'
   | 'spin-peek'
-  | 'daydream';
+  | 'daydream'
+  | 'sit-rest'
+  | 'sit-doze'
+  | 'nap';
 
 export interface PetActivityEvent {
   id: string;
@@ -248,9 +243,29 @@ export interface PetChoice {
   id: string;
   name: string;
 }
+export interface PoseCorrectiveTrigger {
+  vrm_humanoid_bone: string;
+  vrm_to_blender_basis_quaternion_wxyz: readonly number[];
+  vrm_raw_local_rest_quaternion_wxyz: readonly number[];
+  target_quaternion_wxyz: readonly number[];
+  cos_zero: number;
+  cos_full: number;
+}
+
+export interface PoseCorrectiveRule {
+  expression: string;
+  triggers: readonly PoseCorrectiveTrigger[];
+}
+
+export interface PoseCorrectiveConfig {
+  correctives: readonly PoseCorrectiveRule[];
+}
+
 export interface PetAsset {
   manifest: PetManifest;
-  atlasUrl: string;
+  modelUrl: string;
+  animationOverrideUrls?: Record<string, string>;
+  poseCorrectives?: PoseCorrectiveConfig;
 }
 export interface IntegrationStatus {
   source: Source;

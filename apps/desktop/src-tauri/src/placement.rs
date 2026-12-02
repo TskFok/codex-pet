@@ -168,6 +168,34 @@ pub(crate) fn undocked_placement(mut ctx: DesktopContext, side: EdgeSide) -> Win
     ctx.placement
 }
 
+/// 沿着已吸附的屏幕侧边垂直滑动换位（捉迷藏被抓包后偷偷换个高度再躲）。
+/// 若请求方向空间不足，自动向反方向折返，保证有明显位移且始终停留在工作区内。
+pub(crate) fn repositioned_edge_placement(
+    mut ctx: DesktopContext,
+    side: EdgeSide,
+    delta_y: f64,
+) -> Option<WindowPlacement> {
+    if !delta_y.is_finite() || ctx.max_y < 40. {
+        return None;
+    }
+    let current_y = ctx.placement.y;
+    let step = delta_y.abs().clamp(72., 220.) * ctx.placement.scale.clamp(0.75, 1.5);
+    let preferred_sign = if delta_y < 0. { -1. } else { 1. };
+    let primary = (current_y + preferred_sign * step).clamp(0., ctx.max_y);
+    let fallback = (current_y - preferred_sign * step).clamp(0., ctx.max_y);
+    let next_y = if (primary - current_y).abs() >= (fallback - current_y).abs() {
+        primary
+    } else {
+        fallback
+    };
+    if (next_y - current_y).abs() < 24. {
+        return None;
+    }
+    ctx.placement = docked_placement(ctx.clone(), side);
+    ctx.placement.y = next_y;
+    Some(ctx.placement)
+}
+
 #[derive(Default, Serialize, Deserialize, PartialEq)]
 pub(crate) struct SavedPlacement {
     #[serde(flatten)]
@@ -304,5 +332,39 @@ mod persistence_tests {
                 assert!(snap_edge_placement(undocked_placement(ctx, side), &area).is_none());
             }
         }
+    }
+
+    #[test]
+    fn repositions_along_docked_edge_and_flips_direction_near_bounds() {
+        let area = WorkArea {
+            id: "display".into(),
+            x: 0.,
+            y: 0.,
+            width: 1440.,
+            height: 900.,
+            scale_factor: 1.,
+        };
+        let top = WindowPlacement {
+            x: 0.,
+            y: 10.,
+            scale: 1.,
+            monitor_id: Some("display".into()),
+        };
+        let ctx = desktop_context_for(top, std::slice::from_ref(&area)).unwrap();
+        // 靠顶时即便请求向上（-140）也会自动折返向下滑动，且保持贴齐左边缘
+        let moved = repositioned_edge_placement(ctx, EdgeSide::Left, -140.).unwrap();
+        assert_eq!(moved.x, 0.);
+        assert!(moved.y > 100.);
+
+        let bottom = WindowPlacement {
+            x: 1200.,
+            y: 450.,
+            scale: 1.,
+            monitor_id: Some("display".into()),
+        };
+        let ctx = desktop_context_for(bottom, std::slice::from_ref(&area)).unwrap();
+        let moved = repositioned_edge_placement(ctx.clone(), EdgeSide::Right, 140.).unwrap();
+        assert_eq!(moved.x, ctx.max_x);
+        assert!(moved.y < 360.);
     }
 }

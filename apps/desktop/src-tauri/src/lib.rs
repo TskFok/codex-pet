@@ -380,8 +380,44 @@ fn update_hit_region(
         .map_err(|e| e.to_string())
 }
 
+fn serve_pet_asset(uri_path: &str) -> tauri::http::Response<Vec<u8>> {
+    let error_response = |status: u16, msg: &str| {
+        tauri::http::Response::builder()
+            .status(status)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .header("Access-Control-Allow-Origin", "*")
+            .body(msg.as_bytes().to_vec())
+            .unwrap()
+    };
+    let trimmed = uri_path.trim_start_matches('/');
+    let Some((pet_id, rel_path)) = trimmed.split_once('/') else {
+        return error_response(400, "缺少宠物标识或资源路径");
+    };
+    if !pet_core::pet_package::valid_pet_id(pet_id) || rel_path.is_empty() {
+        return error_response(400, "无效的宠物资源路径");
+    }
+    let paths = match notification_paths() {
+        Ok(paths) => paths,
+        Err(err) => return error_response(500, &err.to_string()),
+    };
+    match pet_core::pet_package::load_pet_file(&paths.pets.join(pet_id), rel_path) {
+        Ok(bytes) => tauri::http::Response::builder()
+            .status(200)
+            .header("Content-Type", "model/gltf-binary")
+            .header("Cache-Control", "private, max-age=3600")
+            .header("Access-Control-Allow-Origin", "*")
+            .body(bytes)
+            .unwrap(),
+        Err(err) => error_response(404, &err.to_string()),
+    }
+}
+
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_autostart::Builder::new().build());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .register_uri_scheme_protocol("pet-asset", |_ctx, request| {
+            serve_pet_asset(request.uri().path())
+        });
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(false);
     let builder = builder.on_window_event(|window, event| {
@@ -421,6 +457,7 @@ pub fn run() {
             commands::update_settings,
             commands::get_edge_state,
             commands::undock_pet_edge,
+            commands::reposition_pet_edge,
             commands::get_deepseek_activity_status,
             commands::test_deepseek_connection,
             commands::trigger_pet_activity,

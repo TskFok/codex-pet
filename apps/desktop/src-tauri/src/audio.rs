@@ -3,7 +3,7 @@
 //! 为桌面互动、自由活动微音效及分级任务提醒提供零外部音频资源依赖的实时 WAV 合成，
 //! 支持多种音色主题（治愈萌音、复古像素、极简自然）与按宠物身份自动微调的专属声线。
 
-use crate::settings::{DEEPSEEK_WHALE_MAID, SoundPack};
+use crate::settings::SoundPack;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -137,7 +137,12 @@ pub fn voice_profile_for_pet(pet_id: &str) -> VoiceProfile {
             tempo_mul: 1.06,
             brightness: 0.86,
         },
-        DEEPSEEK_WHALE_MAID => VoiceProfile {
+        "chibi-starter-vrm" => VoiceProfile {
+            pitch_mul: 1.15,
+            tempo_mul: 1.08,
+            brightness: 1.16,
+        },
+        "deepseek-whale-maid-3d" | "deepseek-whale-maid" => VoiceProfile {
             pitch_mul: 1.16,
             tempo_mul: 1.14,
             brightness: 1.18,

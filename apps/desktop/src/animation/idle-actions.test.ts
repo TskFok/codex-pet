@@ -131,7 +131,7 @@ it('连续四轮排除最近三次动作，且每轮结束后至少休息 3800ms
 
 it('方向帧能力提高张望权重，并保留偶尔超过 8200ms 的安静期', () => {
   const select = (hasLookDirections: boolean) => {
-    const draws = [0, 0.12, 0];
+    const draws = [0, 0.085, 0];
     const choreographer = new IdleChoreographer(() => draws.shift() ?? 0);
     const supported = { ...options, hasLookDirections };
     choreographer.update(0, supported);

@@ -12,10 +12,10 @@ import {
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
 const IMMUTABLE_SOURCE_HASHES = {
-  'yueying-cape-dancer/package/pet.json':
-    '1e921e3bb634b97def071b6c06a8941f558c98c9757bb7726d38d9292d0dfa3f',
-  'yueying-cape-dancer/package/spritesheet.webp':
-    '70a06d18162ad3b5344afdc7e28d4dbd70b70c0d32ab0bfcac52fe7315b63130',
+  'deepseek-whale-maid-3d/package/pet.json':
+    '14bfdb78e371c1d58e4b7dea63c0cfc41f04ae0f55443e4ae7ffbe27c6f64951',
+  'deepseek-whale-maid-3d/package/model.vrm':
+    'b914b987b706a118d285753fbbee178eaf4040ea7ccd83d198264621ef946b3a',
 };
 
 const REQUIRED_WINDOWS_INSTALL_CHECKS = [
@@ -147,7 +147,7 @@ async function validateTargetArtifacts(targetTriple, artifactsRoot, petOutputDir
   // 检查随包 default-pet 与 harness-bundle 文件
   const requiredFiles = [
     ['default-pet/pet.json', manifest.defaultPet?.files?.['pet.json']],
-    ['default-pet/spritesheet.webp', manifest.defaultPet?.files?.['spritesheet.webp']],
+    ['default-pet/model.vrm', manifest.defaultPet?.files?.['model.vrm']],
     ['harness-bundle/dist/index.js', manifest.harnessBundle?.files?.['dist/index.js']],
     ['harness-bundle/cordis.patch.json', manifest.harnessBundle?.files?.['cordis.patch.json']],
     ['harness-bundle/package.json', manifest.harnessBundle?.files?.['package.json']],

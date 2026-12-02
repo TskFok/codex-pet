@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import whaleMaidManifest from '../assets/deepseek-whale-maid.json';
-import defaultManifest from '../assets/yueying.json';
+import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS } from '../assets/animations';
+import whaleMaidCorrectives from '../assets/deepseek-whale-maid-3d-correctives.json';
+import whaleMaidManifest from '../assets/deepseek-whale-maid-3d.json';
 import {
   bindPetInput,
   PET_STAGE_HEIGHT,
@@ -12,31 +13,40 @@ import {
   type PlaybackSignal,
 } from './pet';
 
-it('DeepSeek 娘清单保留九行动作、十六个方向矩形与八种表情矩形', () => {
+it('内置 DeepSeek 娘 3D VRM 1.0 清单、18 组姿态校正键与 22 组共享动作库完整', () => {
   expect(whaleMaidManifest).toMatchObject({
-    version: 1,
-    id: 'deepseek-whale-maid',
+    version: 2,
+    id: 'deepseek-whale-maid-3d',
     name: 'DeepSeek娘',
-    atlas: { path: 'atlas.webp', width: 1536, height: 2496, cellWidth: 192, cellHeight: 208 },
+    model: { path: 'model.vrm', cameraFov: 26 },
+    expressionMap: {
+      happy: 'happy',
+      excited: 'excited',
+      confused: 'mouthClosed',
+      angry: 'angry',
+      shy: 'relaxed',
+      sleepy: 'sleepy',
+      surprised: 'surprised',
+      dizzy: 'sad',
+      smug: 'smug',
+      wink: 'wink',
+    },
   });
-  expect(Object.keys(whaleMaidManifest.animations)).toHaveLength(9);
-  expect(whaleMaidManifest.animations).toEqual(defaultManifest.animations);
-  expect(whaleMaidManifest.lookDirections).toEqual(Array.from({ length: 16 }, (_, index) => ({
-    x: (index % 8) * 192,
-    y: 1872 + Math.floor(index / 8) * 208,
-    width: 192,
-    height: 208,
-  })));
-  expect(whaleMaidManifest.expressions).toEqual({
-    happy: { x: 0, y: 2288, width: 192, height: 208 },
-    excited: { x: 192, y: 2288, width: 192, height: 208 },
-    confused: { x: 384, y: 2288, width: 192, height: 208 },
-    angry: { x: 576, y: 2288, width: 192, height: 208 },
-    shy: { x: 768, y: 2288, width: 192, height: 208 },
-    sleepy: { x: 960, y: 2288, width: 192, height: 208 },
-    surprised: { x: 1152, y: 2288, width: 192, height: 208 },
-    dizzy: { x: 1344, y: 2288, width: 192, height: 208 },
-  });
+  expect(whaleMaidCorrectives.correctives).toHaveLength(18);
+  expect(VRM_CLIP_IDS.length).toBeGreaterThanOrEqual(28);
+  for (const required of [
+    'idle', 'running-right', 'running-left', 'waving', 'jumping', 'failed', 'waiting', 'review',
+    'stretch', 'sit-enter', 'sit-idle', 'sit-doze', 'sit-exit', 'sleep-curl',
+    'work-typing', 'work-sprint', 'work-think', 'work-confirm',
+    'drag-dangle',
+    'edge-hide-left', 'edge-hide-right',
+    'edge-peek-left', 'edge-peek-right',
+    'edge-recoil-left', 'edge-recoil-right',
+    'edge-caught-left', 'edge-caught-right',
+  ] as const) {
+    expect(SHARED_VRMA_CLIPS[required].url).toBeTruthy();
+    expect(SHARED_VRMA_CLIPS[required].durationMs).toBeGreaterThan(0);
+  }
 });
 
 it('拒绝晚到的旧可见状态，跨过休眠恢复事件也会重开动作并切断测量连续性', () => {

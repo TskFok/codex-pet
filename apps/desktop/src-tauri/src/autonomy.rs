@@ -97,6 +97,9 @@ pub enum ActivityAction {
     Doze,
     Hum,
     Spin,
+    SitRest,
+    SitDoze,
+    Nap,
 }
 
 impl ActivityAction {
@@ -112,6 +115,9 @@ impl ActivityAction {
             Self::Doze => "打个小盹",
             Self::Hum => "哼歌摇摆",
             Self::Spin => "转圈巡视",
+            Self::SitRest => "坐下晃脚",
+            Self::SitDoze => "坐着打盹",
+            Self::Nap => "蜷缩打盹",
         }
     }
 
@@ -127,6 +133,9 @@ impl ActivityAction {
             Self::Doze => "doze",
             Self::Hum => "hum",
             Self::Spin => "spin",
+            Self::SitRest => "sit_rest",
+            Self::SitDoze => "sit_doze",
+            Self::Nap => "nap",
         }
     }
 
@@ -138,6 +147,9 @@ impl ActivityAction {
             Self::Doze => Some("doze"),
             Self::Hum => Some("hum-sway"),
             Self::Spin => Some("spin-peek"),
+            Self::SitRest => Some("sit-rest"),
+            Self::SitDoze => Some("sit-doze"),
+            Self::Nap => Some("nap"),
             Self::Walk | Self::Patrol | Self::Hop | Self::Wave => None,
         }
     }
@@ -473,7 +485,7 @@ impl DeepSeekClient {
 pub fn build_system_prompt() -> &'static str {
     "你是桌面宠物的自主行为控制器，仅负责决定桌宠在电脑桌面上的自由活动和活泼可爱的中文碎碎念。\n\
 请严格只输出一个 JSON 对象，不要包含额外解释，字段如下：\n\
-- action: 字符串，必须是 \"walk\" | \"patrol\" | \"hop\" | \"wave\" | \"rest\" | \"look_around\" | \"stretch\" | \"doze\" | \"hum\" | \"spin\" 之一。优先在允许活动范围内自由走动，并穿插招手、发呆、张望、伸懒腰、打盹、哼歌或转圈等原地动作。\n\
+- action: 字符串，必须是 \"walk\" | \"patrol\" | \"hop\" | \"wave\" | \"rest\" | \"look_around\" | \"stretch\" | \"doze\" | \"hum\" | \"spin\" | \"sit_rest\" | \"sit_doze\" | \"nap\" 之一。优先在允许活动范围内自由走动，并穿插招手、坐下晃脚、坐着打盹、蜷缩打盹、发呆、张望、伸懒腰、哼歌或转圈等原地动作。\n\
 - targetX: 0.00 到 1.00 之间的小数，表示目标横向位置比例（0 在桌面最左，1 在最右），请保持在用户给出的允许活动范围 x 区间内。\n\
 - targetY: 0.00 到 1.00 之间的小数，表示目标纵向位置比例（0 在桌面最上，1 在最下），请保持在用户给出的允许活动范围 y 区间内。\n\
 - durationMs: 动作持续毫秒数（1500 到 5000）。\n\
@@ -637,7 +649,10 @@ pub fn parse_activity_plan(
         Some("rest" | "wait" | "idle") => ActivityAction::Rest,
         Some("look_around" | "look" | "review" | "explore") => ActivityAction::LookAround,
         Some("stretch" | "yawn") => ActivityAction::Stretch,
-        Some("doze" | "nap" | "sleep") => ActivityAction::Doze,
+        Some("doze") => ActivityAction::Doze,
+        Some("sit" | "sit_rest" | "sit-rest") => ActivityAction::SitRest,
+        Some("sit_doze" | "sit-doze") => ActivityAction::SitDoze,
+        Some("nap" | "sleep") => ActivityAction::Nap,
         Some("hum" | "sing" | "dance") => ActivityAction::Hum,
         Some("spin" | "twirl" | "turn") => ActivityAction::Spin,
         _ => ActivityAction::Walk,
@@ -654,7 +669,8 @@ pub fn parse_activity_plan(
         .clamp(0.05, 0.96);
     let default_duration_ms = match action {
         ActivityAction::Stretch | ActivityAction::Spin => 2_400,
-        ActivityAction::Doze => 4_400,
+        ActivityAction::Doze | ActivityAction::SitDoze | ActivityAction::Nap => 4_400,
+        ActivityAction::SitRest => 4_200,
         ActivityAction::Hum => 3_400,
         _ => 2_800,
     };
@@ -771,6 +787,21 @@ fn action_fallback_thoughts(action: ActivityAction) -> &'static [&'static str] {
             "转一圈透透气，顺便展示一下今天的轻盈身法~",
             "东南西北全部扫描一遍，发现可爱的主人一位！",
             "转个身换个视角看桌面，感觉整片屏幕都更宽阔了~",
+        ],
+        ActivityAction::SitRest => &[
+            "先坐下来晃晃脚，顺便歇一歇小腿~",
+            "席地而坐吹吹屏幕微风，好惬意呀！",
+            "坐着发会儿呆，有任务我立马弹起来！",
+        ],
+        ActivityAction::SitDoze => &[
+            "坐着坐着眼皮就开始打架了… 呼噜…",
+            "轻轻点个头打个小盹，绝对不会睡过头！",
+            "zZ… 坐着打盹也很稳当呢…",
+        ],
+        ActivityAction::Nap => &[
+            "蜷成一小团充会儿电，晚安五秒钟~",
+            "暖呼呼的，趴一会儿恢复满格元气…",
+            "呼——小睡片刻，随时待命！",
         ],
     }
 }
@@ -1452,7 +1483,10 @@ async fn execute_plan(
         | ActivityAction::Stretch
         | ActivityAction::Doze
         | ActivityAction::Hum
-        | ActivityAction::Spin => {
+        | ActivityAction::Spin
+        | ActivityAction::SitRest
+        | ActivityAction::SitDoze
+        | ActivityAction::Nap => {
             let (anim_state, default_effect, wait_ms) = match plan.action {
                 ActivityAction::Wave => ("waving", Some("heart"), 1_000u64),
                 ActivityAction::Rest => ("waiting", None, plan.duration_ms.clamp(2_000, 5_000)),
@@ -1462,7 +1496,10 @@ async fn execute_plan(
                     plan.duration_ms.clamp(2_000, 4_500),
                 ),
                 ActivityAction::Stretch => ("idle", None, plan.duration_ms.clamp(1_800, 4_500)),
-                ActivityAction::Doze => ("waiting", None, plan.duration_ms.clamp(2_800, 5_500)),
+                ActivityAction::Doze
+                | ActivityAction::SitDoze
+                | ActivityAction::Nap => ("idle", None, plan.duration_ms.clamp(2_800, 5_500)),
+                ActivityAction::SitRest => ("idle", None, plan.duration_ms.clamp(2_600, 5_500)),
                 ActivityAction::Hum => ("waving", None, plan.duration_ms.clamp(2_200, 5_000)),
                 ActivityAction::Spin => ("review", None, plan.duration_ms.clamp(2_000, 4_500)),
                 ActivityAction::Walk | ActivityAction::Patrol | ActivityAction::Hop => {
@@ -1914,9 +1951,27 @@ mod tests {
             ),
             (
                 ActivityAction::Doze,
-                &["doze", "nap", " SLEEP "][..],
+                &["doze"][..],
                 "doze",
                 "打个小盹",
+            ),
+            (
+                ActivityAction::SitRest,
+                &["sit_rest", "sit"][..],
+                "sit-rest",
+                "坐下晃脚",
+            ),
+            (
+                ActivityAction::SitDoze,
+                &["sit_doze"][..],
+                "sit-doze",
+                "坐着打盹",
+            ),
+            (
+                ActivityAction::Nap,
+                &["nap", " SLEEP "][..],
+                "nap",
+                "蜷缩打盹",
             ),
             (
                 ActivityAction::Hum,
@@ -2024,11 +2079,11 @@ mod tests {
     }
 
     #[test]
-    fn activity_prompt_uses_builtin_whale_maid_name_without_an_import() {
+    fn activity_prompt_uses_builtin_vrm_name_without_an_import() {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::under(dir.path());
         let prompt = build_user_prompt(&ActivityPromptInput {
-            pet_name: pet_name(&paths, "deepseek-whale-maid"),
+            pet_name: pet_name(&paths, "chibi-starter-vrm"),
             work_area_width: 1440,
             work_area_height: 900,
             current_norm_x: 0.5,
@@ -2038,7 +2093,7 @@ mod tests {
             recent_actions: Vec::new(),
             recent_thoughts: Vec::new(),
         });
-        assert!(prompt.contains("DeepSeek娘"));
+        assert!(prompt.contains("小蓝精灵"));
     }
 
     #[test]

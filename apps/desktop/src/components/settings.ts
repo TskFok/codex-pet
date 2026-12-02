@@ -937,7 +937,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
   }
 
   const importButton = button(
-    '导入宠物包',
+    '导入 VRM 模型',
     () => {
       void work(async () => {
         const path = await api.chooseDirectory();
