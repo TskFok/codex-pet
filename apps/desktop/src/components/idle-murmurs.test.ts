@@ -42,6 +42,12 @@ it('支持内置宠物专属人设、时段碎碎念与防重复历史', () => {
   const whaleLine = personaController.pickLine('daydream', 'deepseek-whale-maid', new Date(2026, 5, 1, 10, 0));
   expect(PET_PERSONA_MURMURS['deepseek-whale-maid']).toContain(whaleLine);
 
+  const dragonController = new IdleMurmurController(() => 0);
+  const dragonLines = PET_PERSONA_MURMURS['chatgpt-dragon-3d'];
+  expect(dragonLines).toHaveLength(5);
+  const spoken = dragonLines.map(() => dragonController.pickLine('daydream', 'chatgpt-dragon-3d'));
+  expect(spoken).toEqual(dragonLines);
+
   const timeDraws = [0.25, 0];
   const timeController = new IdleMurmurController(() => timeDraws.shift() ?? 0.5);
   const noonLine = timeController.pickLine('stretch', 'custom-pet', new Date(2026, 5, 1, 12, 30));

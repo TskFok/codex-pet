@@ -82,13 +82,14 @@ fn write_manifest(dir: &Path, manifest: &Value) {
 }
 
 #[test]
-fn imports_real_starter_vrm_package_and_validates_files() {
+fn imports_real_builtin_vrm_packages_and_validates_files() {
     let (_temp, root) = sandbox();
     let paths = AppPaths::under(&root.join("应用数据"));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (id, name) in [
         ("deepseek-whale-maid-3d", "DeepSeek娘"),
         ("chibi-starter-vrm", "小蓝精灵"),
+        ("chatgpt-dragon-3d", "ChatGPT娘"),
     ] {
         let source = repo.join("pet-output").join(id).join("package");
         let destination = paths.pets.join(id);
@@ -138,17 +139,50 @@ fn library_import_rejects_reserved_builtin_ids_case_insensitively() {
     let (_temp, root) = sandbox();
     let source = root.join("source");
     let library = root.join("pets");
-    write_manifest(
-        &source,
-        &vrm_manifest("Chibi-Starter-VRM", "冲突测试", "model.vrm"),
-    );
+    fs::create_dir_all(&source).unwrap();
     fs::write(source.join("model.vrm"), valid_vrm1_bytes("冲突测试")).unwrap();
 
-    assert!(matches!(
-        import_pet_to_library_with_reserved(&source, &library, &["chibi-starter-vrm"]),
-        Err(PetError::InvalidManifest("此标识已由内置桌宠使用"))
-    ));
+    let reserved = ["chibi-starter-vrm", "chatgpt-dragon-3d"];
+    for id in ["Chibi-Starter-VRM", "ChatGPT-Dragon-3D"] {
+        write_manifest(&source, &vrm_manifest(id, "冲突测试", "model.vrm"));
+        assert!(matches!(
+            import_pet_to_library_with_reserved(&source, &library, &reserved),
+            Err(PetError::InvalidManifest("此标识已由内置桌宠使用"))
+        ));
+    }
     assert!(!library.exists());
+}
+
+#[test]
+fn chatgpt_dragon_package_manifest_matches_builtin_configuration() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = repo.join("pet-output/chatgpt-dragon-3d/package");
+    let builtin_manifest = include_str!("../../../apps/desktop/src/assets/chatgpt-dragon-3d.json");
+    assert_eq!(
+        fs::read_to_string(source.join("pet.json")).unwrap(),
+        builtin_manifest
+    );
+    let manifest = load_pet(&source).unwrap();
+    let expected = [
+        ("happy", "happy"),
+        ("excited", "excited"),
+        ("confused", "thinking"),
+        ("angry", "angry"),
+        ("shy", "relaxed"),
+        ("sleepy", "sleepy"),
+        ("surprised", "surprised"),
+        ("dizzy", "sad"),
+        ("smug", "smug"),
+        ("wink", "wink"),
+    ];
+    assert_eq!(manifest.expression_map.len(), expected.len());
+    for (id, target) in expected {
+        assert_eq!(
+            manifest.expression_map.get(id).map(String::as_str),
+            Some(target)
+        );
+    }
+    assert!(manifest.arm_clearance.unwrap().skirt_spring.is_some());
 }
 
 #[test]

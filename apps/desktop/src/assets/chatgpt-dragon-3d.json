@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "id": "chatgpt-dragon-3d",
+  "name": "ChatGPT娘",
+  "model": {
+    "path": "model.vrm",
+    "scale": 1.0,
+    "yOffset": 0.0,
+    "cameraFov": 26,
+    "cameraDistance": 2.45,
+    "cameraTargetY": 0.52
+  },
+  "armClearance": {
+    "sections": [
+      { "y": -0.37, "radiusX": 0.27, "radiusZ": 0.31 },
+      { "y": -0.27, "radiusX": 0.37, "radiusZ": 0.32 },
+      { "y": -0.21, "radiusX": 0.43, "radiusZ": 0.33 },
+      { "y": -0.10, "radiusX": 0.352, "radiusZ": 0.27 },
+      { "y": 0.0, "radiusX": 0.26, "radiusZ": 0.25 },
+      { "y": 0.075, "radiusX": 0.18, "radiusZ": 0.215 },
+      { "y": 0.12, "radiusX": 0.14, "radiusZ": 0.17 }
+    ],
+    "margin": 0.025,
+    "smoothingRate": 14,
+    "skirtSpring": {
+      "jointPrefixes": ["skirt_FL_", "skirt_L_", "skirt_BL_", "skirt_BR_", "skirt_R_", "skirt_FR_"],
+      "stiffnessScale": 0.75,
+      "minHitRadius": 0.028
+    }
+  },
+  "expressionMap": {
+    "happy": "happy",
+    "excited": "excited",
+    "confused": "thinking",
+    "angry": "angry",
+    "shy": "relaxed",
+    "sleepy": "sleepy",
+    "surprised": "surprised",
+    "dizzy": "sad",
+    "smug": "smug",
+    "wink": "wink"
+  }
+}

@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const validateScript = join(repoRoot, 'scripts/desktop-pet/validate-release.mjs');
 const prepareScript = join(repoRoot, 'scripts/desktop-pet/prepare-resources.mjs');
+const builtinPetIds = ['deepseek-whale-maid-3d', 'chibi-starter-vrm', 'chatgpt-dragon-3d'];
+const sourcePetOutput = join(repoRoot, 'pet-output');
 
 function makeMachOHeader(arch) {
   const buf = Buffer.alloc(64, 0);
@@ -33,18 +35,26 @@ function sha256(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+async function sourcePetChecksums(petOutput) {
+  const entries = builtinPetIds.flatMap((id) => ['pet.json', 'model.vrm'].map((file) => `${id}/package/${file}`));
+  return Object.fromEntries(await Promise.all(entries.map(async (relative) =>
+    [relative, sha256(await readFile(join(petOutput, relative)))],
+  )));
+}
+
 async function createFakeCompleteRelease(baseDir, opts = {}) {
   const artifacts = join(baseDir, 'artifacts');
   const reports = join(baseDir, 'reports');
   const petOutput = join(baseDir, 'pet-output');
   await mkdir(artifacts, { recursive: true });
   await mkdir(reports, { recursive: true });
-  await mkdir(join(petOutput, 'deepseek-whale-maid-3d/package'), { recursive: true });
-
-  const petJsonBytes = await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/pet.json'));
-  const webpBytes = await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/model.vrm'));
-  await writeFile(join(petOutput, 'deepseek-whale-maid-3d/package/pet.json'), petJsonBytes);
-  await writeFile(join(petOutput, 'deepseek-whale-maid-3d/package/model.vrm'), webpBytes);
+  for (const id of builtinPetIds) {
+    await cp(join(sourcePetOutput, id, 'package'), join(petOutput, id, 'package'), { recursive: true });
+  }
+  const sourcePetOutputChecksums = await sourcePetChecksums(petOutput);
+  const defaultPackage = join(petOutput, 'deepseek-whale-maid-3d/package');
+  const petJsonBytes = await readFile(join(defaultPackage, 'pet.json'));
+  const modelBytes = await readFile(join(defaultPackage, 'model.vrm'));
 
   const targets = [
     {
@@ -83,7 +93,7 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
     await writeFile(join(dir, 'harness-bundle/cordis.patch.json'), patchJson);
     await writeFile(join(dir, 'harness-bundle/package.json'), pkgJson);
     await writeFile(join(dir, 'default-pet/pet.json'), petJsonBytes);
-    await writeFile(join(dir, 'default-pet/model.vrm'), webpBytes);
+    await writeFile(join(dir, 'default-pet/model.vrm'), modelBytes);
 
     if (!opts.omitWindowsBridge || t.triple !== 'x86_64-pc-windows-msvc') {
       await writeFile(join(dir, t.bridgeName), t.bridgeBytes);
@@ -102,7 +112,7 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
         id: 'deepseek-whale-maid-3d',
         files: {
           'pet.json': sha256(petJsonBytes),
-          'model.vrm': sha256(webpBytes),
+          'model.vrm': sha256(modelBytes),
         },
       },
       harnessBundle: {
@@ -112,19 +122,17 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
           'package.json': sha256(pkgJson),
         },
       },
-      sourcePetOutputChecksums: {
-        'deepseek-whale-maid-3d/package/pet.json': sha256(petJsonBytes),
-        'deepseek-whale-maid-3d/package/model.vrm': sha256(webpBytes),
-      },
+      builtinPets: opts.omitDragonFromManifest ? builtinPetIds.slice(0, -1) : builtinPetIds,
+      sourcePetOutputChecksums,
     };
     await writeFile(join(dir, 'resource-manifest.json'), JSON.stringify(manifest, null, 2));
   }
 
   if (opts.mutateSourcePetOutput) {
-    await writeFile(join(petOutput, 'deepseek-whale-maid-3d/package/pet.json'), '{"mutated":true}');
+    await writeFile(join(petOutput, opts.mutateSourcePetOutput), 'mutated');
   } else if (opts.crlfSourcePetJson) {
     const crlfBytes = Buffer.from(petJsonBytes.toString('utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
-    await writeFile(join(petOutput, 'deepseek-whale-maid-3d/package/pet.json'), crlfBytes);
+    await writeFile(join(defaultPackage, 'pet.json'), crlfBytes);
   }
 
   if (!opts.omitCompatReports) {
@@ -202,7 +210,7 @@ test('validate-release 拒绝仓库中的不完整夹具并明确列出缺项', 
   assert.match(output, /GUI|Windows|真实会话/);
 });
 
-test('validate-release 分别拒绝缺转发器、错架构、缺 GUI 报告、缺兼容版本和源素材被篡改', async () => {
+test('validate-release 检查转发器、兼容和 GUI 报告以及内置桌宠清单与哈希', async () => {
   const base = await mkdtemp(join(tmpdir(), 'pet-release-val-'));
   try {
     // 完整且全部真实验收通过时应退出 0
@@ -225,7 +233,9 @@ test('validate-release 分别拒绝缺转发器、错架构、缺 GUI 报告、�
       ['错架构', { wrongArm64Arch: true }, /架构|arm64/],
       ['缺 Windows 真实 GUI 报告', { windowsGuiPending: true }, /windowsX64|Windows/],
       ['缺兼容版本报告', { omitCompatReports: true }, /兼容/],
-      ['源码素材被覆盖', { mutateSourcePetOutput: true }, /pet-output|校验|哈希/],
+      ['默认桌宠源素材被覆盖', { mutateSourcePetOutput: 'deepseek-whale-maid-3d/package/pet.json' }, /pet-output\/deepseek-whale-maid-3d\/package\/pet\.json.*哈希/],
+      ['ChatGPT 娘模型被覆盖', { mutateSourcePetOutput: 'chatgpt-dragon-3d/package/model.vrm' }, /pet-output\/chatgpt-dragon-3d\/package\/model\.vrm.*哈希/],
+      ['内置清单缺少 ChatGPT 娘', { omitDragonFromManifest: true }, /资源清单内置桌宠.*chatgpt-dragon-3d/],
       ['源素材被转换为 CRLF', { crlfSourcePetJson: true }, /CRLF.*\.gitattributes/],
     ];
     for (const [label, opts, pattern] of failureCases) {
@@ -265,8 +275,7 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
     await writeFile(join(fakeTemplate, 'README.md'), '# template\n');
     await writeFile(join(fakeTemplate, 'compatibility.json'), '{"manifestVersion":1}\n');
 
-    const beforePetJson = sha256(await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/pet.json')));
-    const beforeWebp = sha256(await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/model.vrm')));
+    const sourceBefore = await sourcePetChecksums(sourcePetOutput);
 
     execFileSync(
       process.execPath,
@@ -280,14 +289,14 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
       { encoding: 'utf8' },
     );
 
-    const afterPetJson = sha256(await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/pet.json')));
-    const afterWebp = sha256(await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/model.vrm')));
-    assert.equal(afterPetJson, beforePetJson);
-    assert.equal(afterWebp, beforeWebp);
+    assert.deepEqual(await sourcePetChecksums(sourcePetOutput), sourceBefore);
 
     const manifest = JSON.parse(await readFile(join(outDir, 'resources/resource-manifest.json'), 'utf8'));
     assert.equal(manifest.target, 'aarch64-apple-darwin');
-    assert.equal(manifest.defaultPet.files['model.vrm'], beforeWebp);
+    assert.equal(manifest.defaultPet.id, 'deepseek-whale-maid-3d');
+    assert.equal(manifest.defaultPet.files['model.vrm'], sourceBefore['deepseek-whale-maid-3d/package/model.vrm']);
+    assert.deepEqual(manifest.builtinPets, builtinPetIds);
+    assert.deepEqual(manifest.sourcePetOutputChecksums, sourceBefore);
     assert.equal(manifest.bridge.fileName, 'pet-bridge');
 
     // 传入错架构转发器必须拒绝
@@ -313,6 +322,8 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
 test('.gitattributes 保护 pet-output 源素材不被 Windows core.autocrlf 转换换行符', async () => {
   const attrs = await readFile(join(repoRoot, '.gitattributes'), 'utf8');
   assert.match(attrs, /^pet-output\/\*\*\s+.*-text\b/m);
-  const petJsonBytes = await readFile(join(repoRoot, 'pet-output/deepseek-whale-maid-3d/package/pet.json'));
-  assert.equal(petJsonBytes.includes(0x0d), false, 'pet.json 必须保持 LF 原字节');
+  for (const id of builtinPetIds) {
+    const petJsonBytes = await readFile(join(sourcePetOutput, id, 'package/pet.json'));
+    assert.equal(petJsonBytes.includes(0x0d), false, `${id} 的 pet.json 必须保持 LF 原字节`);
+  }
 });
