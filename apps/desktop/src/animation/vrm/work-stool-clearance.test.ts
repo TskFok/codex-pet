@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { VrmClipId } from '../../assets/animations';
 import { builtinPets, defaultPet } from '../../assets/builtin-pets';
+import type { PetAsset } from '../../types';
 import { WORK_CYCLE_MS, WORK_ENTER_MS, WorkChoreographer, type WorkPhase } from '../work-action';
 import { VrmAnimator } from './vrm-animator';
 import { loadVrmAsset } from './vrm-loader';
@@ -17,7 +18,7 @@ const clips = {
   confirm: 'work-confirm',
   exit: 'work-exit',
 } satisfies Record<WorkPhase, VrmClipId>;
-const regions = ['skirt', 'hips', 'thigh', 'shin', 'foot', 'tail'] as const;
+const regions = ['skirt', 'hips', 'torso', 'thigh', 'shin', 'foot', 'tail'] as const;
 
 beforeAll(() => {
   mockVrmAssetFetch();
@@ -204,15 +205,16 @@ class LowerBodyPart {
   }
 }
 
-function lowerBodyVertices(root: THREE.Object3D): LowerBodyPart[] {
+function lowerBodyVertices(root: THREE.Object3D, includeAllVertices: boolean): LowerBodyPart[] {
   const parts: LowerBodyPart[] = [];
   root.traverse((mesh) => {
-    if (!(mesh instanceof THREE.SkinnedMesh) || /facial/i.test(mesh.name)) return;
+    if (!(mesh instanceof THREE.SkinnedMesh) || (!includeAllVertices && /facial/i.test(mesh.name))) return;
     const boneMasks = mesh.skeleton.bones.map(({ name }) =>
-      [/skirt/i, /^hips$/i, /upperleg/i, /lowerleg/i, /foot|toes/i, /tail/i]
+      [/skirt/i, /^hips$/i, /spine|chest/i, /upperleg/i, /lowerleg/i, /foot|toes/i, /tail/i]
         .reduce((mask, pattern, region) => mask | (pattern.test(name) ? 1 << region : 0), 0));
     const joints = mesh.geometry.getAttribute('skinIndex');
     const weights = mesh.geometry.getAttribute('skinWeight');
+    if (!joints || !weights) return;
     const vertexIds: number[] = [];
     const masks: number[] = [];
     for (let index = 0; index < joints.count; index++) {
@@ -220,7 +222,7 @@ function lowerBodyVertices(root: THREE.Object3D): LowerBodyPart[] {
       for (let slot = 0; slot < 4; slot++) {
         if (weights.getComponent(index, slot) > 0) mask |= boneMasks[joints.getComponent(index, slot)];
       }
-      if (mask) {
+      if (mask || includeAllVertices) {
         vertexIds.push(index);
         masks.push(mask);
       }
@@ -273,8 +275,12 @@ function stoolSolids(scene: WorkScene3D) {
   });
 }
 
-it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、髋部、双腿与龙尾均避开高脚凳', async (fps) => {
-  const { manifest, poseCorrectives } = builtinPets.get('chatgpt-dragon-3d')!;
+async function expectWorkStoolClearance(
+  { manifest, poseCorrectives }: Pick<PetAsset, 'manifest' | 'poseCorrectives'>,
+  fps: number,
+  expectedRegions: readonly (typeof regions)[number][],
+  { requireVerticalClearance = false } = {},
+) {
   const asset = await loadVrmAsset(manifest, `model:${manifest.id}`);
   const scene = new THREE.Scene();
   const workScene = new WorkScene3D();
@@ -289,15 +295,23 @@ it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、
     workScene.group.updateMatrixWorld(true);
     for (const { inverse, mesh } of solids) inverse.copy(mesh.matrixWorld).invert();
     const stoolBounds = new THREE.Box3().setFromObject(workScene.group.getObjectByName('work-stool')!);
-    const parts = lowerBodyVertices(asset.root);
+    const parts = lowerBodyVertices(asset.root, requireVerticalClearance);
     for (const [index, region] of regions.entries()) {
-      expect(parts.some(({ masks }) => masks.some((mask) => mask & (1 << index))), region).toBe(true);
+      expect(parts.some(({ masks }) => masks.some((mask) => mask & (1 << index))), region)
+        .toBe(expectedRegions.includes(region));
     }
 
     const work = new WorkChoreographer();
     work.start(0);
     const point = new THREE.Vector3();
     const penetrations = new Map<string, { count: number; maxDepth: number; at: number; point: number[] }>();
+    // 宽躯干标定将整套凳体放在角色下方。逐帧验证整个网格与凳体上下分离，覆盖三角面内部。
+    const verticalBounds = new THREE.Box3(
+      new THREE.Vector3(-Infinity, -Infinity, -Infinity),
+      new THREE.Vector3(Infinity, stoolBounds.max.y, Infinity),
+    );
+    const bounds = requireVerticalClearance ? verticalBounds : stoolBounds;
+    let verticesAtOrBelowStool = 0;
     const sampledPhases = new Set<VrmClipId>();
     const options = { hasLookDirections: true, availableStates: new Set(['running', 'review']) };
     const dt = 1 / fps;
@@ -322,7 +336,8 @@ it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、
       workScene.update(frame, ms);
       asset.root.updateMatrixWorld(true);
       for (const part of parts) {
-        part.forEachInBounds(stoolBounds, point, (vertex, mask) => {
+        part.forEachInBounds(bounds, point, (vertex, mask) => {
+          if (requireVerticalClearance) verticesAtOrBelowStool++;
           for (const solid of solids) {
             const depth = solid.depth(vertex);
             if (depth <= 0) continue;
@@ -342,17 +357,23 @@ it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、
     }
     expect([...sampledPhases]).toEqual(['work-typing', 'work-sprint', 'work-think', 'work-confirm']);
     expect(Object.fromEntries(penetrations)).toEqual({});
-    expect(metrics.lowerGarmentDrop).toBeCloseTo(0.193, 2);
-    expect(metrics.lowerGarmentRadius).toBeGreaterThan(0.1);
-    expect(metrics.hasTail).toBe(true);
+    if (requireVerticalClearance) expect(verticesAtOrBelowStool).toBe(0);
+    return metrics;
   } finally {
     animator.dispose(scene);
     workScene.dispose();
     asset.dispose();
   }
+}
+
+it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、髋部、双腿与龙尾均避开高脚凳', async (fps) => {
+  const metrics = await expectWorkStoolClearance(builtinPets.get('chatgpt-dragon-3d')!, fps, regions);
+  expect(metrics.lowerGarmentDrop).toBeCloseTo(0.193, 2);
+  expect(metrics.lowerGarmentRadius).toBeGreaterThan(0.1);
+  expect(metrics.hasTail).toBe(true);
 }, 60_000);
 
-it.each([defaultPet, builtinPets.get('chibi-starter-vrm')!])(
+it.each([defaultPet])(
   '$manifest.name 保持原有常规坐姿标定',
   async ({ manifest, poseCorrectives }) => {
     const asset = await loadVrmAsset(manifest, `model:${manifest.id}`);

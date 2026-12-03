@@ -28,7 +28,7 @@ async function loadPet(manifest: PetManifest, measureBaseline = false): Promise<
   return loadVrmAsset(manifest, `model:${manifest.id}`, overrides);
 }
 
-class SkirtSurface {
+class SkinnedSurface {
   private readonly mesh: THREE.SkinnedMesh;
   private readonly hips: THREE.Object3D;
   private readonly inverse = new THREE.Matrix4();
@@ -43,7 +43,7 @@ class SkirtSurface {
   private readonly skinCounts: Uint8Array;
   private readonly usedBones: Uint16Array;
   private readonly boneMatrices: Float32Array;
-  private readonly skirtMorphs: { index: number; vertices: Uint32Array; deltas: Float32Array }[] = [];
+  private readonly morphs: { index: number; vertices: Uint32Array; deltas: Float32Array }[] = [];
   private readonly faceIndices: Uint32Array;
   private readonly ray = new THREE.Ray();
   private readonly a = new THREE.Vector3();
@@ -54,10 +54,15 @@ class SkirtSurface {
   private maxY = -Infinity;
   private maxR = 0;
 
-  constructor(asset: LoadedVrmAsset, meshName = 'output_unwrapped', jointPrefix = 'Skirt_') {
+  constructor(
+    asset: LoadedVrmAsset,
+    meshName = 'output_unwrapped',
+    jointPattern = /^Skirt_/,
+    minSurfaceWeight = 0.15,
+  ) {
     const mesh = asset.vrm.scene.getObjectByName(meshName);
     const hips = asset.vrm.humanoid.getRawBoneNode('hips');
-    if (!(mesh instanceof THREE.SkinnedMesh) || !hips) throw new Error('缺少裙摆网格或髋骨');
+    if (!(mesh instanceof THREE.SkinnedMesh) || !hips) throw new Error('缺少蒙皮网格或髋骨');
     this.mesh = mesh;
     this.hips = hips;
 
@@ -65,16 +70,16 @@ class SkirtSurface {
     const positionAttr = mesh.geometry.getAttribute('position');
     const joints = mesh.geometry.getAttribute('skinIndex');
     const weights = mesh.geometry.getAttribute('skinWeight');
-    const skirtJoints = new Set(mesh.skeleton.bones.flatMap((bone, index) =>
-      bone.name.startsWith(jointPrefix) ? [index] : [],
+    const surfaceJoints = new Set(mesh.skeleton.bones.flatMap((bone, index) =>
+      jointPattern.test(bone.name) ? [index] : [],
     ));
-    const skirtVertices = new Set<number>();
+    const surfaceVertices = new Set<number>();
     for (let i = 0; i < joints.count; i++) {
-      let skirtWeight = 0;
+      let surfaceWeight = 0;
       for (let j = 0; j < 4; j++) {
-        if (skirtJoints.has(joints.getComponent(i, j))) skirtWeight += weights.getComponent(i, j);
+        if (surfaceJoints.has(joints.getComponent(i, j))) surfaceWeight += weights.getComponent(i, j);
       }
-      if (skirtWeight >= 0.15) skirtVertices.add(i);
+      if (surfaceWeight >= minSurfaceWeight) surfaceVertices.add(i);
     }
 
     const vertexMap = new Map<number, number>();
@@ -84,7 +89,7 @@ class SkirtSurface {
       const a = indices.getX(i);
       const b = indices.getX(i + 1);
       const c = indices.getX(i + 2);
-      if (!skirtVertices.has(a) && !skirtVertices.has(b) && !skirtVertices.has(c)) continue;
+      if (!surfaceVertices.has(a) && !surfaceVertices.has(b) && !surfaceVertices.has(c)) continue;
       for (const vertex of [a, b, c]) {
         let local = vertexMap.get(vertex);
         if (local === undefined) {
@@ -137,7 +142,7 @@ class SkirtSurface {
     this.usedBones = Uint16Array.from(usedBones);
     this.boneMatrices = new Float32Array(usedBones.length * 12);
 
-    // 预提取实际影响裙摆顶点的形态键稀疏增量，跳过与裙摆无关的面部形态键。
+    // 预提取实际影响所选网格顶点的形态键稀疏增量。
     const morphPosition = mesh.geometry.morphAttributes.position;
     if (morphPosition) {
       const relative = mesh.geometry.morphTargetsRelative;
@@ -157,7 +162,7 @@ class SkirtSurface {
           }
         }
         if (affected.length > 0) {
-          this.skirtMorphs.push({
+          this.morphs.push({
             index: m,
             vertices: Uint32Array.from(affected),
             deltas: Float32Array.from(deltas),
@@ -172,17 +177,17 @@ class SkirtSurface {
     this.inverse.copy(this.hips.matrixWorld).invert();
     this.toHips.multiplyMatrices(this.inverse, this.mesh.matrixWorld);
     this.toHipsFromBindInv.multiplyMatrices(this.toHips, this.mesh.bindMatrixInverse);
-    const arms = sides.map((side) => {
+    const arms = sides.map((side): Record<string, THREE.Vector3> => {
       const { humanoid } = asset.vrm;
-      const position = (bone: 'LowerArm' | 'Hand' | 'MiddleProximal') => new THREE.Vector3()
-        .setFromMatrixPosition(humanoid.getRawBoneNode(`${side}${bone}`)!.matrixWorld)
+      const position = (bone: THREE.Object3D) => new THREE.Vector3()
+        .setFromMatrixPosition(bone.matrixWorld)
         .applyMatrix4(this.inverse);
-      const elbow = position('LowerArm');
-      const wrist = position('Hand');
+      const elbow = position(humanoid.getRawBoneNode(`${side}LowerArm`)!);
+      const wrist = position(humanoid.getRawBoneNode(`${side}Hand`)!);
       const middle = elbow.clone().lerp(wrist, 0.5);
-      const palm = position('MiddleProximal');
+      const palm = humanoid.getRawBoneNode(`${side}MiddleProximal`);
       const tip = wrist.clone().sub(elbow).setLength(0.07).add(wrist);
-      return { elbow, middle, wrist, palm, tip };
+      return palm ? { elbow, middle, wrist, palm: position(palm), tip } : { elbow, middle, wrist, tip };
     });
 
     // 复用骨骼矩阵（按骨骼而非按顶点计算），与 SkinnedMesh.getVertexPosition 数学等价。
@@ -202,9 +207,9 @@ class SkirtSurface {
 
     let source = this.basePositions;
     const influences = this.mesh.morphTargetInfluences;
-    if (influences && this.skirtMorphs.length > 0) {
+    if (influences && this.morphs.length > 0) {
       let copied = false;
-      for (const morph of this.skirtMorphs) {
+      for (const morph of this.morphs) {
         const influence = influences[morph.index];
         if (!influence) continue;
         if (!copied) {
@@ -326,6 +331,32 @@ function createAnimator(asset: LoadedVrmAsset, manifest: PetManifest) {
   return { scene, animator: new VrmAnimator(asset, manifest, scene, correctives) };
 }
 
+function expectSharedClipsClearArms(
+  asset: LoadedVrmAsset,
+  manifest: PetManifest,
+  surface: SkinnedSurface,
+  { frameStride = 8, depthTolerance = tolerance } = {},
+): void {
+  for (const clipId of VRM_CLIP_IDS) {
+    const duration = asset.clips.get(clipId)!.duration;
+    asset.vrm.springBoneManager?.reset();
+    const { scene, animator } = createAnimator(asset, manifest);
+    try {
+      for (let frame = 0; frame <= Math.ceil(duration / dt); frame++) {
+        animator.update(frame === 0 ? 0 : dt, { clipId, expression: 'happy' });
+        if (frame % frameStride !== 0) continue;
+        for (const arm of surface.sample(asset)) {
+          for (const [name, point] of Object.entries(arm)) {
+            expect(surface.penetration(point), `${clipId} 帧 ${frame} ${name}`).toBeLessThanOrEqual(depthTolerance);
+          }
+        }
+      }
+    } finally {
+      animator.dispose(scene);
+    }
+  }
+}
+
 function trackArms(asset: LoadedVrmAsset) {
   const rotations = sides.flatMap((side) => (['UpperArm', 'LowerArm'] as const)
     .map((bone) => asset.vrm.humanoid.getNormalizedBoneNode(`${side}${bone}`)!.quaternion));
@@ -407,25 +438,8 @@ it('加载真实 ChatGPT 娘 VRM，播放共享动作并避让裙摆', async () 
     expect(bounds.max.y).toBeCloseTo(dragonManifest.model.scale);
     expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
 
-    const surface = new SkirtSurface(asset, 'ChatGPT_Character', 'skirt_');
-    for (const clipId of VRM_CLIP_IDS) {
-      const duration = asset.clips.get(clipId)!.duration;
-      asset.vrm.springBoneManager?.reset();
-      const { scene, animator } = createAnimator(asset, dragonManifest);
-      try {
-        for (let frame = 0; frame <= Math.ceil(duration / dt); frame++) {
-          animator.update(frame === 0 ? 0 : dt, { clipId, expression: 'happy' });
-          if (frame % 8 !== 0) continue;
-          for (const arm of surface.sample(asset)) {
-            for (const [name, point] of Object.entries(arm)) {
-              expect(surface.penetration(point), `${clipId} 帧 ${frame} ${name}`).toBeLessThanOrEqual(tolerance);
-            }
-          }
-        }
-      } finally {
-        animator.dispose(scene);
-      }
-    }
+    const surface = new SkinnedSurface(asset, 'ChatGPT_Character', /^skirt_/);
+    expectSharedClipsClearArms(asset, dragonManifest, surface);
   } finally {
     asset.dispose();
   }
@@ -438,7 +452,7 @@ it('真实 DeepSeek 娘的 30 个动作在首帧、多个相位及交叉淡化�
   if (baseline) expect((await readdir(baseline)).filter((name) => name.endsWith('.vrma')).sort()).toEqual(files);
   const manifest = baseline ? { ...defaultPet.manifest, armClearance: undefined } : defaultPet.manifest;
   const asset = await loadPet(manifest, Boolean(baseline));
-  const surface = new SkirtSurface(asset);
+  const surface = new SkinnedSurface(asset);
   const results: { clip: VrmClipId; depth: number; phase: string }[] = [];
   const transitions: { clip: VrmClipId; depth: number; phase: string }[] = [];
   const halfPoses = new Map<VrmClipId, number[][]>();
@@ -539,8 +553,8 @@ it('真实 DeepSeek 娘的 30 个动作在首帧、多个相位及交叉淡化�
   }
 }, 90_000);
 
-it('真实小蓝精灵缺少避裙配置时保持 Mixer 的手臂姿态', async () => {
-  const { manifest } = builtinPets.get('chibi-starter-vrm')!;
+it('缺少避裙配置时保持 Mixer 的手臂姿态', async () => {
+  const manifest: PetManifest = { ...defaultPet.manifest, armClearance: undefined };
   expect(manifest.armClearance).toBeUndefined();
   const asset = await loadPet(manifest);
   const reference = await loadPet(manifest);

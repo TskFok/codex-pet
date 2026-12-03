@@ -137,11 +137,6 @@ pub fn voice_profile_for_pet(pet_id: &str) -> VoiceProfile {
             tempo_mul: 1.06,
             brightness: 0.86,
         },
-        "chibi-starter-vrm" => VoiceProfile {
-            pitch_mul: 1.15,
-            tempo_mul: 1.08,
-            brightness: 1.16,
-        },
         "deepseek-whale-maid-3d" | "deepseek-whale-maid" => VoiceProfile {
             pitch_mul: 1.16,
             tempo_mul: 1.14,

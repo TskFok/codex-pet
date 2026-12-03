@@ -224,6 +224,39 @@ it('长裙无坐姿校正时抬高角色和全息道具，并将坐垫、支柱�
   }
 });
 
+it('低髋宽躯干的高脚凳低于坐姿躯干，同时为贴近髋部的胸口保留键盘间隙', () => {
+  const { document } = parseHTML('<html><body></body></html>');
+  vi.stubGlobal('document', document);
+  const scene = new WorkScene3D();
+  try {
+    const metrics = {
+      hipsY: 0.19,
+      chestY: 0.24,
+      shoulderY: 0.35,
+      headY: 0.46,
+      footY: 0.035,
+      upperArmLen: 0.14,
+      forearmLen: 0.12,
+      shinLen: 0.105,
+    };
+    const base = scene.calibrate(metrics);
+    const compact = { ...metrics, lowerTorso: { drop: 0.17, radius: 0.28 } };
+    const supported = scene.calibrate(compact);
+    const stool = scene.group.getObjectByName('work-stool')!;
+    const keyboard = scene.group.getObjectByName('work-holo-keyboard')!;
+
+    expect(supported.seatPosition.y).toBeGreaterThan(base.seatPosition.y);
+    expect(new THREE.Box3().setFromObject(stool).max.y).toBeLessThan(supported.seatedHipsY - compact.lowerTorso.drop);
+    expect(new THREE.Box3().setFromObject(keyboard).max.y).toBeLessThanOrEqual(supported.keyboardTopY);
+    expect(supported.keyboardTopY).toBeLessThanOrEqual(supported.seatedChestY - 0.04);
+    expect(supported.screenCenter.x).toBeLessThan(supported.seatPosition.x - 0.35);
+    expect(scene.calibrate(compact, { hasPoseCorrectives: true })).toEqual(base);
+  } finally {
+    scene.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('代码和汗滴粒子使用各自的绘制路径，并在清理后消失', () => {
   const { context, mock } = canvasContext();
   const effects = new PetEffects();
