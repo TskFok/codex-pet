@@ -368,7 +368,7 @@ export class VrmAnimator {
       root.position.set(pos.x, pos.y, pos.z);
       root.rotation.set(rot.x, rot.y, rot.z);
     }
-    root.updateMatrixWorld(true);
+    root.updateWorldMatrix(true, false);
   }
 
   private updateSpringBones(dt: number, inertiaX = 0, inertiaY = 0): void {
