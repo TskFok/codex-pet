@@ -17,10 +17,6 @@ const IMMUTABLE_SOURCE_HASHES = {
     '14bfdb78e371c1d58e4b7dea63c0cfc41f04ae0f55443e4ae7ffbe27c6f64951',
   'deepseek-whale-maid-3d/package/model.vrm':
     'b914b987b706a118d285753fbbee178eaf4040ea7ccd83d198264621ef946b3a',
-  'chibi-starter-vrm/package/pet.json':
-    'df974a3e5d1eafefd100b728061033e1444b637237c92fde5846f057ceec491f',
-  'chibi-starter-vrm/package/model.vrm':
-    '6560fcb630f19ceca6a7647728a9b6fd693fa5a29e7c6095a4ef20f746bef677',
   'chatgpt-dragon-3d/package/pet.json':
     'd50136cbfaf22f8568121ce4f988d7d493e57fc756a20394e043d066862453b1',
   'chatgpt-dragon-3d/package/model.vrm':

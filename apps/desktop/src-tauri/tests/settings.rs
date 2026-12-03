@@ -362,3 +362,26 @@ fn notify_subagents_preference_defaults_true_and_persists_across_reloads() {
     assert!(reenabled.notify_subagents);
     assert_eq!(reenabled.revision, 9);
 }
+
+#[test]
+fn retired_builtin_pets_fall_back_to_default_pet() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::under(&temp.path().canonicalize().unwrap().join("app"));
+    paths.prepare_root().unwrap();
+
+    for retired in [
+        "yueying-cape-dancer",
+        "deepseek-whale-maid",
+        "chibi-starter-vrm",
+    ] {
+        std::fs::write(
+            &paths.settings,
+            format!(
+                r#"{{"revision":2,"fps":30,"sound":false,"autostart":false,"petId":"{retired}","mutedSources":[]}}"#
+            ),
+        )
+        .unwrap();
+        let loaded = Preferences::load(&paths).unwrap();
+        assert_eq!(loaded.pet_id, pet_desktop::settings::DEFAULT_PET);
+    }
+}

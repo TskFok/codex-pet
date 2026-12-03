@@ -11,7 +11,7 @@ import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/an
 import type { PetManifest } from '../../types';
 
 export interface WorkRigMetrics {
-  /** 站立归一化髋部 Y（DeepSeek娘 ≈ 0.405，小蓝精灵 ≈ 0.51） */
+  /** 站立归一化髋部 Y */
   hipsY: number;
   /** 站立归一化胸部 Y */
   chestY: number;
@@ -31,6 +31,8 @@ export interface WorkRigMetrics {
   lowerGarmentDrop?: number;
   /** 髋骨下方 0.01–0.10 高度带内裙摆水平半径的 95 分位 */
   lowerGarmentRadius?: number;
+  /** 无裙骨时躯干网格的髋下深度，以及同一高度带内水平半径的 95 分位 */
+  lowerTorso?: { drop: number; radius: number };
   /** 骨架是否含尾骨 */
   hasTail?: boolean;
 }
@@ -155,7 +157,10 @@ function disposeObject3D(root: THREE.Object3D): void {
   for (const geo of geometries) geo.dispose();
 }
 
-function measureLowerGarment(vrm: VRM, hips: THREE.Vector3 | undefined) {
+function measureLowerBody(
+  vrm: VRM,
+  hips: THREE.Vector3 | undefined,
+): Pick<WorkRigMetrics, 'lowerGarmentDrop' | 'lowerGarmentRadius' | 'lowerTorso' | 'hasTail'> {
   const meshes: THREE.SkinnedMesh[] = [];
   let hasSkirtBone = false;
   let hasTail = false;
@@ -167,22 +172,24 @@ function measureLowerGarment(vrm: VRM, hips: THREE.Vector3 | undefined) {
     if (object instanceof THREE.SkinnedMesh && !/facial/i.test(object.name)) meshes.push(object);
   });
 
-  if (!hips || !hasSkirtBone) return { lowerGarmentDrop: 0, lowerGarmentRadius: 0, hasTail };
+  if (!hips) return { lowerGarmentDrop: 0, lowerGarmentRadius: 0, hasTail };
 
-  const hipsBone = vrm.humanoid.getRawBoneNode('hips');
+  // 无裙骨模型的圆躯干可能包住髋骨并向下延伸。直接使用人形骨映射找蒙皮顶点。
+  const bodyBoneNames = hasSkirtBone ? ['hips'] as const : ['hips', 'spine', 'chest', 'upperChest'] as const;
+  const bodyBones = new Set(bodyBoneNames.map((name) => vrm.humanoid.getRawBoneNode(name)));
+  const skirtFlag = 1;
+  const bodyFlag = 2;
   const radii: number[] = [];
   const vertex = new THREE.Vector3();
   let hasSkirtVertices = false;
-  let lowerGarmentDrop = 0;
+  let maxDrop = 0;
   for (const mesh of meshes) {
     const joints = mesh.geometry.getAttribute('skinIndex');
     const weights = mesh.geometry.getAttribute('skinWeight');
     if (!joints || !weights) continue;
 
-    const skirtFlag = 1;
-    const hipsFlag = 2;
     const boneFlags = mesh.skeleton.bones.map((bone) =>
-      /skirt/i.test(bone.name) ? skirtFlag : bone === hipsBone ? hipsFlag : 0,
+      /skirt/i.test(bone.name) ? skirtFlag : bodyBones.has(bone) ? bodyFlag : 0,
     );
     if (!boneFlags.some(Boolean)) continue;
 
@@ -197,17 +204,19 @@ function measureLowerGarment(vrm: VRM, hips: THREE.Vector3 | undefined) {
       hasSkirtVertices ||= isSkirt;
       mesh.getVertexPosition(index, vertex).applyMatrix4(mesh.matrixWorld);
       const drop = hips.y - vertex.y;
-      lowerGarmentDrop = Math.max(lowerGarmentDrop, drop);
-      if (isSkirt && drop >= 0.01 && drop <= 0.10) {
+      maxDrop = Math.max(maxDrop, drop);
+      if ((isSkirt || !hasSkirtBone) && drop >= 0.01 && drop <= 0.10) {
         radii.push(Math.hypot(vertex.x - hips.x, vertex.z - hips.z));
       }
     }
   }
 
   radii.sort((a, b) => a - b);
+  const radius = radii[Math.ceil(radii.length * 0.95) - 1] ?? 0;
   return {
-    lowerGarmentDrop: hasSkirtVertices ? lowerGarmentDrop : 0,
-    lowerGarmentRadius: radii[Math.ceil(radii.length * 0.95) - 1] ?? 0,
+    lowerGarmentDrop: hasSkirtVertices ? maxDrop : 0,
+    lowerGarmentRadius: hasSkirtBone ? radius : 0,
+    lowerTorso: !hasSkirtBone && radius > 0 ? { drop: maxDrop, radius } : undefined,
     hasTail,
   };
 }
@@ -236,7 +245,7 @@ function measureWorkRigMetrics(vrm: VRM, normalizedHeight: number): WorkRigMetri
   const leftFoot = bonePos('leftFoot');
 
   const scaleRatio = Math.max(0.6, Math.min(1.6, normalizedHeight));
-  const hipsY = clampMetric(hips?.y, 0.25, 0.85, DEFAULT_WORK_RIG_METRICS.hipsY * scaleRatio);
+  const hipsY = clampMetric(hips?.y, 0, 0.85, DEFAULT_WORK_RIG_METRICS.hipsY * scaleRatio);
   const chestY = clampMetric(chest?.y, hipsY + 0.05, 1.05, Math.max(hipsY + 0.095, DEFAULT_WORK_RIG_METRICS.chestY * scaleRatio));
   const rawShoulderY =
     leftUpperArm && rightUpperArm
@@ -274,7 +283,7 @@ function measureWorkRigMetrics(vrm: VRM, normalizedHeight: number): WorkRigMetri
     upperArmLen,
     forearmLen,
     shinLen,
-    ...measureLowerGarment(vrm, hips),
+    ...measureLowerBody(vrm, hips),
   };
 }
 

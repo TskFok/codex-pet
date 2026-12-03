@@ -6,6 +6,8 @@ const STROKE_HEX = 0x26314f;
 const WORK_SEAT_HIPS_RATIO = 0.62;
 const STOOL_RIM_RADIUS = 0.168;
 const STOOL_RIM_SCALE_X = 1.06;
+const LOW_STOOL_TOP_Y = 0.14;
+const LOWER_TORSO_CLEARANCE = 0.024;
 const CODE_PALETTE = ['#8df2e6', '#c1b8ff', '#ffc1e0', '#ffe09e', '#86ccff'];
 const CODE_ROWS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
   [[0, 22], [26, 30], [60, 42]],
@@ -133,6 +135,7 @@ export class WorkScene3D {
   private readonly holoScreenGroup = new THREE.Group();
   private readonly thoughtCardGroup = new THREE.Group();
   private readonly holoKbGroup = new THREE.Group();
+  private readonly keyboardTopOffset: number;
   private readonly kbDeckMat: THREE.MeshBasicMaterial;
   private readonly kbRippleMesh: THREE.Mesh;
   private readonly kbRippleMat: THREE.MeshBasicMaterial;
@@ -238,6 +241,9 @@ export class WorkScene3D {
     this.buildHoloMainScreen();
     this.buildThoughtSubCard();
     this.kbRippleMesh = this.buildHoloKeyboard();
+    // 先测量已倾斜的键盘网格，计入键帽和键带两侧的高度差。
+    this.holoKbGroup.rotation.set(0.22, this.seatYaw - 0.12, 0);
+    this.keyboardTopOffset = new THREE.Box3().setFromObject(this.holoKbGroup).max.y;
     this.buildAmbientBubbles();
 
     this.calibrate(metrics);
@@ -480,12 +486,20 @@ export class WorkScene3D {
     const baseSeatOffsetY = clamp(0.088 - localSoleY, 0.05, 0.14);
     const lowerGarmentDrop = metrics.lowerGarmentDrop ?? 0;
     const localSkirtBottomY = seatedLocalHipsY - lowerGarmentDrop;
+    const seatRadius = STOOL_RIM_RADIUS * STOOL_RIM_SCALE_X;
+    const localTorsoBottomY = seatedLocalHipsY - (metrics.lowerTorso?.drop ?? 0);
+    const supportUnderTorso = !options?.hasPoseCorrectives
+      && (metrics.lowerTorso?.radius ?? 0) >= seatRadius
+      && localTorsoBottomY <= localSoleY;
     const supportUnderSkirt = lowerGarmentDrop >= 0.12
       && !options?.hasPoseCorrectives
       && localSkirtBottomY <= localSoleY + 0.025;
-    const seatOffsetY = supportUnderSkirt
-      ? clamp(0.188 - localSkirtBottomY, baseSeatOffsetY, 0.205)
-      : baseSeatOffsetY;
+    // 宽躯干已垂到估算脚底以下，抬高坐姿，让整套凳体留在下方，并为俯身和摆尾留间隙。
+    const seatOffsetY = supportUnderTorso
+      ? Math.max(baseSeatOffsetY, LOW_STOOL_TOP_Y + LOWER_TORSO_CLEARANCE - localTorsoBottomY)
+      : supportUnderSkirt
+        ? clamp(0.188 - localSkirtBottomY, baseSeatOffsetY, 0.205)
+        : baseSeatOffsetY;
 
     const seatX = 0.14;
     const seatZ = 0.06;
@@ -498,14 +512,15 @@ export class WorkScene3D {
     const seatedHeadY = metrics.headY + deltaY;
 
     // 长裙的坐垫沿裙底标定，并为弹簧骨和工作动作的下沉留出间隙。
-    const stoolTopY = supportUnderSkirt
-      ? clamp(localSkirtBottomY + seatOffsetY - 0.018, 0.14, 0.46)
-      : clamp(seatedHipsY - 0.016, 0.22, 0.46);
+    const stoolTopY = supportUnderTorso
+      ? LOW_STOOL_TOP_Y
+      : supportUnderSkirt
+        ? clamp(localSkirtBottomY + seatOffsetY - 0.018, 0.14, 0.46)
+        : clamp(seatedHipsY - 0.016, 0.22, 0.46);
     const avoidTail = supportUnderSkirt && metrics.hasTail;
     // 给向右后垂落的尾巴让出坐垫边缘的摆动空间。
     this.stoolGroup.position.set(seatX + (avoidTail ? -0.034 : 0.01), 0, seatZ + (avoidTail ? 0.031 : -0.03));
     const maxRadiusScale = avoidTail ? 0.81 : 0.88;
-    const seatRadius = STOOL_RIM_RADIUS * STOOL_RIM_SCALE_X;
     const garmentRadius = metrics.lowerGarmentRadius || seatRadius;
     const radiusScale = supportUnderSkirt
       ? clamp(garmentRadius / seatRadius, maxRadiusScale - 0.08, maxRadiusScale)
@@ -518,15 +533,14 @@ export class WorkScene3D {
     this.stoolFootRing.position.y = clamp(stoolTopY * 0.38, 0.052, 0.11);
 
     // 2. 全息键带动态锚定在手掌前下方，且严格低于胸部（确保女仆围裙与领结 100% 露出）
-    const kbMaxY = seatedChestY - 0.05;
+    const kbMaxY = seatedChestY - 0.04 - this.keyboardTopOffset;
     const kbDesiredY = seatedShoulderY - metrics.upperArmLen * 0.8;
-    const kbY = clamp(kbDesiredY, seatedHipsY + 0.008, kbMaxY);
-    const kbYaw = this.seatYaw - 0.12; // 叠加坐姿微偏转（-0.46 rad）
+    const kbY = Math.min(kbMaxY, Math.max(kbDesiredY, seatedHipsY + 0.008));
+    const kbYaw = this.holoKbGroup.rotation.y;
     const kbReach = clamp(metrics.upperArmLen * 0.65 + metrics.forearmLen * 1.45, 0.21, 0.34);
     const kbX = seatX + Math.sin(kbYaw) * kbReach - 0.012;
     const kbZ = seatZ + Math.cos(kbYaw) * kbReach + 0.018;
     this.holoKbGroup.position.set(kbX, kbY, kbZ);
-    this.holoKbGroup.rotation.set(0.22, kbYaw, 0);
 
     // 3. 左侧弧形全息代码主屏与角色眼神齐平，横向严格位于角色左侧空域
     const seatLift = seatOffsetY - baseSeatOffsetY;
@@ -555,7 +569,7 @@ export class WorkScene3D {
       seatedShoulderY,
       seatedHeadY,
       stoolTopY,
-      keyboardTopY: kbY + 0.006,
+      keyboardTopY: kbY + this.keyboardTopOffset,
       keyboardCenter: new THREE.Vector3(kbX, kbY, kbZ),
       screenCenter: new THREE.Vector3(screenX, screenY, screenZ),
       thoughtCenter: new THREE.Vector3(thoughtX, thoughtY, thoughtZ),

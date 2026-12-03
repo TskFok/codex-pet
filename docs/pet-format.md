@@ -7,8 +7,8 @@
 ```json
 {
   "version": 2,
-  "id": "chibi-starter-vrm",
-  "name": "小蓝精灵",
+  "id": "deepseek-whale-maid-3d",
+  "name": "DeepSeek娘",
   "model": {
     "path": "model.vrm",
     "scale": 1.0,
@@ -40,7 +40,9 @@
 - `model.path`：包内相对路径，扩展名必须为 `.vrm`（支持 VRM 1.0 `VRMC_vrm` 与 VRM 0.x `VRM` GLB 容器），单文件最大 `32 MiB`。绝对路径、`.`、`..`、反斜杠、Windows 设备名、符号链接和重解析点都会被拒绝。
 - `model.scale`、`yOffset`、`cameraFov`、`cameraDistance`、`cameraTargetY`：可选校准参数；前端加载器会自动将任意比例的 VRM 脚底归一化至 `y = 0`、高度归一化至 `1.0 * scale`，确保坐姿与 3D 工位办公椅/书桌精准对齐。
 - `expressionMap`：可选情绪映射表，将应用内 8 种情绪（`happy`、`excited`、`confused`、`angry`、`shy`、`sleepy`、`surprised`、`dizzy`）映射到模型自身的 VRM 表情预设或自定义表情名。
+- `expressionPoses`：可选表情联动姿态表（目前支持 `belly-laugh` 捧腹大笑），在自由站立或轻反应动作下触发对应情绪时叠加可逆程序化身体姿态，不干扰工位、坐姿、边缘躲藏或拖拽姿态。
 - `animationOverrides`：可选动作覆盖映射，键为共享动作名（如 `idle`、`sit-idle`、`work-typing`、`drag-dangle` 等），值为包内相对 `.vrma` 路径（单文件最大 `4 MiB`，须包含 `VRMC_vrm_animation` 扩展）。
+- `armClearance.useMeshEnvelope`：可选布尔值。开启后，运行时从蒙皮网格采样前臂外缘，并随动画更新躯干碰撞包络。`sections` 的首末高度限定躯干采样范围，`margin` 指定安全余量。
 
 ## 共享 `.vrma` 动作库
 
@@ -57,4 +59,4 @@
 
 - **一键单文件导入**：`pet_core::pet_package::import_pet_to_library_with_reserved` 同时支持导入完整目录包或单个 `.vrm` 文件；导入单文件时会自动校验 GLB/VRM 头、提取模型元信息名称并生成默认 `pet.json`，原子发布到 `AppPaths::pets/<id>/`。
 - **零 Base64 二进制流加载**：桌面端注册了 Tauri 自定义协议 `pet-asset://`（Windows 为 `http://pet-asset.localhost`），按 `pet_core::pet_package::load_pet_file` 校验安全路径后直接返回 `model/gltf-binary` 原始字节流。
-- **旧配置平滑迁移**：历史 `preferences.json` 中指向旧 2D 内置宠物（`yueying-cape-dancer`、`deepseek-whale-maid`）的配置会在加载时自动回退至默认 3D 宠物 `chibi-starter-vrm`。
+- **旧配置平滑迁移**：历史 `preferences.json` 中指向已退役内置宠物（`yueying-cape-dancer`、`deepseek-whale-maid`、`chibi-starter-vrm`）的配置会在加载时自动回退至默认 3D 宠物 `deepseek-whale-maid-3d`。

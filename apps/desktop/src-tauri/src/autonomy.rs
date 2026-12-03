@@ -2078,7 +2078,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::under(dir.path());
         let prompt = build_user_prompt(&ActivityPromptInput {
-            pet_name: pet_name(&paths, "chibi-starter-vrm"),
+            pet_name: pet_name(&paths, "chatgpt-dragon-3d"),
             work_area_width: 1440,
             work_area_height: 900,
             current_norm_x: 0.5,
@@ -2088,7 +2088,7 @@ mod tests {
             recent_actions: Vec::new(),
             recent_thoughts: Vec::new(),
         });
-        assert!(prompt.contains("小蓝精灵"));
+        assert!(prompt.contains("ChatGPT娘"));
     }
 
     #[test]

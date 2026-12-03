@@ -70,8 +70,9 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           vrms=(apps/desktop/dist/assets/*.vrm)
-          if (( ${#vrms[@]} < 3 )); then
-            echo "内置 3D 桌宠模型缺失：仅找到 ${#vrms[@]} 个 .vrm 文件" >&2
+          expected_vrms="$(node --input-type=module -e "import { BUILTIN_PET_IDS } from './scripts/desktop-pet/builtin-pets.mjs'; console.log(BUILTIN_PET_IDS.length)")"
+          if (( ${#vrms[@]} < expected_vrms )); then
+            echo "内置 3D 桌宠模型缺失：期望至少 ${expected_vrms} 个，仅找到 ${#vrms[@]} 个 .vrm 文件" >&2
             exit 1
           fi
           mkdir -p release-installers

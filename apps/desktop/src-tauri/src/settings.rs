@@ -5,15 +5,17 @@ use std::{fmt, fs::OpenOptions, io::Read};
 
 pub const DEFAULT_PET: &str = "deepseek-whale-maid-3d";
 pub const DEFAULT_PET_NAME: &str = "DeepSeek娘";
-pub const STARTER_VRM_PET: &str = "chibi-starter-vrm";
 pub const CHATGPT_DRAGON_PET: &str = "chatgpt-dragon-3d";
 pub const BUILTIN_PETS: &[(&str, &str)] = &[
     (DEFAULT_PET, DEFAULT_PET_NAME),
-    (STARTER_VRM_PET, "小蓝精灵"),
     (CHATGPT_DRAGON_PET, "ChatGPT娘"),
 ];
-pub const BUILTIN_PET_IDS: &[&str] = &[DEFAULT_PET, STARTER_VRM_PET, CHATGPT_DRAGON_PET];
-const RETIRED_2D_BUILTIN_IDS: &[&str] = &["yueying-cape-dancer", "deepseek-whale-maid"];
+pub const BUILTIN_PET_IDS: &[&str] = &[DEFAULT_PET, CHATGPT_DRAGON_PET];
+const RETIRED_BUILTIN_IDS: &[&str] = &[
+    "yueying-cape-dancer",
+    "deepseek-whale-maid",
+    "chibi-starter-vrm",
+];
 pub const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-chat";
 pub const DEEPSEEK_MODELS: &[&str] = &["deepseek-chat", "deepseek-reasoner"];
 pub const DEFAULT_ACTIVITY_SPEED: f64 = 1.0;
@@ -391,7 +393,7 @@ impl Preferences {
         let mut prefs: Self = serde_json::from_slice(&data)
             .map_err(|_| StorageError::InvalidData("设置文件格式无效"))?;
         prefs.validate()?;
-        if RETIRED_2D_BUILTIN_IDS.contains(&prefs.pet_id.as_str()) {
+        if RETIRED_BUILTIN_IDS.contains(&prefs.pet_id.as_str()) {
             prefs.pet_id = DEFAULT_PET.to_owned();
         }
         Ok(prefs)

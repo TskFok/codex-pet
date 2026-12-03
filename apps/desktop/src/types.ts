@@ -31,10 +31,12 @@ export type PetExpressionId =
 export interface ArmClearanceConfig {
   /** 原始 hips 局部坐标（米），+X 为角色左侧，+Z 为前方。截面按 Y 递增并线性插值。 */
   sections: readonly { y: number; radiusX: number; radiusZ: number }[];
-  /** 手臂中心线到裙摆的安全距离（米）。 */
+  /** 手臂采样点到碰撞包络的安全距离（米）。 */
   margin: number;
   /** 校正回落的指数平滑速率（每秒）。 */
   smoothingRate: number;
+  /** 从蒙皮网格采样手臂外缘与躯干包络。 */
+  useMeshEnvelope?: boolean;
   skirtSpring?: {
     jointPrefixes: readonly string[];
     stiffnessScale: number;
@@ -48,6 +50,7 @@ export interface PetManifest {
   name: string;
   model: ModelSpec;
   expressionMap?: Record<string, string>;
+  expressionPoses?: Record<string, string>;
   animationOverrides?: Record<string, string>;
   armClearance?: ArmClearanceConfig;
 }

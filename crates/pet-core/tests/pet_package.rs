@@ -88,7 +88,6 @@ fn imports_real_builtin_vrm_packages_and_validates_files() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (id, name) in [
         ("deepseek-whale-maid-3d", "DeepSeek娘"),
-        ("chibi-starter-vrm", "小蓝精灵"),
         ("chatgpt-dragon-3d", "ChatGPT娘"),
     ] {
         let source = repo.join("pet-output").join(id).join("package");
@@ -120,7 +119,8 @@ fn imports_standalone_vrm_file_and_generates_manifest() {
     fs::write(&vrm_path, valid_vrm1_bytes("小鲸 3D")).unwrap();
 
     let manifest =
-        import_pet_to_library_with_reserved(&vrm_path, &library, &["chibi-starter-vrm"]).unwrap();
+        import_pet_to_library_with_reserved(&vrm_path, &library, &["deepseek-whale-maid-3d"])
+            .unwrap();
     assert_eq!(manifest.version, 2);
     assert_eq!(manifest.id, "my-cute-chibi");
     assert_eq!(manifest.name, "小鲸 3D");
@@ -142,8 +142,8 @@ fn library_import_rejects_reserved_builtin_ids_case_insensitively() {
     fs::create_dir_all(&source).unwrap();
     fs::write(source.join("model.vrm"), valid_vrm1_bytes("冲突测试")).unwrap();
 
-    let reserved = ["chibi-starter-vrm", "chatgpt-dragon-3d"];
-    for id in ["Chibi-Starter-VRM", "ChatGPT-Dragon-3D"] {
+    let reserved = ["deepseek-whale-maid-3d", "chatgpt-dragon-3d"];
+    for id in ["DeepSeek-Whale-Maid-3D", "ChatGPT-Dragon-3D"] {
         write_manifest(&source, &vrm_manifest(id, "冲突测试", "model.vrm"));
         assert!(matches!(
             import_pet_to_library_with_reserved(&source, &library, &reserved),

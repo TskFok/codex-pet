@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const validateScript = join(repoRoot, 'scripts/desktop-pet/validate-release.mjs');
 const prepareScript = join(repoRoot, 'scripts/desktop-pet/prepare-resources.mjs');
-const builtinPetIds = ['deepseek-whale-maid-3d', 'chibi-starter-vrm', 'chatgpt-dragon-3d'];
+const builtinPetIds = ['deepseek-whale-maid-3d', 'chatgpt-dragon-3d'];
 const sourcePetOutput = join(repoRoot, 'pet-output');
 
 function makeMachOHeader(arch) {
@@ -122,7 +122,7 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
           'package.json': sha256(pkgJson),
         },
       },
-      builtinPets: opts.omitDragonFromManifest ? builtinPetIds.slice(0, -1) : builtinPetIds,
+      builtinPets: builtinPetIds.filter((id) => id !== opts.omitBuiltinFromManifest),
       sourcePetOutputChecksums,
     };
     await writeFile(join(dir, 'resource-manifest.json'), JSON.stringify(manifest, null, 2));
@@ -235,7 +235,7 @@ test('validate-release 检查转发器、兼容和 GUI 报告以及内置桌宠�
       ['缺兼容版本报告', { omitCompatReports: true }, /兼容/],
       ['默认桌宠源素材被覆盖', { mutateSourcePetOutput: 'deepseek-whale-maid-3d/package/pet.json' }, /pet-output\/deepseek-whale-maid-3d\/package\/pet\.json.*哈希/],
       ['ChatGPT 娘模型被覆盖', { mutateSourcePetOutput: 'chatgpt-dragon-3d/package/model.vrm' }, /pet-output\/chatgpt-dragon-3d\/package\/model\.vrm.*哈希/],
-      ['内置清单缺少 ChatGPT 娘', { omitDragonFromManifest: true }, /资源清单内置桌宠.*chatgpt-dragon-3d/],
+      ['内置清单缺少 ChatGPT 娘', { omitBuiltinFromManifest: 'chatgpt-dragon-3d' }, /资源清单内置桌宠.*chatgpt-dragon-3d/],
       ['源素材被转换为 CRLF', { crlfSourcePetJson: true }, /CRLF.*\.gitattributes/],
     ];
     for (const [label, opts, pattern] of failureCases) {

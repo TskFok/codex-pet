@@ -27,6 +27,30 @@ const EXPRESSION_PRESETS = [
   VRMExpressionPresetName.Neutral,
 ] as const;
 
+const DEG = Math.PI / 180;
+
+/** 允许叠加“捧腹大笑”身体姿态的自由站立/轻反应动作，避免干扰工位、坐姿、边缘躲藏或拖拽提溜。 */
+const BELLY_LAUGH_CLIPS = new Set<VrmClipId>([
+  'idle',
+  'jumping',
+  'waving',
+  'running',
+  'running-left',
+  'running-right',
+  'waiting',
+  'review',
+]);
+
+const BELLY_LAUGH_BONES: readonly VRMHumanBoneName[] = [
+  'spine',
+  'chest',
+  'head',
+  'leftUpperArm',
+  'leftLowerArm',
+  'rightUpperArm',
+  'rightLowerArm',
+];
+
 interface CompiledCorrectiveTrigger {
   bone: THREE.Object3D;
   conversion: THREE.Quaternion;
@@ -85,8 +109,14 @@ export class VrmAnimator {
   private readonly headWorldPos = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpPoseEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  private readonly tmpPoseQuat = new THREE.Quaternion();
   private readonly appliedLookOffset = new THREE.Quaternion();
   private hasAppliedLookOffset = false;
+  private readonly expressionPoseBase = new Map<VRMHumanBoneName, THREE.Quaternion>();
+  private hasAppliedExpressionPose = false;
+  private bellyLaughBlend = 0;
+  private bellyLaughPhase = 0;
   private readonly collarPivotY: number;
   private currentClip?: VrmClipId;
   private currentAction?: THREE.AnimationAction;
@@ -304,6 +334,80 @@ export class VrmAnimator {
     }
   }
 
+  private clearAppliedExpressionPose(): void {
+    if (!this.hasAppliedExpressionPose) return;
+    const humanoid = this.asset.vrm.humanoid;
+    if (humanoid) {
+      for (const [name, base] of this.expressionPoseBase.entries()) {
+        const bone = humanoid.getNormalizedBoneNode(name);
+        if (bone) bone.quaternion.copy(base);
+      }
+    }
+    this.hasAppliedExpressionPose = false;
+  }
+
+  private updateExpressionPose(dt: number, command: VrmPoseCommand): void {
+    const poseMap = this.manifest.expressionPoses;
+    if (!poseMap) return;
+
+    const activePose =
+      command.expression && (command.expressionWeight ?? 1) > 0.25 && BELLY_LAUGH_CLIPS.has(command.clipId)
+        ? poseMap[command.expression]
+        : undefined;
+    const desired = activePose === 'belly-laugh' ? 1 : 0;
+    const smooth = dt > 0 ? 1 - Math.exp(-12 * dt) : 1;
+    this.bellyLaughBlend += (desired - this.bellyLaughBlend) * smooth;
+    if (this.bellyLaughBlend < 0.005) {
+      this.bellyLaughBlend = 0;
+      this.bellyLaughPhase = 0;
+      return;
+    }
+
+    const humanoid = this.asset.vrm.humanoid;
+    if (!humanoid) return;
+
+    this.bellyLaughPhase += dt * 26;
+    const bob = Math.sin(this.bellyLaughPhase);
+    const sway = Math.sin(this.bellyLaughPhase * 0.5);
+    const pat = Math.sin(this.bellyLaughPhase + 0.7);
+    const w = this.bellyLaughBlend;
+
+    // 备份本帧 Mixer 基础旋转，确保下帧采样前精确还原无累积漂移
+    for (const name of BELLY_LAUGH_BONES) {
+      const bone = humanoid.getNormalizedBoneNode(name);
+      if (!bone) continue;
+      let saved = this.expressionPoseBase.get(name);
+      if (!saved) {
+        saved = new THREE.Quaternion();
+        this.expressionPoseBase.set(name, saved);
+      }
+      saved.copy(bone.quaternion);
+    }
+
+    const blendBone = (name: VRMHumanBoneName, rxDeg: number, ryDeg: number, rzDeg: number, mode: 'slerp' | 'offset') => {
+      const bone = humanoid.getNormalizedBoneNode(name);
+      if (!bone) return;
+      this.tmpPoseEuler.set(rxDeg * DEG, ryDeg * DEG, rzDeg * DEG, 'XYZ');
+      this.tmpPoseQuat.setFromEuler(this.tmpPoseEuler);
+      if (mode === 'slerp') {
+        bone.quaternion.slerp(this.tmpPoseQuat, w).normalize();
+      } else {
+        this.tmpQuat.identity().slerp(this.tmpPoseQuat, w);
+        bone.quaternion.multiply(this.tmpQuat).normalize();
+      }
+    };
+
+    // 捧腹大笑：脊柱/胸/头欢快后仰并伴随笑声节奏颤动，双臂向前内收捧住圆肚子轻拍
+    blendBone('spine', -5 - 2.5 * bob, 0, 1.5 * sway, 'offset');
+    blendBone('chest', -7 - 3.5 * bob, 0, 2.5 * sway, 'offset');
+    blendBone('head', -7 - 3.0 * bob, 0, -2.0 * sway, 'offset');
+    blendBone('leftUpperArm', -10, -46, -(44 + 4 * pat), 'slerp');
+    blendBone('leftLowerArm', 0, -(44 + 6 * pat), -8, 'slerp');
+    blendBone('rightUpperArm', -10, 46, 44 + 4 * pat, 'slerp');
+    blendBone('rightLowerArm', 0, 44 + 6 * pat, 8, 'slerp');
+    this.hasAppliedExpressionPose = true;
+  }
+
   private clearAppliedLookOffset(): void {
     if (!this.hasAppliedLookOffset) return;
     const head = this.asset.vrm.humanoid?.getNormalizedBoneNode('head');
@@ -390,8 +494,10 @@ export class VrmAnimator {
     const dt = Math.max(0, Math.min(0.05, dtSec));
     this.clearAppliedLookOffset();
     this.armClearance?.clear();
+    this.clearAppliedExpressionPose();
     this.playClip(command.clipId, forceRestart);
     this.mixer.update(dt);
+    this.updateExpressionPose(dt, command);
     this.armClearance?.update(dt);
     this.updateRootTransform(command);
     this.updateLookAt(dt, command);
@@ -401,7 +507,11 @@ export class VrmAnimator {
   }
 
   dispose(scene: THREE.Scene): void {
+    this.clearAppliedLookOffset();
     this.armClearance?.dispose();
+    this.clearAppliedExpressionPose();
+    this.bellyLaughBlend = 0;
+    this.bellyLaughPhase = 0;
     this.mixer.stopAllAction();
     scene.remove(this.lookTarget);
   }

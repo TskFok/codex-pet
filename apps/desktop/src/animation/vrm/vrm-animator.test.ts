@@ -116,3 +116,41 @@ it('关键帧静止与 LoopOnce 钳位期间叠加视线追踪不会导致头部
 
   animator.dispose(scene);
 });
+
+it('expressionPoses 仅在自由站立动作叠加捧腹大笑，不干扰边缘动作且关闭后无漂移', () => {
+  const scene = new THREE.Scene();
+  const { asset, head, baseQuat } = createStubAsset();
+  const idleTrack = asset.clips.get('edge-hide-left')!.tracks[0].clone();
+  asset.clips.set('idle', new THREE.AnimationClip('idle', 1.0, [idleTrack]));
+  scene.add(asset.root);
+  const laughManifest: PetManifest = {
+    ...manifest,
+    expressionPoses: { surprised: 'belly-laugh' },
+  };
+  const animator = new VrmAnimator(asset, laughManifest, scene);
+  try {
+    // 受约束动作（edge-hide-left）下触发 surprised 不应叠加捧腹大笑头部后仰
+    for (let i = 0; i < 30; i++) {
+      animator.update(1 / 30, { clipId: 'edge-hide-left', expression: 'surprised' });
+    }
+    const edgeAngle = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+    expect(edgeAngle).toBeLessThan(0.5);
+
+    // 自由站立动作（idle）下触发 surprised 时产生明显后仰颤笑且不漂移累积
+    for (let i = 0; i < 60; i++) {
+      animator.update(1 / 30, { clipId: 'idle', expression: 'surprised' });
+    }
+    const laughAngle = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+    expect(laughAngle).toBeGreaterThan(3);
+    expect(laughAngle).toBeLessThan(15);
+
+    // 退出 surprised 后平滑复位到基础姿态
+    for (let i = 0; i < 60; i++) {
+      animator.update(1 / 30, { clipId: 'idle' });
+    }
+    const resetAngle = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+    expect(resetAngle).toBeLessThan(0.5);
+  } finally {
+    animator.dispose(scene);
+  }
+});

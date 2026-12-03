@@ -46,6 +46,8 @@ pub struct PetManifest {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub expression_map: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub expression_poses: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub animation_overrides: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arm_clearance: Option<ArmClearanceConfig>,
@@ -57,6 +59,8 @@ pub struct ArmClearanceConfig {
     pub sections: Vec<ArmClearanceSection>,
     pub margin: f32,
     pub smoothing_rate: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_mesh_envelope: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skirt_spring: Option<SkirtSpringConfig>,
 }
@@ -279,6 +283,7 @@ fn read_single_vrm_source(source: &Path) -> Result<(PetManifest, Vec<u8>, PathBu
         name,
         model: ModelSpec::default(),
         expression_map: default_expression_map(),
+        expression_poses: BTreeMap::new(),
         animation_overrides: BTreeMap::new(),
         arm_clearance: None,
     };
@@ -467,6 +472,11 @@ impl PetManifest {
         for (emotion, target) in &self.expression_map {
             if emotion.trim().is_empty() || target.trim().is_empty() {
                 return Err(PetError::InvalidManifest("表情映射键或目标不能为空"));
+            }
+        }
+        for (emotion, pose) in &self.expression_poses {
+            if emotion.trim().is_empty() || pose != "belly-laugh" {
+                return Err(PetError::InvalidManifest("表情联动姿态键或目标无效"));
             }
         }
         for (state, rel_path) in &self.animation_overrides {
