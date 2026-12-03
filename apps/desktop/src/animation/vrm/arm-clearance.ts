@@ -53,6 +53,7 @@ class Arm {
 export class ArmClearance {
   private readonly hips: THREE.Object3D | null;
   private readonly arms: Arm[] = [];
+  private readonly matrixChain: THREE.Object3D[] = [];
   private readonly hipsInverse = new THREE.Matrix4();
   private readonly modelInverse = new THREE.Matrix4();
   private readonly matrix = new THREE.Matrix4();
@@ -90,6 +91,30 @@ export class ArmClearance {
       }
     }
 
+    const visited = new Set<THREE.Object3D>([vrm.scene]);
+    const addChain = (target: THREE.Object3D | null) => {
+      if (!target) return;
+      const path: THREE.Object3D[] = [];
+      let current: THREE.Object3D | null = target;
+      while (current && !visited.has(current)) {
+        path.push(current);
+        current = current.parent;
+      }
+      for (let i = path.length - 1; i >= 0; i--) {
+        visited.add(path[i]);
+        this.matrixChain.push(path[i]);
+      }
+    };
+    addChain(this.hips);
+    for (const arm of this.arms) {
+      addChain(arm.rawUpper);
+      addChain(arm.rawLower);
+      addChain(arm.rawHand);
+      addChain(arm.rawPalm);
+      addChain(arm.upper.parent);
+      addChain(arm.lower.parent);
+    }
+
     const spring = config.skirtSpring;
     if (spring && springBoneManager) {
       for (const joint of springBoneManager.joints) {
@@ -124,7 +149,11 @@ export class ArmClearance {
   update(dt: number): void {
     if (!this.hips || this.arms.length === 0) return;
     this.vrm.humanoid.update();
-    this.vrm.scene.updateWorldMatrix(true, true);
+    // 仅更新 hips 与手臂骨骼链的世界矩阵，避免每帧全量遍历弹簧骨与无关子节点。
+    this.vrm.scene.updateWorldMatrix(true, false);
+    for (const node of this.matrixChain) {
+      node.updateWorldMatrix(false, false);
+    }
     this.hipsInverse.copy(this.hips.matrixWorld).invert();
     this.modelInverse.copy(this.vrm.scene.matrixWorld).invert();
     this.matrix.multiplyMatrices(this.modelInverse, this.hips.matrixWorld)

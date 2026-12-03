@@ -78,10 +78,26 @@ class SkirtSurface {
   private readonly hips: THREE.Object3D;
   private readonly inverse = new THREE.Matrix4();
   private readonly toHips = new THREE.Matrix4();
-  private readonly vertices = new Map<number, THREE.Vector3>();
-  private readonly faces: [THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [];
+  private readonly toHipsFromBindInv = new THREE.Matrix4();
+  private readonly boneMatrix = new THREE.Matrix4();
+  private readonly basePositions: Float32Array;
+  private readonly workPositions: Float32Array;
+  private readonly positions: Float32Array;
+  private readonly skinBones: Uint16Array;
+  private readonly skinWeights: Float32Array;
+  private readonly skinCounts: Uint8Array;
+  private readonly usedBones: Uint16Array;
+  private readonly boneMatrices: Float32Array;
+  private readonly skirtMorphs: { index: number; vertices: Uint32Array; deltas: Float32Array }[] = [];
+  private readonly faceIndices: Uint32Array;
   private readonly ray = new THREE.Ray();
+  private readonly a = new THREE.Vector3();
+  private readonly b = new THREE.Vector3();
+  private readonly c = new THREE.Vector3();
   private readonly hit = new THREE.Vector3();
+  private minY = Infinity;
+  private maxY = -Infinity;
+  private maxR = 0;
 
   constructor(asset: LoadedVrmAsset, meshName = 'output_unwrapped', jointPrefix = 'Skirt_') {
     const mesh = asset.vrm.scene.getObjectByName(meshName);
@@ -91,6 +107,7 @@ class SkirtSurface {
     this.hips = hips;
 
     const indices = mesh.geometry.getIndex()!;
+    const positionAttr = mesh.geometry.getAttribute('position');
     const joints = mesh.geometry.getAttribute('skinIndex');
     const weights = mesh.geometry.getAttribute('skinWeight');
     const skirtJoints = new Set(mesh.skeleton.bones.flatMap((bone, index) =>
@@ -104,23 +121,102 @@ class SkirtSurface {
       }
       if (skirtWeight >= 0.15) skirtVertices.add(i);
     }
+
+    const vertexMap = new Map<number, number>();
+    const vertexIds: number[] = [];
+    const faces: number[] = [];
     for (let i = 0; i < indices.count; i += 3) {
-      const triangle = [indices.getX(i), indices.getX(i + 1), indices.getX(i + 2)] as const;
-      if (!triangle.some((vertex) => skirtVertices.has(vertex))) continue;
-      const [a, b, c] = triangle.map((vertex) => {
-        const point = this.vertices.get(vertex) ?? new THREE.Vector3();
-        this.vertices.set(vertex, point);
-        return point;
-      });
-      this.faces.push([a, b, c]);
+      const a = indices.getX(i);
+      const b = indices.getX(i + 1);
+      const c = indices.getX(i + 2);
+      if (!skirtVertices.has(a) && !skirtVertices.has(b) && !skirtVertices.has(c)) continue;
+      for (const vertex of [a, b, c]) {
+        let local = vertexMap.get(vertex);
+        if (local === undefined) {
+          local = vertexIds.length;
+          vertexMap.set(vertex, local);
+          vertexIds.push(vertex);
+        }
+        faces.push(local);
+      }
     }
-    expect(this.faces.length).toBeGreaterThan(8000);
+    const faceCount = faces.length / 3;
+    expect(faceCount).toBeGreaterThan(8000);
+    this.faceIndices = Uint32Array.from(faces);
+
+    const vertexCount = vertexIds.length;
+    this.basePositions = new Float32Array(vertexCount * 3);
+    this.workPositions = new Float32Array(vertexCount * 3);
+    this.positions = new Float32Array(vertexCount * 3);
+    this.skinBones = new Uint16Array(vertexCount * 4);
+    this.skinWeights = new Float32Array(vertexCount * 4);
+    this.skinCounts = new Uint8Array(vertexCount);
+
+    const usedBoneMap = new Map<number, number>();
+    const usedBones: number[] = [];
+    for (let i = 0; i < vertexCount; i++) {
+      const v = vertexIds[i];
+      const p = i * 3;
+      this.basePositions[p] = positionAttr.getX(v);
+      this.basePositions[p + 1] = positionAttr.getY(v);
+      this.basePositions[p + 2] = positionAttr.getZ(v);
+
+      let count = 0;
+      const skinOffset = i * 4;
+      for (let j = 0; j < 4; j++) {
+        const w = weights.getComponent(v, j);
+        if (w === 0) continue;
+        const boneIndex = joints.getComponent(v, j);
+        let compactBone = usedBoneMap.get(boneIndex);
+        if (compactBone === undefined) {
+          compactBone = usedBones.length;
+          usedBoneMap.set(boneIndex, compactBone);
+          usedBones.push(boneIndex);
+        }
+        this.skinBones[skinOffset + count] = compactBone;
+        this.skinWeights[skinOffset + count] = w;
+        count++;
+      }
+      this.skinCounts[i] = count;
+    }
+    this.usedBones = Uint16Array.from(usedBones);
+    this.boneMatrices = new Float32Array(usedBones.length * 12);
+
+    // 预提取实际影响裙摆顶点的形态键稀疏增量，跳过与裙摆无关的面部形态键。
+    const morphPosition = mesh.geometry.morphAttributes.position;
+    if (morphPosition) {
+      const relative = mesh.geometry.morphTargetsRelative;
+      for (let m = 0; m < morphPosition.length; m++) {
+        const attr = morphPosition[m];
+        const affected: number[] = [];
+        const deltas: number[] = [];
+        for (let i = 0; i < vertexCount; i++) {
+          const v = vertexIds[i];
+          const p = i * 3;
+          const dx = attr.getX(v) - (relative ? 0 : this.basePositions[p]);
+          const dy = attr.getY(v) - (relative ? 0 : this.basePositions[p + 1]);
+          const dz = attr.getZ(v) - (relative ? 0 : this.basePositions[p + 2]);
+          if (dx !== 0 || dy !== 0 || dz !== 0) {
+            affected.push(i);
+            deltas.push(dx, dy, dz);
+          }
+        }
+        if (affected.length > 0) {
+          this.skirtMorphs.push({
+            index: m,
+            vertices: Uint32Array.from(affected),
+            deltas: Float32Array.from(deltas),
+          });
+        }
+      }
+    }
   }
 
   sample(asset: LoadedVrmAsset) {
     asset.root.updateMatrixWorld(true);
     this.inverse.copy(this.hips.matrixWorld).invert();
     this.toHips.multiplyMatrices(this.inverse, this.mesh.matrixWorld);
+    this.toHipsFromBindInv.multiplyMatrices(this.toHips, this.mesh.bindMatrixInverse);
     const arms = sides.map((side) => {
       const { humanoid } = asset.vrm;
       const position = (bone: 'LowerArm' | 'Hand' | 'MiddleProximal') => new THREE.Vector3()
@@ -133,26 +229,138 @@ class SkirtSurface {
       const tip = wrist.clone().sub(elbow).setLength(0.07).add(wrist);
       return { elbow, middle, wrist, palm, tip };
     });
-    for (const [vertex, point] of this.vertices) {
-      this.mesh.getVertexPosition(vertex, point).applyMatrix4(this.toHips);
+
+    // 复用骨骼矩阵（按骨骼而非按顶点计算），与 SkinnedMesh.getVertexPosition 数学等价。
+    const { bones, boneInverses } = this.mesh.skeleton;
+    const bm = this.boneMatrices;
+    for (let u = 0; u < this.usedBones.length; u++) {
+      const boneIndex = this.usedBones[u];
+      this.boneMatrix
+        .multiplyMatrices(bones[boneIndex].matrixWorld, boneInverses[boneIndex])
+        .multiply(this.mesh.bindMatrix);
+      const e = this.boneMatrix.elements;
+      const o = u * 12;
+      bm[o] = e[0]; bm[o + 1] = e[4]; bm[o + 2] = e[8]; bm[o + 3] = e[12];
+      bm[o + 4] = e[1]; bm[o + 5] = e[5]; bm[o + 6] = e[9]; bm[o + 7] = e[13];
+      bm[o + 8] = e[2]; bm[o + 9] = e[6]; bm[o + 10] = e[10]; bm[o + 11] = e[14];
     }
+
+    let source = this.basePositions;
+    const influences = this.mesh.morphTargetInfluences;
+    if (influences && this.skirtMorphs.length > 0) {
+      let copied = false;
+      for (const morph of this.skirtMorphs) {
+        const influence = influences[morph.index];
+        if (!influence) continue;
+        if (!copied) {
+          this.workPositions.set(this.basePositions);
+          source = this.workPositions;
+          copied = true;
+        }
+        const { vertices, deltas } = morph;
+        for (let j = 0; j < vertices.length; j++) {
+          const p = vertices[j] * 3;
+          const d = j * 3;
+          this.workPositions[p] += deltas[d] * influence;
+          this.workPositions[p + 1] += deltas[d + 1] * influence;
+          this.workPositions[p + 2] += deltas[d + 2] * influence;
+        }
+      }
+    }
+
+    const fe = this.toHipsFromBindInv.elements;
+    const f0 = fe[0], f4 = fe[4], f8 = fe[8], f12 = fe[12];
+    const f1 = fe[1], f5 = fe[5], f9 = fe[9], f13 = fe[13];
+    const f2 = fe[2], f6 = fe[6], f10 = fe[10], f14 = fe[14];
+    const out = this.positions;
+    const vertexCount = this.skinCounts.length;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let maxR2 = 0;
+    for (let i = 0; i < vertexCount; i++) {
+      const p = i * 3;
+      const px = source[p];
+      const py = source[p + 1];
+      const pz = source[p + 2];
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      const skinOffset = i * 4;
+      const count = this.skinCounts[i];
+      for (let k = 0; k < count; k++) {
+        const w = this.skinWeights[skinOffset + k];
+        const m = this.skinBones[skinOffset + k] * 12;
+        sx += (bm[m] * px + bm[m + 1] * py + bm[m + 2] * pz + bm[m + 3]) * w;
+        sy += (bm[m + 4] * px + bm[m + 5] * py + bm[m + 6] * pz + bm[m + 7]) * w;
+        sz += (bm[m + 8] * px + bm[m + 9] * py + bm[m + 10] * pz + bm[m + 11]) * w;
+      }
+      const ox = f0 * sx + f4 * sy + f8 * sz + f12;
+      const oy = f1 * sx + f5 * sy + f9 * sz + f13;
+      const oz = f2 * sx + f6 * sy + f10 * sz + f14;
+      out[p] = ox;
+      out[p + 1] = oy;
+      out[p + 2] = oz;
+      if (oy < minY) minY = oy;
+      if (oy > maxY) maxY = oy;
+      const r2 = ox * ox + oz * oz;
+      if (r2 > maxR2) maxR2 = r2;
+    }
+    this.minY = minY;
+    this.maxY = maxY;
+    this.maxR = Math.sqrt(maxR2);
     return arms;
   }
 
   penetration(point: THREE.Vector3): number {
     if (!Number.isFinite(point.lengthSq())) throw new Error('手臂采样点坐标无效');
+    const py = point.y;
+    const pointRadius = Math.hypot(point.x, point.z);
+    if (pointRadius === 0 || py < this.minY || py > this.maxY || pointRadius >= this.maxR) return 0;
+
     // 在当前 Y、方位角沿真实蒙皮三角面求最外层交点，计入姿态校正键和弹簧骨变形。
-    this.ray.origin.set(0, point.y, 0);
-    this.ray.direction.set(point.x, 0, point.z).normalize();
-    let radius = 0;
-    for (const [a, b, c] of this.faces) {
-      if ((a.y < point.y && b.y < point.y && c.y < point.y)
-        || (a.y > point.y && b.y > point.y && c.y > point.y)) continue;
-      if (this.ray.intersectTriangle(a, b, c, false, this.hit)) {
-        radius = Math.max(radius, Math.hypot(this.hit.x, this.hit.z));
+    const dx = point.x / pointRadius;
+    const dz = point.z / pointRadius;
+    this.ray.origin.set(0, py, 0);
+    this.ray.direction.set(dx, 0, dz);
+
+    let bestRadius = pointRadius;
+    const pos = this.positions;
+    const faces = this.faceIndices;
+    for (let f = 0; f < faces.length; f += 3) {
+      const ia = faces[f] * 3;
+      const ib = faces[f + 1] * 3;
+      const ic = faces[f + 2] * 3;
+      const ay = pos[ia + 1];
+      const by = pos[ib + 1];
+      const cy = pos[ic + 1];
+      if ((ay < py && by < py && cy < py) || (ay > py && by > py && cy > py)) continue;
+
+      const ax = pos[ia];
+      const az = pos[ia + 2];
+      const bx = pos[ib];
+      const bz = pos[ib + 2];
+      const cx = pos[ic];
+      const cz = pos[ic + 2];
+
+      const sa = dx * az - dz * ax;
+      const sb = dx * bz - dz * bx;
+      const sc = dx * cz - dz * cx;
+      if ((sa < -1e-7 && sb < -1e-7 && sc < -1e-7) || (sa > 1e-7 && sb > 1e-7 && sc > 1e-7)) continue;
+
+      const ua = dx * ax + dz * az;
+      const ub = dx * bx + dz * bz;
+      const uc = dx * cx + dz * cz;
+      if (ua <= bestRadius && ub <= bestRadius && uc <= bestRadius) continue;
+
+      this.a.set(ax, ay, az);
+      this.b.set(bx, by, bz);
+      this.c.set(cx, cy, cz);
+      if (this.ray.intersectTriangle(this.a, this.b, this.c, false, this.hit)) {
+        const hitRadius = Math.hypot(this.hit.x, this.hit.z);
+        if (hitRadius > bestRadius) bestRadius = hitRadius;
       }
     }
-    return Math.max(0, radius - Math.hypot(point.x, point.z));
+    return bestRadius - pointRadius;
   }
 }
 
