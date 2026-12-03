@@ -24,7 +24,7 @@ const IMMUTABLE_SOURCE_HASHES = {
   'chatgpt-dragon-3d/package/pet.json':
     'd50136cbfaf22f8568121ce4f988d7d493e57fc756a20394e043d066862453b1',
   'chatgpt-dragon-3d/package/model.vrm':
-    '227696351c29a1c1fe6a63555308829bfae685834038e66f209668097a42bd9e',
+    '1bbba87be373f204c668d24bdf70b68c846d50c1adba5c7cbca406c558cec34a',
 };
 
 const REQUIRED_WINDOWS_INSTALL_CHECKS = [
