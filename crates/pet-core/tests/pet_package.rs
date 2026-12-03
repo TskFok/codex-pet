@@ -19,7 +19,7 @@ fn sandbox() -> (tempfile::TempDir, PathBuf) {
 
 fn build_glb(json_payload: &Value) -> Vec<u8> {
     let mut json_bytes = serde_json::to_vec(json_payload).unwrap();
-    while json_bytes.len() % 4 != 0 {
+    while !json_bytes.len().is_multiple_of(4) {
         json_bytes.push(b' ');
     }
     let total_len = 12 + 8 + json_bytes.len();

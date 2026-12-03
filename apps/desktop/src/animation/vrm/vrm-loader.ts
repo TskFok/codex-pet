@@ -27,6 +27,12 @@ export interface WorkRigMetrics {
   forearmLen: number;
   /** 膝盖到脚底长度（世界单位） */
   shinLen: number;
+  /** 裙摆与髋部内衬在站姿下低于髋骨的最大距离 */
+  lowerGarmentDrop?: number;
+  /** 髋骨下方 0.01–0.10 高度带内裙摆水平半径的 95 分位 */
+  lowerGarmentRadius?: number;
+  /** 骨架是否含尾骨 */
+  hasTail?: boolean;
 }
 
 export const DEFAULT_WORK_RIG_METRICS: Readonly<WorkRigMetrics> = {
@@ -149,6 +155,63 @@ function disposeObject3D(root: THREE.Object3D): void {
   for (const geo of geometries) geo.dispose();
 }
 
+function measureLowerGarment(vrm: VRM, hips: THREE.Vector3 | undefined) {
+  const meshes: THREE.SkinnedMesh[] = [];
+  let hasSkirtBone = false;
+  let hasTail = false;
+  vrm.scene.traverse((object) => {
+    if (object instanceof THREE.Bone) {
+      hasSkirtBone ||= /skirt/i.test(object.name);
+      hasTail ||= /tail/i.test(object.name);
+    }
+    if (object instanceof THREE.SkinnedMesh && !/facial/i.test(object.name)) meshes.push(object);
+  });
+
+  if (!hips || !hasSkirtBone) return { lowerGarmentDrop: 0, lowerGarmentRadius: 0, hasTail };
+
+  const hipsBone = vrm.humanoid.getRawBoneNode('hips');
+  const radii: number[] = [];
+  const vertex = new THREE.Vector3();
+  let hasSkirtVertices = false;
+  let lowerGarmentDrop = 0;
+  for (const mesh of meshes) {
+    const joints = mesh.geometry.getAttribute('skinIndex');
+    const weights = mesh.geometry.getAttribute('skinWeight');
+    if (!joints || !weights) continue;
+
+    const skirtFlag = 1;
+    const hipsFlag = 2;
+    const boneFlags = mesh.skeleton.bones.map((bone) =>
+      /skirt/i.test(bone.name) ? skirtFlag : bone === hipsBone ? hipsFlag : 0,
+    );
+    if (!boneFlags.some(Boolean)) continue;
+
+    for (let index = 0; index < joints.count; index++) {
+      let flags = 0;
+      for (let slot = 0; slot < 4; slot++) {
+        if (weights.getComponent(index, slot) > 0) flags |= boneFlags[joints.getComponent(index, slot)];
+      }
+      if (!flags) continue;
+
+      const isSkirt = (flags & skirtFlag) !== 0;
+      hasSkirtVertices ||= isSkirt;
+      mesh.getVertexPosition(index, vertex).applyMatrix4(mesh.matrixWorld);
+      const drop = hips.y - vertex.y;
+      lowerGarmentDrop = Math.max(lowerGarmentDrop, drop);
+      if (isSkirt && drop >= 0.01 && drop <= 0.10) {
+        radii.push(Math.hypot(vertex.x - hips.x, vertex.z - hips.z));
+      }
+    }
+  }
+
+  radii.sort((a, b) => a - b);
+  return {
+    lowerGarmentDrop: hasSkirtVertices ? lowerGarmentDrop : 0,
+    lowerGarmentRadius: radii[Math.ceil(radii.length * 0.95) - 1] ?? 0,
+    hasTail,
+  };
+}
+
 function measureWorkRigMetrics(vrm: VRM, normalizedHeight: number): WorkRigMetrics {
   const humanoid = vrm.humanoid;
   if (!humanoid) return { ...DEFAULT_WORK_RIG_METRICS };
@@ -211,6 +274,7 @@ function measureWorkRigMetrics(vrm: VRM, normalizedHeight: number): WorkRigMetri
     upperArmLen,
     forearmLen,
     shinLen,
+    ...measureLowerGarment(vrm, hips),
   };
 }
 

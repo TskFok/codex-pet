@@ -499,17 +499,16 @@ impl ArmClearanceConfig {
         {
             return Err(PetError::InvalidManifest("手臂避让包络参数无效"));
         }
-        if let Some(spring) = &self.skirt_spring {
-            if !(1..=32).contains(&spring.joint_prefixes.len())
+        if let Some(spring) = &self.skirt_spring
+            && (!(1..=32).contains(&spring.joint_prefixes.len())
                 || spring
                     .joint_prefixes
                     .iter()
                     .any(|prefix| prefix.trim().is_empty() || prefix.len() > 128)
                 || !(0.1..=1.0).contains(&spring.stiffness_scale)
-                || !(0.0..=0.25).contains(&spring.min_hit_radius)
-            {
-                return Err(PetError::InvalidManifest("侧裙弹簧骨参数无效"));
-            }
+                || !(0.0..=0.25).contains(&spring.min_hit_radius))
+        {
+            return Err(PetError::InvalidManifest("侧裙弹簧骨参数无效"));
         }
         Ok(())
     }

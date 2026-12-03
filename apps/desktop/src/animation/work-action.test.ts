@@ -1,4 +1,5 @@
 import { parseHTML } from 'linkedom';
+import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { PetEffects } from './effects';
 import { IDENTITY_TRANSFORM } from './idle-actions';
@@ -164,6 +165,61 @@ it('深海全息开放工位随入场/退场弹性显隐，并按不同 VRM 骨�
     expect(scene3d.group.visible).toBe(false);
     scene3d.dispose();
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('长裙无坐姿校正时抬高角色和全息道具，并将坐垫、支柱和脚踏环置于裙底下方', () => {
+  const { document } = parseHTML('<html><body></body></html>');
+  vi.stubGlobal('document', document);
+  const scene = new WorkScene3D();
+  try {
+    const metrics = {
+      hipsY: 0.2942,
+      chestY: 0.397,
+      shoulderY: 0.431,
+      headY: 0.51,
+      footY: 0.04,
+      upperArmLen: 0.115,
+      forearmLen: 0.088,
+      shinLen: 0.115,
+    };
+    const base = scene.calibrate(metrics);
+    const garment = { ...metrics, lowerGarmentDrop: 0.193, lowerGarmentRadius: 0.158, hasTail: true };
+    expect(scene.calibrate(garment, { hasPoseCorrectives: true })).toEqual(base);
+    expect(scene.calibrate({ ...garment, lowerGarmentDrop: 0.06 })).toEqual(base);
+    expect(scene.calibrate({ ...garment, shinLen: 0.28 }).seatPosition.y).toBeLessThanOrEqual(0.14);
+
+    const supported = scene.calibrate(garment);
+    const stool = scene.group.getObjectByName('work-stool')!;
+    const seat = stool.children.find((child) => child instanceof THREE.Group)!;
+    const stem = stool.children.find((child) =>
+      child instanceof THREE.Mesh && child.geometry instanceof THREE.CylinderGeometry && child.geometry.parameters.height === 1)!;
+    const footRing = stool.children.find((child) =>
+      child instanceof THREE.Mesh && child.geometry instanceof THREE.TorusGeometry)!;
+    const seatBox = new THREE.Box3().setFromObject(seat);
+    const stemBox = new THREE.Box3().setFromObject(stem);
+    const ringBox = new THREE.Box3().setFromObject(footRing);
+
+    expect(supported.seatPosition.y).toBeGreaterThan(base.seatPosition.y);
+    expect(supported.seatPosition.y).toBeLessThanOrEqual(0.205);
+    expect(supported.stoolTopY).toBeLessThan(supported.seatedHipsY - garment.lowerGarmentDrop);
+    expect(seatBox.max.y).toBeLessThan(supported.seatedHipsY - garment.lowerGarmentDrop);
+    expect(ringBox.max.y).toBeLessThan(seatBox.min.y);
+    expect(stemBox.max.y).toBeLessThan(seatBox.max.y);
+    expect(stemBox.max.y).toBeGreaterThan(seatBox.min.y);
+    expect(seat.scale.x).toBeLessThan(1);
+    expect(stool.position.x).toBeLessThan(supported.seatPosition.x);
+    expect(stool.position.z).toBeGreaterThan(supported.seatPosition.z);
+    expect(supported.keyboardTopY).toBeGreaterThan(base.keyboardTopY);
+    expect(supported.keyboardTopY).toBeLessThanOrEqual(supported.seatedChestY - 0.04);
+    expect(supported.screenCenter.y).toBeGreaterThan(base.screenCenter.y);
+    expect(supported.screenCenter.x).toBeLessThan(supported.seatPosition.x - 0.35);
+
+    expect(scene.calibrate(metrics)).toEqual(base);
+    expect(seat.scale.x).toBe(1);
+  } finally {
+    scene.dispose();
     vi.unstubAllGlobals();
   }
 });
