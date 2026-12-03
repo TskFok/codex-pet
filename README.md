@@ -50,7 +50,7 @@ pnpm release --current  # 强制重打并推送当前版本标签（同样支持
 pnpm run test:release   # 运行发布脚本单元测试
 ```
 
-发布前必须保持工作区干净，且当前分支与 `origin` 上的同名分支完全同步。`release` 会校验所有版本源一致性，依次运行发布脚本测试、前端/脚本测试、类型检查、构建以及 Rust `fmt` / `clippy` / `test`；全部通过后同步更新 `package.json`、`apps/desktop/package.json`、`integrations/deepseek-harness/package.json`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`crates/pet-core/Cargo.toml`、`crates/pet-bridge/Cargo.toml` 和 `Cargo.lock`，以中文提交版本变更并推送当前分支与 `vX.Y.Z` 标签。`--current` 保持版本号不变，强制将当前版本的本地和远程标签指向当前提交，适用于重新触发发布。
+发布前必须保持工作区干净，且当前分支与 `origin` 上的同名分支完全同步。`release` 会校验所有版本源一致性，依次运行发布脚本测试、前端/脚本测试、类型检查、构建以及 Rust `fmt` / `clippy` / `test`；全部通过后同步更新 `package.json`、`apps/desktop/package.json`、`integrations/deepseek-harness/package.json`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`crates/pet-core/Cargo.toml`、`crates/pet-bridge/Cargo.toml` 和 `Cargo.lock`，以中文提交版本变更并推送当前分支与 `vX.Y.Z` 标签。`--current` 保持版本号不变，强制将当前版本的本地和远程标签指向当前提交，适用于重新触发发布。推送 `v*` 标签后，GitHub Actions（`.github/workflows/desktop-pet.yml`）会在双平台校验与打包完成后自动创建/更新正式 GitHub Release，上传包含内置 3D 桌宠资产的 macOS（Apple Silicon `.dmg`）与 Windows（x64 NSIS `.exe`）可安装包及 `SHA256SUMS.txt`。
 
 ## 目录与模块
 
