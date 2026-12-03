@@ -279,7 +279,9 @@ export class PetRenderer {
           return;
         }
         mount.asset = asset;
-        mount.rig.workScene.calibrate(asset.metrics);
+        mount.rig.workScene.calibrate(asset.metrics, {
+          hasPoseCorrectives: Boolean(poseCorrectives?.correctives.length),
+        });
         mount.rig.scene.add(asset.root);
         mount.animator = new VrmAnimator(asset, manifest, mount.rig.scene, poseCorrectives);
         mount.animator.playClip(this.resolveStateClip(this.state), true);

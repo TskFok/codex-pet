@@ -4,6 +4,8 @@ import { DEFAULT_WORK_RIG_METRICS, type WorkRigMetrics } from './vrm-loader';
 
 const STROKE_HEX = 0x26314f;
 const WORK_SEAT_HIPS_RATIO = 0.62;
+const STOOL_RIM_RADIUS = 0.168;
+const STOOL_RIM_SCALE_X = 1.06;
 const CODE_PALETTE = ['#8df2e6', '#c1b8ff', '#ffc1e0', '#ffe09e', '#86ccff'];
 const CODE_ROWS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
   [[0, 22], [26, 30], [60, 42]],
@@ -125,6 +127,7 @@ export class WorkScene3D {
   private readonly stoolGroup = new THREE.Group();
   private readonly stoolSeatGroup = new THREE.Group();
   private readonly stoolStem: THREE.Mesh;
+  private readonly stoolFootRing: THREE.Mesh;
   private readonly stoolRingMat: THREE.MeshBasicMaterial;
 
   private readonly holoScreenGroup = new THREE.Group();
@@ -231,7 +234,7 @@ export class WorkScene3D {
     this.kbLight = new THREE.PointLight(0x88f5ff, 0, 1.4, 1.7);
     this.group.add(this.kbLight);
 
-    this.stoolStem = this.buildBacklessStool();
+    [this.stoolStem, this.stoolFootRing] = this.buildBacklessStool();
     this.buildHoloMainScreen();
     this.buildThoughtSubCard();
     this.kbRippleMesh = this.buildHoloKeyboard();
@@ -251,7 +254,7 @@ export class WorkScene3D {
   }
 
   /** 无靠背深海云朵软垫高脚凳：彻底释放身后的蓝白大鲸尾与波浪长发，绝无椅背穿模。 */
-  private buildBacklessStool(): THREE.Mesh {
+  private buildBacklessStool(): [stem: THREE.Mesh, footRing: THREE.Mesh] {
     this.stoolGroup.name = 'work-stool';
 
     const baseMat = toonMat(0xdce9ff, this.gradientMap);
@@ -278,12 +281,11 @@ export class WorkScene3D {
     // 小巧脚踏环（点缀高脚凳质感，位于小腿后侧绝不挡脚）
     const footRing = this.mesh(new THREE.TorusGeometry(0.078, 0.007, 8, 20), baseMat, false);
     footRing.rotation.x = Math.PI / 2;
-    footRing.position.y = 0.11;
     this.stoolGroup.add(footRing);
 
-    // 蓝白双层圆润软垫（顶面即 seatGroup 的 y = 0 基准面）
-    const rimShell = this.mesh(new THREE.CylinderGeometry(0.168, 0.15, 0.036, 22), ringTrimMat);
-    rimShell.scale.set(1.06, 1, 0.95);
+    // 蓝白双层圆润软垫以 seatGroup 的 y = 0 为标定基准。
+    const rimShell = this.mesh(new THREE.CylinderGeometry(STOOL_RIM_RADIUS, 0.15, 0.036, 22), ringTrimMat);
+    rimShell.scale.set(STOOL_RIM_SCALE_X, 1, 0.95);
     rimShell.position.y = -0.032;
     this.stoolSeatGroup.add(rimShell);
 
@@ -299,7 +301,7 @@ export class WorkScene3D {
 
     this.stoolGroup.add(this.stoolSeatGroup);
     this.group.add(this.stoolGroup);
-    return stem;
+    return [stem, footRing];
   }
 
   /** 左侧浮空弧形全息代码主屏（横向位于 u ∈ [0.13, 0.39]，与主角零重叠）。 */
@@ -467,12 +469,23 @@ export class WorkScene3D {
    * 基于归一化 VRM 真实骨架动态校准高脚凳、全息键盘与双屏坐标。
    * 强制执行零遮挡几何不变式：keyboardTopY <= seatedChestY - 0.04。
    */
-  calibrate(metrics: WorkRigMetrics = DEFAULT_WORK_RIG_METRICS): WorkSceneCalibration {
+  calibrate(
+    metrics: WorkRigMetrics = DEFAULT_WORK_RIG_METRICS,
+    options?: { hasPoseCorrectives?: boolean },
+  ): WorkSceneCalibration {
     const seatedLocalHipsY = metrics.hipsY * WORK_SEAT_HIPS_RATIO;
     // 估算坐姿脚底本地高度并自动抬升高脚凳，使双脚优雅悬空于 y ≈ 0.08~0.09
     const thighDrop = metrics.hipsY * 0.18;
     const localSoleY = seatedLocalHipsY - thighDrop - metrics.shinLen;
-    const seatOffsetY = clamp(0.088 - localSoleY, 0.05, 0.14);
+    const baseSeatOffsetY = clamp(0.088 - localSoleY, 0.05, 0.14);
+    const lowerGarmentDrop = metrics.lowerGarmentDrop ?? 0;
+    const localSkirtBottomY = seatedLocalHipsY - lowerGarmentDrop;
+    const supportUnderSkirt = lowerGarmentDrop >= 0.12
+      && !options?.hasPoseCorrectives
+      && localSkirtBottomY <= localSoleY + 0.025;
+    const seatOffsetY = supportUnderSkirt
+      ? clamp(0.188 - localSkirtBottomY, baseSeatOffsetY, 0.205)
+      : baseSeatOffsetY;
 
     const seatX = 0.14;
     const seatZ = 0.06;
@@ -484,13 +497,25 @@ export class WorkScene3D {
     const seatedShoulderY = metrics.shoulderY + deltaY;
     const seatedHeadY = metrics.headY + deltaY;
 
-    // 1. 高脚凳坐垫紧贴坐姿髋部下方，支柱自动匹配高度
-    const stoolTopY = clamp(seatedHipsY - 0.016, 0.22, 0.46);
-    this.stoolGroup.position.set(seatX + 0.01, 0, seatZ - 0.03);
+    // 长裙的坐垫沿裙底标定，并为弹簧骨和工作动作的下沉留出间隙。
+    const stoolTopY = supportUnderSkirt
+      ? clamp(localSkirtBottomY + seatOffsetY - 0.018, 0.14, 0.46)
+      : clamp(seatedHipsY - 0.016, 0.22, 0.46);
+    const avoidTail = supportUnderSkirt && metrics.hasTail;
+    // 给向右后垂落的尾巴让出坐垫边缘的摆动空间。
+    this.stoolGroup.position.set(seatX + (avoidTail ? -0.034 : 0.01), 0, seatZ + (avoidTail ? 0.031 : -0.03));
+    const maxRadiusScale = avoidTail ? 0.81 : 0.88;
+    const seatRadius = STOOL_RIM_RADIUS * STOOL_RIM_SCALE_X;
+    const garmentRadius = metrics.lowerGarmentRadius || seatRadius;
+    const radiusScale = supportUnderSkirt
+      ? clamp(garmentRadius / seatRadius, maxRadiusScale - 0.08, maxRadiusScale)
+      : 1;
+    this.stoolSeatGroup.scale.set(radiusScale, 1, radiusScale);
     this.stoolSeatGroup.position.y = stoolTopY;
-    const stemHeight = Math.max(0.12, stoolTopY - 0.042);
+    const stemHeight = Math.max(0.04, stoolTopY - 0.042);
     this.stoolStem.scale.set(1, stemHeight, 1);
     this.stoolStem.position.y = 0.016 + stemHeight * 0.5;
+    this.stoolFootRing.position.y = clamp(stoolTopY * 0.38, 0.052, 0.11);
 
     // 2. 全息键带动态锚定在手掌前下方，且严格低于胸部（确保女仆围裙与领结 100% 露出）
     const kbMaxY = seatedChestY - 0.05;
@@ -504,7 +529,8 @@ export class WorkScene3D {
     this.holoKbGroup.rotation.set(0.22, kbYaw, 0);
 
     // 3. 左侧弧形全息代码主屏与角色眼神齐平，横向严格位于角色左侧空域
-    const screenY = clamp(seatedHeadY + 0.08, 0.56, 0.72);
+    const seatLift = seatOffsetY - baseSeatOffsetY;
+    const screenY = clamp(seatedHeadY + 0.08, 0.56 + seatLift, 0.72 + seatLift);
     const screenX = -0.36;
     const screenZ = 0.04;
     this.holoScreenGroup.position.set(screenX, screenY, screenZ);

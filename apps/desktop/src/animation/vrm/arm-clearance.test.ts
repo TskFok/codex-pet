@@ -1,5 +1,4 @@
-import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir } from 'node:fs/promises';
 import * as THREE from 'three';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
@@ -8,7 +7,8 @@ import type { PetManifest } from '../../types';
 import { VrmAnimator } from './vrm-animator';
 import { loadVrmAsset, type LoadedVrmAsset } from './vrm-loader';
 
-const modelPackages = new URL('../../../../../pet-output/', import.meta.url);
+import { mockVrmAssetFetch } from './vrm-test-fixture';
+
 const animations = new URL('../../assets/animations/', import.meta.url);
 // 可指定一份修改前的动作目录，与当前版本使用同一套测量代码。
 const baseline = process.env.VRMA_CLEARANCE_BASELINE;
@@ -18,52 +18,7 @@ const tolerance = 0.015;
 const dt = 1 / 60;
 const dragonManifest = builtinPets.get('chatgpt-dragon-3d')!.manifest;
 
-function withoutTextures(bytes: Buffer): Buffer {
-  const binOffset = 20 + bytes.readUInt32LE(12);
-  const gltf = JSON.parse(bytes.toString('utf8', 20, binOffset));
-  // 只剥离 Node 无法解码的图片引用，保留骨骼、网格、形态键和碰撞体。
-  for (const material of gltf.materials) {
-    delete material.normalTexture;
-    delete material.occlusionTexture;
-    delete material.emissiveTexture;
-    delete material.pbrMetallicRoughness?.baseColorTexture;
-    delete material.pbrMetallicRoughness?.metallicRoughnessTexture;
-    delete material.extensions?.VRMC_materials_mtoon;
-  }
-  for (const material of gltf.extensions.VRM?.materialProperties ?? []) {
-    material.textureProperties = {};
-  }
-  delete gltf.textures;
-  delete gltf.images;
-  const json = Buffer.from(JSON.stringify(gltf));
-  const paddedLength = Math.ceil(json.length / 4) * 4;
-  const result = Buffer.alloc(20 + paddedLength + bytes.length - binOffset);
-  bytes.copy(result, 0, 0, 20);
-  result.writeUInt32LE(result.length, 8);
-  result.writeUInt32LE(paddedLength, 12);
-  result.fill(0x20, 20, 20 + paddedLength);
-  json.copy(result, 20);
-  bytes.copy(result, 20 + paddedLength, binOffset);
-  return result;
-}
-
-beforeAll(() => {
-  const urls = new Map(VRM_CLIP_IDS.map((id) => [SHARED_VRMA_CLIPS[id].url, id]));
-  vi.stubGlobal('fetch', async (url: string) => {
-    let bytes: Buffer;
-    if (url.startsWith('model:')) {
-      bytes = withoutTextures(await readFile(new URL(`${url.slice(6)}/package/model.vrm`, modelPackages)));
-    } else if (baseline && url.startsWith('baseline:')) {
-      bytes = await readFile(join(baseline, `${url.slice(9)}.vrma`));
-    } else {
-      const id = urls.get(url);
-      if (!id) throw new Error(`未知测试资源：${url}`);
-      bytes = await readFile(new URL(`${id}.vrma`, animations));
-    }
-    return { ok: true, arrayBuffer: async () => Uint8Array.from(bytes).buffer };
-  });
-});
-
+beforeAll(() => mockVrmAssetFetch(baseline));
 afterAll(() => vi.unstubAllGlobals());
 
 async function loadPet(manifest: PetManifest, measureBaseline = false): Promise<LoadedVrmAsset> {
