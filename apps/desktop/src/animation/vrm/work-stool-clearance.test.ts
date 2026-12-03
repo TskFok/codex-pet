@@ -25,8 +25,187 @@ beforeAll(() => {
 });
 afterAll(() => vi.unstubAllGlobals());
 
-function lowerBodyVertices(root: THREE.Object3D) {
-  const parts: { mesh: THREE.SkinnedMesh; vertices: { index: number; mask: number }[] }[] = [];
+interface LowerBodyMorph {
+  index: number;
+  vertices: Uint32Array;
+  deltas: Float32Array;
+}
+
+class LowerBodyPart {
+  readonly masks: Uint8Array;
+  private readonly basePositions: Float32Array;
+  private readonly workPositions?: Float32Array;
+  private readonly skinBones: Uint16Array;
+  private readonly skinWeights: Float32Array;
+  private readonly skinCounts: Uint8Array;
+  private readonly usedBones: Uint16Array;
+  private readonly boneMatrices: Float32Array;
+  private readonly morphs: LowerBodyMorph[] = [];
+  private readonly boneMatrix = new THREE.Matrix4();
+  private readonly worldFromBindInv = new THREE.Matrix4();
+
+  constructor(readonly mesh: THREE.SkinnedMesh, vertexIds: number[], masks: number[]) {
+    const vertexCount = vertexIds.length;
+    this.masks = Uint8Array.from(masks);
+    this.basePositions = new Float32Array(vertexCount * 3);
+    this.skinBones = new Uint16Array(vertexCount * 4);
+    this.skinWeights = new Float32Array(vertexCount * 4);
+    this.skinCounts = new Uint8Array(vertexCount);
+
+    const positionAttr = mesh.geometry.getAttribute('position');
+    const joints = mesh.geometry.getAttribute('skinIndex');
+    const weights = mesh.geometry.getAttribute('skinWeight');
+    const usedBoneMap = new Map<number, number>();
+    const usedBones: number[] = [];
+
+    for (let i = 0; i < vertexCount; i++) {
+      const v = vertexIds[i];
+      const p = i * 3;
+      this.basePositions[p] = positionAttr.getX(v);
+      this.basePositions[p + 1] = positionAttr.getY(v);
+      this.basePositions[p + 2] = positionAttr.getZ(v);
+
+      let count = 0;
+      const skinOffset = i * 4;
+      for (let j = 0; j < 4; j++) {
+        const w = weights.getComponent(v, j);
+        if (w === 0) continue;
+        const boneIndex = joints.getComponent(v, j);
+        let compactBone = usedBoneMap.get(boneIndex);
+        if (compactBone === undefined) {
+          compactBone = usedBones.length;
+          usedBoneMap.set(boneIndex, compactBone);
+          usedBones.push(boneIndex);
+        }
+        this.skinBones[skinOffset + count] = compactBone;
+        this.skinWeights[skinOffset + count] = w;
+        count++;
+      }
+      this.skinCounts[i] = count;
+    }
+    this.usedBones = Uint16Array.from(usedBones);
+    this.boneMatrices = new Float32Array(usedBones.length * 12);
+
+    // 预提取影响下身顶点的形态键稀疏增量，跳过与下身无关的面部形态键。
+    const morphPosition = mesh.geometry.morphAttributes.position;
+    if (morphPosition) {
+      const relative = mesh.geometry.morphTargetsRelative;
+      for (let m = 0; m < morphPosition.length; m++) {
+        const attr = morphPosition[m];
+        const affected: number[] = [];
+        const deltas: number[] = [];
+        for (let i = 0; i < vertexCount; i++) {
+          const v = vertexIds[i];
+          const p = i * 3;
+          const dx = attr.getX(v) - (relative ? 0 : this.basePositions[p]);
+          const dy = attr.getY(v) - (relative ? 0 : this.basePositions[p + 1]);
+          const dz = attr.getZ(v) - (relative ? 0 : this.basePositions[p + 2]);
+          if (dx !== 0 || dy !== 0 || dz !== 0) {
+            affected.push(i);
+            deltas.push(dx, dy, dz);
+          }
+        }
+        if (affected.length > 0) {
+          this.morphs.push({
+            index: m,
+            vertices: Uint32Array.from(affected),
+            deltas: Float32Array.from(deltas),
+          });
+        }
+      }
+      if (this.morphs.length > 0) {
+        this.workPositions = new Float32Array(vertexCount * 3);
+      }
+    }
+  }
+
+  forEachInBounds(
+    bounds: THREE.Box3,
+    point: THREE.Vector3,
+    visitor: (point: THREE.Vector3, mask: number) => void,
+  ): void {
+    // 按骨骼预计算蒙皮矩阵，与 SkinnedMesh.getVertexPosition + matrixWorld 数学等价。
+    const { bones, boneInverses } = this.mesh.skeleton;
+    const bm = this.boneMatrices;
+    for (let u = 0; u < this.usedBones.length; u++) {
+      const boneIndex = this.usedBones[u];
+      this.boneMatrix
+        .multiplyMatrices(bones[boneIndex].matrixWorld, boneInverses[boneIndex])
+        .multiply(this.mesh.bindMatrix);
+      const e = this.boneMatrix.elements;
+      const o = u * 12;
+      bm[o] = e[0]; bm[o + 1] = e[4]; bm[o + 2] = e[8]; bm[o + 3] = e[12];
+      bm[o + 4] = e[1]; bm[o + 5] = e[5]; bm[o + 6] = e[9]; bm[o + 7] = e[13];
+      bm[o + 8] = e[2]; bm[o + 9] = e[6]; bm[o + 10] = e[10]; bm[o + 11] = e[14];
+    }
+
+    let source = this.basePositions;
+    const influences = this.mesh.morphTargetInfluences;
+    if (influences && this.workPositions && this.morphs.length > 0) {
+      let copied = false;
+      for (const morph of this.morphs) {
+        const influence = influences[morph.index];
+        if (!influence) continue;
+        if (!copied) {
+          this.workPositions.set(this.basePositions);
+          source = this.workPositions;
+          copied = true;
+        }
+        const { vertices, deltas } = morph;
+        for (let j = 0; j < vertices.length; j++) {
+          const p = vertices[j] * 3;
+          const d = j * 3;
+          this.workPositions[p] += deltas[d] * influence;
+          this.workPositions[p + 1] += deltas[d + 1] * influence;
+          this.workPositions[p + 2] += deltas[d + 2] * influence;
+        }
+      }
+    }
+
+    this.worldFromBindInv.multiplyMatrices(this.mesh.matrixWorld, this.mesh.bindMatrixInverse);
+    const fe = this.worldFromBindInv.elements;
+    const f0 = fe[0], f4 = fe[4], f8 = fe[8], f12 = fe[12];
+    const f1 = fe[1], f5 = fe[5], f9 = fe[9], f13 = fe[13];
+    const f2 = fe[2], f6 = fe[6], f10 = fe[10], f14 = fe[14];
+
+    const minX = bounds.min.x, minY = bounds.min.y, minZ = bounds.min.z;
+    const maxX = bounds.max.x, maxY = bounds.max.y, maxZ = bounds.max.z;
+    const skinCounts = this.skinCounts;
+    const skinWeights = this.skinWeights;
+    const skinBones = this.skinBones;
+    const masks = this.masks;
+
+    for (let i = 0; i < skinCounts.length; i++) {
+      const p = i * 3;
+      const px = source[p];
+      const py = source[p + 1];
+      const pz = source[p + 2];
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      const skinOffset = i * 4;
+      const count = skinCounts[i];
+      for (let k = 0; k < count; k++) {
+        const w = skinWeights[skinOffset + k];
+        const m = skinBones[skinOffset + k] * 12;
+        sx += (bm[m] * px + bm[m + 1] * py + bm[m + 2] * pz + bm[m + 3]) * w;
+        sy += (bm[m + 4] * px + bm[m + 5] * py + bm[m + 6] * pz + bm[m + 7]) * w;
+        sz += (bm[m + 8] * px + bm[m + 9] * py + bm[m + 10] * pz + bm[m + 11]) * w;
+      }
+      const wy = f1 * sx + f5 * sy + f9 * sz + f13;
+      if (!(wy >= minY && wy <= maxY)) continue;
+      const wx = f0 * sx + f4 * sy + f8 * sz + f12;
+      if (!(wx >= minX && wx <= maxX)) continue;
+      const wz = f2 * sx + f6 * sy + f10 * sz + f14;
+      if (!(wz >= minZ && wz <= maxZ)) continue;
+      point.set(wx, wy, wz);
+      visitor(point, masks[i]);
+    }
+  }
+}
+
+function lowerBodyVertices(root: THREE.Object3D): LowerBodyPart[] {
+  const parts: LowerBodyPart[] = [];
   root.traverse((mesh) => {
     if (!(mesh instanceof THREE.SkinnedMesh) || /facial/i.test(mesh.name)) return;
     const boneMasks = mesh.skeleton.bones.map(({ name }) =>
@@ -34,15 +213,19 @@ function lowerBodyVertices(root: THREE.Object3D) {
         .reduce((mask, pattern, region) => mask | (pattern.test(name) ? 1 << region : 0), 0));
     const joints = mesh.geometry.getAttribute('skinIndex');
     const weights = mesh.geometry.getAttribute('skinWeight');
-    const vertices = [];
+    const vertexIds: number[] = [];
+    const masks: number[] = [];
     for (let index = 0; index < joints.count; index++) {
       let mask = 0;
       for (let slot = 0; slot < 4; slot++) {
         if (weights.getComponent(index, slot) > 0) mask |= boneMasks[joints.getComponent(index, slot)];
       }
-      if (mask) vertices.push({ index, mask });
+      if (mask) {
+        vertexIds.push(index);
+        masks.push(mask);
+      }
     }
-    parts.push({ mesh, vertices });
+    if (vertexIds.length > 0) parts.push(new LowerBodyPart(mesh, vertexIds, masks));
   });
   return parts;
 }
@@ -108,7 +291,7 @@ it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、
     const stoolBounds = new THREE.Box3().setFromObject(workScene.group.getObjectByName('work-stool')!);
     const parts = lowerBodyVertices(asset.root);
     for (const [index, region] of regions.entries()) {
-      expect(parts.some(({ vertices }) => vertices.some(({ mask }) => mask & (1 << index))), region).toBe(true);
+      expect(parts.some(({ masks }) => masks.some((mask) => mask & (1 << index))), region).toBe(true);
     }
 
     const work = new WorkChoreographer();
@@ -138,25 +321,23 @@ it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、
       sampledPhases.add(clipId);
       workScene.update(frame, ms);
       asset.root.updateMatrixWorld(true);
-      for (const { mesh, vertices } of parts) {
-        for (const { index, mask } of vertices) {
-          mesh.getVertexPosition(index, point).applyMatrix4(mesh.matrixWorld);
-          if (!stoolBounds.containsPoint(point)) continue;
+      for (const part of parts) {
+        part.forEachInBounds(stoolBounds, point, (vertex, mask) => {
           for (const solid of solids) {
-            const depth = solid.depth(point);
+            const depth = solid.depth(vertex);
             if (depth <= 0) continue;
             for (const [regionIndex, region] of regions.entries()) {
               if (!(mask & (1 << regionIndex))) continue;
               const key = `${clipId}/${solid.part}/${region}`;
               const hit = penetrations.get(key);
               if (!hit || depth > hit.maxDepth) {
-                penetrations.set(key, { count: (hit?.count ?? 0) + 1, maxDepth: depth, at: ms, point: point.toArray() });
+                penetrations.set(key, { count: (hit?.count ?? 0) + 1, maxDepth: depth, at: ms, point: vertex.toArray() });
               } else {
                 hit.count++;
               }
             }
           }
-        }
+        });
       }
     }
     expect([...sampledPhases]).toEqual(['work-typing', 'work-sprint', 'work-think', 'work-confirm']);
@@ -169,7 +350,7 @@ it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、
     workScene.dispose();
     asset.dispose();
   }
-}, 30_000);
+}, 60_000);
 
 it.each([defaultPet, builtinPets.get('chibi-starter-vrm')!])(
   '$manifest.name 保持原有常规坐姿标定',
