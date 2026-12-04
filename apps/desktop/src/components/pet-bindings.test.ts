@@ -10,6 +10,8 @@ import type { EdgePeekState, PetSnapshot, Settings } from '../types';
 import fixture from '../../../../tests/fixtures/events/child-folding.json';
 import defaultModelUrl from '../../../../pet-output/deepseek-whale-maid-3d/package/model.vrm?url';
 import dragonModelUrl from '../../../../pet-output/chatgpt-dragon-3d/package/model.vrm?url';
+import neroModelUrl from '../../../../pet-output/nero-padoru-3d/package/model.vrm?url';
+import darkAngelModelUrl from '../../../../pet-output/dark-angel-3d/package/model.vrm?url';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 
@@ -90,7 +92,46 @@ it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名�
       undefined,
       undefined,
     );
-    receive({ ...prefs, revision: 3, petId: 'deepseek-whale-maid-3d' });
+    receive({ ...prefs, revision: 3, petId: 'nero-padoru-3d' });
+    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('圣诞尼禄'));
+    expect(mount).toHaveBeenLastCalledWith(
+      canvas,
+      expect.objectContaining({
+        id: 'nero-padoru-3d',
+        name: '圣诞尼禄',
+        expressionMap: {
+          happy: 'happy',
+          excited: 'excited',
+          confused: 'thinking',
+          angry: 'angry',
+          shy: 'relaxed',
+          sleepy: 'sleepy',
+          surprised: 'surprised',
+          dizzy: 'sad',
+          smug: 'smug',
+          wink: 'wink',
+        },
+      }),
+      neroModelUrl,
+      undefined,
+      undefined,
+    );
+    receive({ ...prefs, revision: 4, petId: 'dark-angel-3d' });
+    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('暗黑天使'));
+    expect(mount).toHaveBeenLastCalledWith(
+      canvas,
+      expect.objectContaining({
+        id: 'dark-angel-3d',
+        name: '暗黑天使',
+        helmetFx: expect.objectContaining({
+          eyeMaterialNames: ['HelmetEyeGlow'],
+        }),
+      }),
+      darkAngelModelUrl,
+      undefined,
+      undefined,
+    );
+    receive({ ...prefs, revision: 5, petId: 'deepseek-whale-maid-3d' });
     await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('DeepSeek娘'));
     expect(mount).toHaveBeenLastCalledWith(
       canvas,

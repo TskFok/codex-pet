@@ -28,6 +28,34 @@ export type PetExpressionId =
   | 'smug'
   | 'wink';
 
+export interface HelmetEyeGlowState {
+  color: string;
+  intensity: number;
+  pulseHz: number;
+  pulseAmplitude: number;
+  flicker?: number;
+}
+
+export interface HelmetSteamConfig {
+  anchorName: string;
+  /** 找不到锚点时，使用归一化头骨局部坐标中的偏移（原始模型单位）。 */
+  localOffset: readonly [number, number, number];
+  /** 每条气孔沿发射节点局部 X 轴的偏移（原始模型单位）。 */
+  holeOffsets: readonly number[];
+  triggerExpressions: readonly PetExpressionId[];
+  particlesPerSecond: number;
+  speed: number;
+  spread: number;
+  color: string;
+}
+
+export interface HelmetFxConfig {
+  eyeMaterialNames: readonly string[];
+  neutral: HelmetEyeGlowState;
+  expressions?: Partial<Record<PetExpressionId, HelmetEyeGlowState>>;
+  angrySteam?: HelmetSteamConfig;
+}
+
 export interface ArmClearanceConfig {
   /** 原始 hips 局部坐标（米），+X 为角色左侧，+Z 为前方。截面按 Y 递增并线性插值。 */
   sections: readonly { y: number; radiusX: number; radiusZ: number }[];
@@ -53,6 +81,7 @@ export interface PetManifest {
   expressionPoses?: Record<string, string>;
   animationOverrides?: Record<string, string>;
   armClearance?: ArmClearanceConfig;
+  helmetFx?: HelmetFxConfig;
 }
 
 export type Source = 'codex' | 'deepseek' | 'antigravity';

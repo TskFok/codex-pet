@@ -56,7 +56,7 @@ it('支持内置宠物专属人设、时段碎碎念与防重复历史', () => {
   expect(seen.size).toBe(IDLE_ACTION_MURMURS.stretch.length);
 });
 
-it.each(['chatgpt-dragon-3d'])('%s 依次抽取五条专属碎碎念', (id) => {
+it.each(['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d'])('%s 依次抽取五条专属碎碎念', (id) => {
   const controller = new IdleMurmurController(() => 0);
   const lines = PET_PERSONA_MURMURS[id];
   expect(lines).toHaveLength(5);

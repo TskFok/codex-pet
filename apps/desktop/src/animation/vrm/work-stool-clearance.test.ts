@@ -285,10 +285,13 @@ async function expectWorkStoolClearance(
   const scene = new THREE.Scene();
   const workScene = new WorkScene3D();
   scene.add(asset.root, workScene.group);
-  const animator = new VrmAnimator(asset, manifest, scene, poseCorrectives);
+  const animator = new VrmAnimator(asset, manifest, scene, poseCorrectives, workScene);
   try {
     const metrics = asset.metrics!;
-    const calibration = workScene.calibrate(metrics, { hasPoseCorrectives: Boolean(poseCorrectives?.correctives.length) });
+    const calibration = workScene.calibrate(metrics, {
+      hasPoseCorrectives: Boolean(poseCorrectives?.correctives.length),
+      petId: manifest.id,
+    });
     expect(calibration.keyboardTopY).toBeLessThanOrEqual(calibration.seatedChestY - 0.04);
     expect(calibration.screenCenter.x).toBeLessThan(calibration.seatPosition.x - 0.35);
     const solids = stoolSolids(workScene);
@@ -371,6 +374,10 @@ it.each([30, 60])('真实 ChatGPT娘以 %i FPS 连续工作两轮时，裙摆、
   expect(metrics.lowerGarmentDrop).toBeCloseTo(0.193, 2);
   expect(metrics.lowerGarmentRadius).toBeGreaterThan(0.1);
   expect(metrics.hasTail).toBe(true);
+}, 60_000);
+
+it('真实圣诞尼禄连续工作两轮时，新裙摆和双腿避开高脚凳', async () => {
+  await expectWorkStoolClearance(builtinPets.get('nero-padoru-3d')!, 60, regions.slice(0, -1));
 }, 60_000);
 
 it.each([defaultPet])(

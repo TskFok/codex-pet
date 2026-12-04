@@ -51,6 +51,43 @@ pub struct PetManifest {
     pub animation_overrides: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arm_clearance: Option<ArmClearanceConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helmet_fx: Option<HelmetFxConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HelmetFxConfig {
+    pub eye_material_names: Vec<String>,
+    pub neutral: HelmetEyeGlowState,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub expressions: BTreeMap<String, HelmetEyeGlowState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angry_steam: Option<HelmetSteamConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HelmetEyeGlowState {
+    pub color: String,
+    pub intensity: f32,
+    pub pulse_hz: f32,
+    pub pulse_amplitude: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flicker: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HelmetSteamConfig {
+    pub anchor_name: String,
+    pub local_offset: [f32; 3],
+    pub hole_offsets: Vec<f32>,
+    pub trigger_expressions: Vec<String>,
+    pub particles_per_second: f32,
+    pub speed: f32,
+    pub spread: f32,
+    pub color: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +323,7 @@ fn read_single_vrm_source(source: &Path) -> Result<(PetManifest, Vec<u8>, PathBu
         expression_poses: BTreeMap::new(),
         animation_overrides: BTreeMap::new(),
         arm_clearance: None,
+        helmet_fx: None,
     };
     manifest.validate()?;
     Ok((manifest, bytes, canonical))
@@ -491,8 +529,94 @@ impl PetManifest {
         if let Some(clearance) = &self.arm_clearance {
             clearance.validate()?;
         }
+        if let Some(fx) = &self.helmet_fx {
+            fx.validate()?;
+        }
         Ok(())
     }
+}
+
+const PET_EXPRESSION_IDS: [&str; 10] = [
+    "happy",
+    "excited",
+    "confused",
+    "angry",
+    "shy",
+    "sleepy",
+    "surprised",
+    "dizzy",
+    "smug",
+    "wink",
+];
+
+impl HelmetFxConfig {
+    fn validate(&self) -> Result<(), PetError> {
+        if !(1..=16).contains(&self.eye_material_names.len())
+            || self
+                .eye_material_names
+                .iter()
+                .any(|name| !valid_fx_name(name))
+            || !self.neutral.is_valid()
+            || self
+                .expressions
+                .iter()
+                .any(|(id, state)| !PET_EXPRESSION_IDS.contains(&id.as_str()) || !state.is_valid())
+        {
+            return Err(PetError::InvalidManifest("头盔眼部发光参数无效"));
+        }
+        if let Some(steam) = &self.angry_steam {
+            steam.validate()?;
+        }
+        Ok(())
+    }
+}
+
+impl HelmetEyeGlowState {
+    fn is_valid(&self) -> bool {
+        valid_fx_color(&self.color)
+            && (0.0..=16.0).contains(&self.intensity)
+            && (0.0..=30.0).contains(&self.pulse_hz)
+            && (0.0..=1.0).contains(&self.pulse_amplitude)
+            && (0.0..=1.0).contains(&self.flicker.unwrap_or_default())
+    }
+}
+
+impl HelmetSteamConfig {
+    fn validate(&self) -> Result<(), PetError> {
+        if !valid_fx_name(&self.anchor_name)
+            || self
+                .local_offset
+                .iter()
+                .any(|value| !(-3.0..=3.0).contains(value))
+            || !(1..=16).contains(&self.hole_offsets.len())
+            || self
+                .hole_offsets
+                .iter()
+                .any(|offset| !(-0.5..=0.5).contains(offset))
+            || !(1..=PET_EXPRESSION_IDS.len()).contains(&self.trigger_expressions.len())
+            || self
+                .trigger_expressions
+                .iter()
+                .any(|id| !PET_EXPRESSION_IDS.contains(&id.as_str()))
+            || !(0.0..=120.0).contains(&self.particles_per_second)
+            || !(0.0..=5.0).contains(&self.speed)
+            || !(0.0..=1.0).contains(&self.spread)
+            || !valid_fx_color(&self.color)
+        {
+            return Err(PetError::InvalidManifest("头盔排气参数无效"));
+        }
+        Ok(())
+    }
+}
+
+fn valid_fx_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 128
+}
+
+fn valid_fx_color(color: &str) -> bool {
+    color
+        .strip_prefix('#')
+        .is_some_and(|rgb| rgb.len() == 6 && rgb.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 impl ArmClearanceConfig {

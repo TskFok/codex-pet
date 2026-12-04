@@ -17,6 +17,7 @@ const sides = ['left', 'right'] as const;
 const tolerance = 0.015;
 const dt = 1 / 60;
 const dragonManifest = builtinPets.get('chatgpt-dragon-3d')!.manifest;
+const neroManifest = builtinPets.get('nero-padoru-3d')!.manifest;
 
 beforeAll(() => mockVrmAssetFetch(baseline));
 afterAll(() => vi.unstubAllGlobals());
@@ -440,6 +441,45 @@ it('加载真实 ChatGPT 娘 VRM，播放共享动作并避让裙摆', async () 
 
     const surface = new SkinnedSurface(asset, 'ChatGPT_Character', /^skirt_/);
     expectSharedClipsClearArms(asset, dragonManifest, surface);
+  } finally {
+    asset.dispose();
+  }
+}, 90_000);
+
+it('加载真实圣诞尼禄 VRM，校验表情叠层、眨眼与全部共享动作绑定', async () => {
+  const asset = await loadPet(neroManifest);
+  try {
+    expect(asset.vrm.meta.metaVersion).toBe('1');
+    expect(asset.vrm.springBoneManager?.joints.size).toBe(13);
+    const manager = asset.vrm.expressionManager!;
+    for (const target of [...Object.values(neroManifest.expressionMap ?? {}), 'blink', 'blinkLeft', 'blinkRight']) {
+      expect(manager.getExpression(target)?.isBinary, target).toBe(true);
+    }
+    const facialOverlay = asset.vrm.scene.getObjectByName('FacialExpressionsOverlay');
+    expect(facialOverlay).toBeInstanceOf(THREE.SkinnedMesh);
+    const overlay = facialOverlay as THREE.SkinnedMesh;
+    const { scene, animator } = createAnimator(asset, neroManifest);
+    try {
+      animator.update(dt, { clipId: 'idle', expression: 'confused' });
+      expect(manager.getValue('thinking')).toBe(1);
+      expect(overlay.morphTargetInfluences).toContain(1);
+      animator.update(dt, { clipId: 'idle' });
+      expect(manager.getValue('thinking')).toBe(0);
+      expect(overlay.morphTargetInfluences).not.toContain(1);
+
+      let blinkPeak = 0;
+      for (let frame = 0; frame < 180; frame++) {
+        animator.update(dt, { clipId: 'idle' });
+        blinkPeak = Math.max(blinkPeak, ...overlay.morphTargetInfluences!);
+      }
+      expect(blinkPeak).toBe(1);
+    } finally {
+      animator.dispose(scene);
+    }
+    const bounds = new THREE.Box3().setFromObject(asset.root);
+    expect(bounds.min.y).toBeCloseTo(0);
+    expect(bounds.max.y).toBeCloseTo(neroManifest.model.scale);
+    expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
   } finally {
     asset.dispose();
   }

@@ -89,6 +89,8 @@ fn imports_real_builtin_vrm_packages_and_validates_files() {
     for (id, name) in [
         ("deepseek-whale-maid-3d", "DeepSeek娘"),
         ("chatgpt-dragon-3d", "ChatGPT娘"),
+        ("nero-padoru-3d", "圣诞尼禄"),
+        ("dark-angel-3d", "暗黑天使"),
     ] {
         let source = repo.join("pet-output").join(id).join("package");
         let destination = paths.pets.join(id);
@@ -142,8 +144,18 @@ fn library_import_rejects_reserved_builtin_ids_case_insensitively() {
     fs::create_dir_all(&source).unwrap();
     fs::write(source.join("model.vrm"), valid_vrm1_bytes("冲突测试")).unwrap();
 
-    let reserved = ["deepseek-whale-maid-3d", "chatgpt-dragon-3d"];
-    for id in ["DeepSeek-Whale-Maid-3D", "ChatGPT-Dragon-3D"] {
+    let reserved = [
+        "deepseek-whale-maid-3d",
+        "chatgpt-dragon-3d",
+        "nero-padoru-3d",
+        "dark-angel-3d",
+    ];
+    for id in [
+        "DeepSeek-Whale-Maid-3D",
+        "ChatGPT-Dragon-3D",
+        "Nero-Padoru-3D",
+        "Dark-Angel-3D",
+    ] {
         write_manifest(&source, &vrm_manifest(id, "冲突测试", "model.vrm"));
         assert!(matches!(
             import_pet_to_library_with_reserved(&source, &library, &reserved),
@@ -163,6 +175,40 @@ fn chatgpt_dragon_package_manifest_matches_builtin_configuration() {
         builtin_manifest
     );
     let manifest = load_pet(&source).unwrap();
+    let expected = [
+        ("happy", "happy"),
+        ("excited", "excited"),
+        ("confused", "thinking"),
+        ("angry", "angry"),
+        ("shy", "relaxed"),
+        ("sleepy", "sleepy"),
+        ("surprised", "surprised"),
+        ("dizzy", "sad"),
+        ("smug", "smug"),
+        ("wink", "wink"),
+    ];
+    assert_eq!(manifest.expression_map.len(), expected.len());
+    for (id, target) in expected {
+        assert_eq!(
+            manifest.expression_map.get(id).map(String::as_str),
+            Some(target)
+        );
+    }
+    assert!(manifest.arm_clearance.unwrap().skirt_spring.is_some());
+}
+
+#[test]
+fn nero_padoru_package_manifest_matches_builtin_configuration() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = repo.join("pet-output/nero-padoru-3d/package");
+    let builtin_manifest = include_str!("../../../apps/desktop/src/assets/nero-padoru-3d.json");
+    assert_eq!(
+        fs::read_to_string(source.join("pet.json")).unwrap(),
+        builtin_manifest
+    );
+    let manifest = load_pet(&source).unwrap();
+    assert_eq!(manifest.id, "nero-padoru-3d");
+    assert_eq!(manifest.name, "圣诞尼禄");
     let expected = [
         ("happy", "happy"),
         ("excited", "excited"),
@@ -281,4 +327,116 @@ fn validates_optional_arm_clearance_and_preserves_it_on_import() {
             Err(PetError::InvalidManifest(_))
         ));
     }
+}
+
+fn helmet_fx_manifest() -> Value {
+    let mut manifest = vrm_manifest("helmet", "头盔测试", "model.vrm");
+    let neutral = json!({
+        "color": "#8A161B", "intensity": 0.75, "pulseHz": 0.7, "pulseAmplitude": 0.2
+    });
+    manifest["helmetFx"] = json!({
+        "eyeMaterialNames": ["HelmetEyeGlow"],
+        "neutral": neutral,
+        "expressions": {
+            "angry": {
+                "color": "#FF3124", "intensity": 2.4, "pulseHz": 6.5, "pulseAmplitude": 0.65
+            }
+        },
+        "angrySteam": {
+            "anchorName": "helmet_vent_anchor",
+            "localOffset": [0.0, -0.014, 0.171],
+            "holeOffsets": [-0.02, -0.007, 0.007, 0.02],
+            "triggerExpressions": ["angry"],
+            "particlesPerSecond": 76.0,
+            "speed": 0.65,
+            "spread": 0.17,
+            "color": "#EEF4F6"
+        }
+    });
+    manifest
+}
+
+#[test]
+fn helmet_fx_parses_and_round_trips_as_an_optional_manifest_field() {
+    let (_temp, source) = sandbox();
+    let configured = helmet_fx_manifest();
+    write_manifest(&source, &configured);
+    let manifest = describe_pet(&source).unwrap();
+    let fx = manifest.helmet_fx.as_ref().unwrap();
+    assert_eq!(fx.eye_material_names, ["HelmetEyeGlow"]);
+    assert_eq!(fx.expressions["angry"].pulse_hz, 6.5);
+    assert_eq!(fx.angry_steam.as_ref().unwrap().hole_offsets.len(), 4);
+    let encoded: Value = serde_json::from_str(&serde_json::to_string(&manifest).unwrap()).unwrap();
+    assert_eq!(encoded["helmetFx"], configured["helmetFx"]);
+
+    write_manifest(&source, &vrm_manifest("helmet", "头盔测试", "model.vrm"));
+    let manifest = describe_pet(&source).unwrap();
+    assert!(manifest.helmet_fx.is_none());
+    assert!(
+        serde_json::to_value(manifest)
+            .unwrap()
+            .get("helmetFx")
+            .is_none()
+    );
+}
+
+#[test]
+fn rejects_invalid_helmet_fx_parameters_and_unknown_fields() {
+    let (_temp, source) = sandbox();
+    for (pointer, invalid) in [
+        ("/neutral/color", json!("#GG0011")),
+        ("/neutral/intensity", json!(-0.01)),
+        ("/neutral/pulseHz", json!(1e100)),
+        ("/neutral/pulseAmplitude", json!(1.01)),
+        ("/eyeMaterialNames", json!([])),
+        (
+            "/expressions",
+            json!({"unknown": helmet_fx_manifest()["helmetFx"]["neutral"]}),
+        ),
+        ("/angrySteam/anchorName", json!(" ")),
+        ("/angrySteam/localOffset", json!([0, 1])),
+        ("/angrySteam/holeOffsets", json!([])),
+        ("/angrySteam/triggerExpressions", json!(["unknown"])),
+        ("/angrySteam/particlesPerSecond", json!(-1)),
+        ("/angrySteam/speed", json!(-0.1)),
+        ("/angrySteam/spread", json!(-0.1)),
+        ("/angrySteam/color", json!("white")),
+    ] {
+        let mut manifest = helmet_fx_manifest();
+        *manifest["helmetFx"].pointer_mut(pointer).unwrap() = invalid;
+        write_manifest(&source, &manifest);
+        assert!(describe_pet(&source).is_err(), "{pointer}");
+    }
+
+    for pointer in ["", "/neutral", "/expressions/angry", "/angrySteam"] {
+        let mut manifest = helmet_fx_manifest();
+        manifest["helmetFx"].pointer_mut(pointer).unwrap()["unexpected"] = json!(true);
+        write_manifest(&source, &manifest);
+        assert!(
+            matches!(describe_pet(&source), Err(PetError::Json(_))),
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn validates_real_dark_angel_package_with_helmet_fx() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = repo.join("pet-output/dark-angel-3d/package");
+    let builtin_manifest = include_str!("../../../apps/desktop/src/assets/dark-angel-3d.json");
+    assert_eq!(
+        fs::read_to_string(source.join("pet.json")).unwrap(),
+        builtin_manifest
+    );
+    let (manifest, bytes) = load_pet_with_model(&source).unwrap();
+    assert_eq!(manifest.id, "dark-angel-3d");
+    assert_eq!(manifest.name, "暗黑天使");
+    assert_eq!(manifest.helmet_fx.as_ref().unwrap().expressions.len(), 10);
+    assert!(bytes.len() < 32 * 1024 * 1024);
+    let (_temp, root) = sandbox();
+    let paths = AppPaths::under(&root.join("app-data"));
+    assert_eq!(
+        import_pet(&source, &paths.pets.join(&manifest.id)).unwrap(),
+        manifest
+    );
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { VRM } from '@pixiv/three-vrm';
 import type { PetHitZone } from '../../components/pet-interactions';
 import type { AlphaMask } from '../hit-mask';
+import { HELMET_STEAM_LAYER } from './helmet-fx';
 
 const MASK_THROTTLE_MS = 180;
 const MASK_DOWNSCALE = 4;
@@ -76,11 +77,18 @@ export class HitMask3D {
     if (!this.target || !this.pixelBuf) return undefined;
 
     const prevTarget = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.target);
-    renderer.clear();
-    renderer.render(scene, camera);
-    renderer.readRenderTargetPixels(this.target, 0, 0, this.maskW, this.maskH, this.pixelBuf);
-    renderer.setRenderTarget(prevTarget);
+    const steamLayers = camera.layers?.isEnabled(HELMET_STEAM_LAYER) ? camera.layers : undefined;
+    // 蒸汽随角色渲染，点击区域只采样角色与原有场景。
+    steamLayers?.disable(HELMET_STEAM_LAYER);
+    try {
+      renderer.setRenderTarget(this.target);
+      renderer.clear();
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(this.target, 0, 0, this.maskW, this.maskH, this.pixelBuf);
+    } finally {
+      steamLayers?.enable(HELMET_STEAM_LAYER);
+      renderer.setRenderTarget(prevTarget);
+    }
 
     const w = this.maskW;
     const h = this.maskH;

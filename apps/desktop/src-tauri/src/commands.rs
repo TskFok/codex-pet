@@ -652,6 +652,8 @@ mod settings_commit_tests {
             [
                 ("deepseek-whale-maid-3d", "DeepSeek娘"),
                 ("chatgpt-dragon-3d", "ChatGPT娘"),
+                ("nero-padoru-3d", "圣诞尼禄"),
+                ("dark-angel-3d", "暗黑天使"),
             ]
         );
     }
@@ -677,6 +679,10 @@ mod settings_commit_tests {
         );
         let selected = select("chatgpt-dragon-3d").unwrap();
         assert_eq!(selected.preferences.pet_id, "chatgpt-dragon-3d");
+        let selected = select("nero-padoru-3d").unwrap();
+        assert_eq!(selected.preferences.pet_id, "nero-padoru-3d");
+        let selected = select("dark-angel-3d").unwrap();
+        assert_eq!(selected.preferences.pet_id, "dark-angel-3d");
         assert!(!paths.pets.exists());
         assert!(matches!(
             select("chibi-starter-vrm"),
@@ -693,7 +699,7 @@ mod settings_commit_tests {
             })
         ));
         assert_eq!(Preferences::load(&paths).unwrap(), selected.preferences);
-        assert_eq!(host.events.borrow().len(), 1);
+        assert_eq!(host.events.borrow().len(), 3);
     }
 
     #[test]

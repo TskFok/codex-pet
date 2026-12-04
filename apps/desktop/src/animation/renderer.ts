@@ -38,6 +38,7 @@ import {
 } from './idle-actions';
 import { MouseReaction } from './mouse-reaction';
 import { HitMask3D, type ProjectedSkeletonAnchors } from './vrm/hit-mask-3d';
+import { HELMET_STEAM_LAYER } from './vrm/helmet-fx';
 import { VrmAnimator, type VrmPoseCommand } from './vrm/vrm-animator';
 import { loadVrmAsset, type LoadedVrmAsset } from './vrm/vrm-loader';
 import { WorkScene3D } from './vrm/work-scene-3d';
@@ -281,9 +282,12 @@ export class PetRenderer {
         mount.asset = asset;
         mount.rig.workScene.calibrate(asset.metrics, {
           hasPoseCorrectives: Boolean(poseCorrectives?.correctives.length),
+          petId: manifest.id,
         });
         mount.rig.scene.add(asset.root);
-        mount.animator = new VrmAnimator(asset, manifest, mount.rig.scene, poseCorrectives);
+        if (manifest.helmetFx?.angrySteam) mount.rig.camera.layers.enable(HELMET_STEAM_LAYER);
+        else mount.rig.camera.layers.disable(HELMET_STEAM_LAYER);
+        mount.animator = new VrmAnimator(asset, manifest, mount.rig.scene, poseCorrectives, mount.rig.workScene);
         mount.animator.playClip(this.resolveStateClip(this.state), true);
       } else if (this.options.loadAsset) {
         const asset = await loadFn(manifest, resolvedUrl, overrideUrls);
@@ -623,6 +627,8 @@ export class PetRenderer {
       this.cancelFrame();
       this.effects.clear();
       this.resetWorkAction();
+      this.mounted?.animator?.resetWorkPose();
+      this.mounted?.animator?.resetHelmetFx();
       this.resetIdleChoreography();
       this.resetPointer();
       this.edgePointer = undefined;
@@ -1126,10 +1132,10 @@ export class PetRenderer {
     const stageRect = this.options.viewport?.(width, height) ?? { x: 0, y: 0, width, height };
 
     if (rig && !rig.contextLost && mount.animator && mount.asset) {
+      rig.workScene.update(work, timestamp);
       mount.animator.update(dtSec, command, this.forceClipRestart);
       this.forceClipRestart = false;
 
-      rig.workScene.update(work, timestamp);
       rig.shadowMesh.visible = !work && !edge;
       if (rig.shadowMesh.visible) {
         const shadowScale = drag ? Math.max(0.55, 1 - drag.entrance * 0.35) : 1;
