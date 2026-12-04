@@ -152,6 +152,10 @@ export class WorkScene3D {
   private lastScreenDrawMs = -Infinity;
   private activeKeyIndex = -1;
 
+  get keyboard(): THREE.Object3D {
+    return this.holoKbGroup;
+  }
+
   constructor(metrics: WorkRigMetrics = DEFAULT_WORK_RIG_METRICS) {
     this.group.name = 'work-scene-3d';
     this.group.visible = false;
@@ -477,7 +481,7 @@ export class WorkScene3D {
    */
   calibrate(
     metrics: WorkRigMetrics = DEFAULT_WORK_RIG_METRICS,
-    options?: { hasPoseCorrectives?: boolean },
+    options?: { hasPoseCorrectives?: boolean; petId?: string },
   ): WorkSceneCalibration {
     const seatedLocalHipsY = metrics.hipsY * WORK_SEAT_HIPS_RATIO;
     // 估算坐姿脚底本地高度并自动抬升高脚凳，使双脚优雅悬空于 y ≈ 0.08~0.09
@@ -536,10 +540,13 @@ export class WorkScene3D {
     const kbMaxY = seatedChestY - 0.04 - this.keyboardTopOffset;
     const kbDesiredY = seatedShoulderY - metrics.upperArmLen * 0.8;
     const kbY = Math.min(kbMaxY, Math.max(kbDesiredY, seatedHipsY + 0.008));
-    const kbYaw = this.holoKbGroup.rotation.y;
-    const kbReach = clamp(metrics.upperArmLen * 0.65 + metrics.forearmLen * 1.45, 0.21, 0.34);
-    const kbX = seatX + Math.sin(kbYaw) * kbReach - 0.012;
-    const kbZ = seatZ + Math.cos(kbYaw) * kbReach + 0.018;
+    // 尼禄的双手对准正前方的键位，键盘后沿给斗篷留出间隙。
+    const compactReach = options?.petId === 'nero-padoru-3d';
+    const kbYaw = this.seatYaw - (compactReach ? 0 : 0.12);
+    const kbReach = compactReach ? 0.265 : clamp(metrics.upperArmLen * 0.65 + metrics.forearmLen * 1.45, 0.21, 0.34);
+    const kbX = seatX + Math.sin(kbYaw) * kbReach + (compactReach ? 0.015 : -0.012);
+    const kbZ = seatZ + Math.cos(kbYaw) * kbReach + (compactReach ? 0 : 0.018);
+    this.holoKbGroup.rotation.y = kbYaw;
     this.holoKbGroup.position.set(kbX, kbY, kbZ);
 
     // 3. 左侧弧形全息代码主屏与角色眼神齐平，横向严格位于角色左侧空域

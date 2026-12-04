@@ -21,6 +21,14 @@ const IMMUTABLE_SOURCE_HASHES = {
     'd50136cbfaf22f8568121ce4f988d7d493e57fc756a20394e043d066862453b1',
   'chatgpt-dragon-3d/package/model.vrm':
     '1bbba87be373f204c668d24bdf70b68c846d50c1adba5c7cbca406c558cec34a',
+  'nero-padoru-3d/package/pet.json':
+    '155ee442c1191b0da18f73b376de0ff803a33235b8e518b3e8440bff21418d9f',
+  'nero-padoru-3d/package/model.vrm':
+    'a8943c4e69d45a4ddeb422610831287807b4ab8176cdfafcd616a500050b500e',
+  'dark-angel-3d/package/pet.json':
+    'a635ef704cae1928abf825581434ca699ea5149ea294b24be82166d4ac850f6e',
+  'dark-angel-3d/package/model.vrm':
+    '4d5d60907a59c12e34f1f19d1788ccaa2e9c42e8ccfeafe7d66ddd1e567e43dd',
 };
 
 const REQUIRED_WINDOWS_INSTALL_CHECKS = [

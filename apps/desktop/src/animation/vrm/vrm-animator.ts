@@ -3,7 +3,10 @@ import { VRMExpressionPresetName, type VRM, type VRMHumanBoneName } from '@pixiv
 import { SHARED_VRMA_CLIPS, type VrmClipId } from '../../assets/animations';
 import type { PetExpressionId, PetManifest, PoseCorrectiveConfig } from '../../types';
 import { ArmClearance } from './arm-clearance';
+import { HelmetFxController } from './helmet-fx';
+import { NeroWorkRig } from './nero-work-rig';
 import type { LoadedVrmAsset } from './vrm-loader';
+import type { WorkScene3D } from './work-scene-3d';
 
 const DEFAULT_EXPRESSION_MAP: Readonly<Record<PetExpressionId, string>> = {
   happy: VRMExpressionPresetName.Happy,
@@ -100,6 +103,8 @@ function quatFromWxyz(wxyz: readonly number[]): THREE.Quaternion {
 export class VrmAnimator {
   private readonly mixer: THREE.AnimationMixer;
   private readonly armClearance?: ArmClearance;
+  private readonly helmetFx?: HelmetFxController;
+  private readonly neroWorkRig?: NeroWorkRig;
   private readonly actions = new Map<VrmClipId, THREE.AnimationAction>();
   private readonly expressionWeights = new Map<string, number>();
   private readonly managedExpressions = new Set<string>(EXPRESSION_PRESETS);
@@ -130,10 +135,19 @@ export class VrmAnimator {
     private readonly manifest: PetManifest,
     scene: THREE.Scene,
     poseCorrectives?: PoseCorrectiveConfig,
+    workScene?: WorkScene3D,
   ) {
     this.mixer = new THREE.AnimationMixer(asset.vrm.scene);
     if (manifest.armClearance) {
       this.armClearance = new ArmClearance(asset.vrm, manifest.armClearance);
+    }
+    if (manifest.helmetFx) {
+      this.helmetFx = new HelmetFxController(
+        asset.vrm.scene, scene, manifest.helmetFx, asset.vrm.humanoid.getNormalizedBoneNode('head'),
+      );
+    }
+    if (manifest.id === 'nero-padoru-3d') {
+      this.neroWorkRig = NeroWorkRig.create(asset, workScene);
     }
 
     // 收集清单映射中的所有自定义表情名（如 excited、sleepy、mouthClosed），确保清除时绝不残留
@@ -215,6 +229,14 @@ export class VrmAnimator {
 
   get isClipFinished(): boolean {
     return this.clipFinished;
+  }
+
+  resetWorkPose(): void {
+    this.neroWorkRig?.resetWorkPose();
+  }
+
+  resetHelmetFx(): void {
+    this.helmetFx?.reset();
   }
 
   playClip(clipId: VrmClipId, forceRestart = false): void {
@@ -493,6 +515,7 @@ export class VrmAnimator {
   update(dtSec: number, command: VrmPoseCommand, forceRestart = false): void {
     const dt = Math.max(0, Math.min(0.05, dtSec));
     this.clearAppliedLookOffset();
+    this.neroWorkRig?.clearArms();
     this.armClearance?.clear();
     this.clearAppliedExpressionPose();
     this.playClip(command.clipId, forceRestart);
@@ -500,14 +523,19 @@ export class VrmAnimator {
     this.updateExpressionPose(dt, command);
     this.armClearance?.update(dt);
     this.updateRootTransform(command);
+    this.neroWorkRig?.update(dt, command.clipId);
     this.updateLookAt(dt, command);
     this.updateExpressions(dt, command.expression, command.expressionWeight ?? 1);
     this.updatePoseCorrectives();
     this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0);
+    // VRM 更新先同步原始骨架及材质表情，再用最终姿态发射并覆盖眼片发光。
+    this.helmetFx?.update(dt, command.expression, command.expressionWeight);
   }
 
   dispose(scene: THREE.Scene): void {
     this.clearAppliedLookOffset();
+    this.helmetFx?.dispose();
+    this.neroWorkRig?.dispose();
     this.armClearance?.dispose();
     this.clearAppliedExpressionPose();
     this.bellyLaughBlend = 0;
