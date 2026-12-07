@@ -1,0 +1,98 @@
+{
+  "version": 2,
+  "id": "mio-3d",
+  "name": "Mio",
+  "model": {
+    "path": "model.vrm",
+    "scale": 1.0,
+    "yOffset": 0,
+    "cameraFov": 26,
+    "cameraDistance": 2.35,
+    "cameraTargetY": 0.49
+  },
+  "armClearance": {
+    "sections": [
+      {
+        "y": -0.0463,
+        "radiusX": 0.1235,
+        "radiusZ": 0.1025
+      },
+      {
+        "y": -0.0284,
+        "radiusX": 0.1511,
+        "radiusZ": 0.0974
+      },
+      {
+        "y": 0.0011,
+        "radiusX": 0.1484,
+        "radiusZ": 0.1062
+      },
+      {
+        "y": 0.0295,
+        "radiusX": 0.1389,
+        "radiusZ": 0.0979
+      },
+      {
+        "y": 0.0589,
+        "radiusX": 0.1351,
+        "radiusZ": 0.0969
+      },
+      {
+        "y": 0.0879,
+        "radiusX": 0.117,
+        "radiusZ": 0.088
+      },
+      {
+        "y": 0.1179,
+        "radiusX": 0.1057,
+        "radiusZ": 0.0873
+      },
+      {
+        "y": 0.1484,
+        "radiusX": 0.0962,
+        "radiusZ": 0.079
+      },
+      {
+        "y": 0.1768,
+        "radiusX": 0.0805,
+        "radiusZ": 0.0755
+      },
+      {
+        "y": 0.2068,
+        "radiusX": 0.0751,
+        "radiusZ": 0.076
+      },
+      {
+        "y": 0.2284,
+        "radiusX": 0.0778,
+        "radiusZ": 0.0767
+      }
+    ],
+    "margin": 0.0095,
+    "smoothingRate": 14,
+    "useMeshEnvelope": true,
+    "skirtSpring": {
+      "jointPrefixes": [
+        "skirt_"
+      ],
+      "stiffnessScale": 0.82,
+      "minHitRadius": 0.0158
+    }
+  },
+  "animationOverrides": {
+    "waving": "animations/waving.vrma"
+  },
+  "expressionMap": {
+    "happy": "happy",
+    "excited": "excited",
+    "confused": "thinking",
+    "angry": "angry",
+    "shy": "relaxed",
+    "sleepy": "sleepy",
+    "surprised": "surprised",
+    "sad": "sad",
+    "dizzy": "sad",
+    "smug": "smug",
+    "wink": "wink"
+  }
+}

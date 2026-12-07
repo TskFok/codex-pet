@@ -91,6 +91,7 @@ fn imports_real_builtin_vrm_packages_and_validates_files() {
         ("nero-padoru-3d", "圣诞尼禄"),
         ("dark-angel-3d", "暗黑天使"),
         ("deep-3d", "deepseek"),
+        ("mio-3d", "Mio"),
     ] {
         let source = repo.join("pet-output").join(id).join("package");
         let destination = paths.pets.join(id);
@@ -152,12 +153,14 @@ fn library_import_rejects_reserved_builtin_ids_case_insensitively() {
         "nero-padoru-3d",
         "dark-angel-3d",
         "deep-3d",
+        "mio-3d",
     ];
     for id in [
         "ChatGPT-Dragon-3D",
         "Nero-Padoru-3D",
         "Dark-Angel-3D",
         "Deep-3D",
+        "Mio-3D",
     ] {
         write_manifest(&source, &vrm_manifest(id, "冲突测试", "model.vrm"));
         assert!(matches!(

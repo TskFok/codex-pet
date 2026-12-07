@@ -654,6 +654,7 @@ mod settings_commit_tests {
                 ("nero-padoru-3d", "圣诞尼禄"),
                 ("dark-angel-3d", "暗黑天使"),
                 ("deep-3d", "deepseek"),
+                ("mio-3d", "Mio"),
             ]
         );
     }
@@ -685,6 +686,8 @@ mod settings_commit_tests {
         assert_eq!(selected.preferences.pet_id, "dark-angel-3d");
         let selected = select("deep-3d").unwrap();
         assert_eq!(selected.preferences.pet_id, "deep-3d");
+        let selected = select("mio-3d").unwrap();
+        assert_eq!(selected.preferences.pet_id, "mio-3d");
         assert!(!paths.pets.exists());
         assert!(matches!(
             select("deepseek-whale-maid-3d"),
@@ -708,7 +711,7 @@ mod settings_commit_tests {
             })
         ));
         assert_eq!(Preferences::load(&paths).unwrap(), selected.preferences);
-        assert_eq!(host.events.borrow().len(), 4);
+        assert_eq!(host.events.borrow().len(), 5);
     }
 
     #[test]
