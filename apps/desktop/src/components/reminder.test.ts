@@ -341,3 +341,30 @@ it('同一会话存在多条未读结束通知时始终取时间最新的一条�
   expect(result.reminders[0].detail).toContain('最新一轮完成');
   expect(result.reminders[0].lastEventAtMs).toBe(500);
 });
+
+it('会话状态为 unknown 但收到未读失败通知（如额度上限）时播放 failed 动画并回退到 idle', () => {
+  const key = { source: 'antigravity' as const, installationId: 'i1', sessionId: 's-quota' };
+  const snap: PetSnapshot = {
+    revision: 11,
+    sessions: [
+      { key, status: 'unknown', pending: [], unread: true, lastEventAtMs: 100 },
+    ],
+    notifications: [
+      {
+        id: 'n-quota',
+        key,
+        turnId: 'execution-0',
+        kind: { type: 'turn_ended', outcome: 'failed' },
+        summary: '额度已达上限',
+        occurredAtMs: 200,
+        read: false,
+      },
+    ],
+  };
+
+  const result = presentation(snap, []);
+  expect(result.state).toBe('failed');
+  expect(result.fallbackState).toBe('idle');
+  expect(result.detail).toContain('额度已达上限');
+  expect(result.animationKey).toBeTruthy();
+});

@@ -683,3 +683,126 @@ fn cli_binary_handles_antigravity_hooks_probe_and_non_blocking_fallback() {
             .is_none()
     );
 }
+
+#[test]
+fn antigravity_multi_turn_with_repeated_execution_zero_exits_running_on_quota_limit() {
+    use pet_core::SessionStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let sid = "418e2b3c-f1b9-4f24-b0b3-6be54c50b00a";
+    let artifact_dir = dir.path().join(sid);
+    let logs_dir = artifact_dir.join(".system_generated/logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let transcript = logs_dir.join("transcript.jsonl");
+
+    // 回合 1：USER_INPUT 在 step_index=0，executionNum=0 正常结束
+    std::fs::write(
+        &transcript,
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "content": "第一轮任务"
+            })
+        ),
+    )
+    .unwrap();
+
+    let mut store = SessionStore::default();
+    let mut pre1 = fixture("pre-invocation").1;
+    pre1["conversationId"] = json!(sid);
+    pre1["invocationNum"] = json!(0);
+    pre1["artifactDirectoryPath"] = json!(artifact_dir.to_str().unwrap());
+    pre1["transcriptPath"] = json!(transcript.to_str().unwrap());
+    let start1 = normalize_antigravity(HookEvent::PreInvocation, &pre1, &identity(), 100)
+        .unwrap()
+        .remove(0);
+    assert_eq!(start1.turn_id.as_deref(), Some("step-0"));
+    assert_eq!(start1.sequence, Some(0));
+    store.apply(&start1);
+    assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Running);
+
+    let mut stop1 = fixture("stop-completed").1;
+    stop1["conversationId"] = json!(sid);
+    stop1["executionNum"] = json!(0);
+    stop1["terminationReason"] = json!("NO_TOOL_CALL");
+    stop1["artifactDirectoryPath"] = json!(artifact_dir.to_str().unwrap());
+    stop1["transcriptPath"] = json!(transcript.to_str().unwrap());
+    let end1 = normalize_antigravity(HookEvent::Stop, &stop1, &identity(), 200)
+        .unwrap()
+        .remove(0);
+    assert_eq!(end1.turn_id.as_deref(), Some("step-0"));
+    assert_eq!(end1.sequence, Some(1));
+    assert!(store.apply(&end1).should_notify);
+    assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Ended);
+
+    // 回合 2：新 USER_INPUT 在 step_index=52，额度耗尽后 Stop 仍返回 executionNum=0
+    std::fs::write(
+        &transcript,
+        format!(
+            "{}\n{}\n",
+            json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE"}),
+            json!({"step_index": 52, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE"})
+        ),
+    )
+    .unwrap();
+
+    let start2 = normalize_antigravity(HookEvent::PreInvocation, &pre1, &identity(), 300)
+        .unwrap()
+        .remove(0);
+    assert_eq!(start2.turn_id.as_deref(), Some("step-52"));
+    assert_eq!(start2.sequence, Some(52 * 16));
+    store.apply(&start2);
+    assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Running);
+
+    let mut stop2 = fixture("stop-failed").1;
+    stop2["conversationId"] = json!(sid);
+    stop2["executionNum"] = json!(0);
+    stop2["terminationReason"] = json!("ERROR");
+    stop2["error"] = json!(
+        "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Secret token sk-12345."
+    );
+    stop2["artifactDirectoryPath"] = json!(artifact_dir.to_str().unwrap());
+    stop2["transcriptPath"] = json!(transcript.to_str().unwrap());
+    let end2 = normalize_antigravity(HookEvent::Stop, &stop2, &identity(), 400)
+        .unwrap()
+        .remove(0);
+    assert_eq!(end2.turn_id.as_deref(), Some("step-52"));
+    assert_eq!(
+        end2.kind,
+        EventKind::TurnEnded {
+            outcome: TurnOutcome::Failed
+        }
+    );
+    assert_eq!(end2.summary.as_deref(), Some("额度已达上限"));
+    let encoded = serde_json::to_string(&end2).unwrap();
+    assert!(!encoded.contains("sk-12345"));
+    assert!(store.apply(&end2).should_notify);
+    assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Failed);
+    assert_eq!(store.snapshot().notifications.len(), 2);
+}
+
+#[test]
+fn antigravity_quota_termination_reasons_map_to_failed_with_safe_summary() {
+    for reason in [
+        "MAX_TOKEN_BUDGET_EXCEEDED",
+        "EXECUTOR_TERMINATION_REASON_MAX_TOKEN_BUDGET_EXCEEDED",
+        "QUOTA_EXCEEDED",
+        "RESOURCE_EXHAUSTED",
+    ] {
+        let (_, mut input) = fixture("stop-failed");
+        input["terminationReason"] = json!(reason);
+        input.as_object_mut().unwrap().remove("error");
+        let events = normalize_antigravity(HookEvent::Stop, &input, &identity(), 100).unwrap();
+        assert_eq!(
+            events[0].kind,
+            EventKind::TurnEnded {
+                outcome: TurnOutcome::Failed
+            },
+            "{reason}"
+        );
+        assert_eq!(events[0].summary.as_deref(), Some("额度已达上限"), "{reason}");
+    }
+}

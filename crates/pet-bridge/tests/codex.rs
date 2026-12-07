@@ -266,3 +266,26 @@ fn invalid_or_ambiguous_agent_identity_never_falls_back_to_root() {
         "test-session"
     );
 }
+
+#[test]
+fn stop_failure_maps_to_failed_and_sets_safe_quota_summary_without_leaking_error() {
+    let input = json!({
+        "hook_event_name": "StopFailure",
+        "session_id": "test-session",
+        "turn_id": "test-turn",
+        "error": {
+            "codex_error_info": "usage_limit_exceeded",
+            "message": "You've hit your usage limit. secret-token-xyz"
+        }
+    });
+    let events = normalize_codex(&input, &identity(), 99).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].kind,
+        EventKind::TurnEnded {
+            outcome: TurnOutcome::Failed
+        }
+    );
+    assert_eq!(events[0].summary.as_deref(), Some("额度已达上限"));
+    assert!(!serde_json::to_string(&events[0]).unwrap().contains("secret-token-xyz"));
+}

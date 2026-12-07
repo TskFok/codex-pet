@@ -1,4 +1,5 @@
 //! 收件、离线补发和日志维护共用一个后台写入线程。
+use crate::reconciler::SessionReconciler;
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -182,6 +183,8 @@ impl BrokerStartup {
         };
         let view = BrokerView::new(commands.clone());
         writer.drain(None, &view)?;
+        writer.reconciler.sync_cursors(&writer.journal.snapshot());
+        writer.reconcile(&view);
         *view.0.latest.write().unwrap() = writer.journal.snapshot();
 
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -321,14 +324,24 @@ enum Work {
 struct Writer {
     journal: JournalStore,
     outbox: Outbox,
+    reconciler: SessionReconciler,
     pending_confirmations: Vec<String>,
 }
 
 impl Writer {
     fn new(journal: JournalStore, outbox: Outbox) -> Self {
+        Self::with_reconciler(journal, outbox, SessionReconciler::for_user())
+    }
+
+    fn with_reconciler(
+        journal: JournalStore,
+        outbox: Outbox,
+        reconciler: SessionReconciler,
+    ) -> Self {
         Self {
             journal,
             outbox,
+            reconciler,
             pending_confirmations: Vec::new(),
         }
     }
@@ -341,6 +354,7 @@ impl Writer {
             // 回扫弥补系统休眠以及文件监测漏报，持续有请求时也不能饿死维护。
             if now >= next_scan {
                 self.process(None, &view).ok();
+                self.reconcile(&view);
                 next_scan = Instant::now() + SCAN_INTERVAL;
             }
             if now >= next_compact {
@@ -379,6 +393,25 @@ impl Writer {
         let result = self.journal.compact(wall_clock_ms());
         if view.track(FaultStage::JournalCompact, result).is_ok() {
             view.publish(self.journal.snapshot());
+        }
+    }
+
+    fn reconcile(&mut self, view: &BrokerView) {
+        let snapshot = self.journal.snapshot();
+        let events = self.reconciler.reconcile(&snapshot, wall_clock_ms());
+        if events.is_empty() {
+            return;
+        }
+        let mut appended = false;
+        for event in events {
+            if self.append(event, view).is_ok() {
+                appended = true;
+            }
+        }
+        if appended {
+            let next = self.journal.snapshot();
+            self.reconciler.sync_cursors(&next);
+            view.publish(next);
         }
     }
 
@@ -424,6 +457,7 @@ impl Writer {
     ) -> Result<Option<IngestAck>, StorageError> {
         // 重试原有 ID，即使其他进程已经重放确认计划且队列已空。
         self.confirm(view)?;
+        self.reconciler.sync_cursors(&self.journal.snapshot());
         let pending = view.track(FaultStage::OutboxScan, self.outbox.pending(wall_clock_ms()))?;
         let mut confirmed = Vec::with_capacity(pending.len());
         let mut response = None;
@@ -447,6 +481,7 @@ impl Writer {
         {
             response = Some(self.append(event, view)?);
         }
+        self.reconciler.sync_cursors(&self.journal.snapshot());
         Ok(response)
     }
 }
@@ -522,7 +557,11 @@ mod tests {
         let mut journal = JournalStore::open(paths.clone()).unwrap();
         journal.recover(wall_clock_ms()).unwrap();
         let view = BrokerView::new(mpsc::sync_channel(1).0);
-        let writer = Writer::new(journal, Outbox::new(paths.clone()).unwrap());
+        let writer = Writer::with_reconciler(
+            journal,
+            Outbox::new(paths.clone()).unwrap(),
+            SessionReconciler::disabled(),
+        );
         (root, paths, writer, view)
     }
 
@@ -676,5 +715,77 @@ mod tests {
         writer.compact(&view);
         assert_eq!(view.snapshot().sessions.len(), 1);
         assert_eq!(view.fault(), Some(stopped));
+    }
+
+    #[test]
+    fn reconcile_transitions_stuck_codex_quota_session_out_of_running() {
+        use pet_core::{EventKind, SessionStatus, Source, SourceIdentity, TurnOutcome};
+
+        let root = tempfile::tempdir().unwrap();
+        let app_dir = root.path().canonicalize().unwrap().join("app");
+        let codex_sessions = root.path().canonicalize().unwrap().join("codex-sessions");
+        let day_dir = codex_sessions.join("2026/12/07");
+        fs::create_dir_all(&day_dir).unwrap();
+
+        let paths = AppPaths::under(&app_dir);
+        let mut journal = JournalStore::open(paths.clone()).unwrap();
+        journal.recover(wall_clock_ms()).unwrap();
+        let view = BrokerView::new(mpsc::sync_channel(1).0);
+        let reconciler = SessionReconciler::with_roots(Some(codex_sessions), Vec::new());
+        let mut writer =
+            Writer::with_reconciler(journal, Outbox::new(paths).unwrap(), reconciler);
+
+        let sid = "codex-quota-session";
+        let turn_id = "codex-quota-turn";
+        let start = EventEnvelope {
+            schema_version: pet_core::SCHEMA_VERSION,
+            event_id: "codex-start".into(),
+            identity: SourceIdentity {
+                source: Source::Codex,
+                installation_id: "install-1".into(),
+                instance_id: format!("hook-session:{sid}"),
+            },
+            session_id: sid.into(),
+            parent_session_id: None,
+            is_subagent: false,
+            turn_id: Some(turn_id.into()),
+            upstream_event_id: None,
+            sequence: None,
+            observation: None,
+            question_birth: None,
+            direct_question_owner: None,
+            occurred_at_ms: wall_clock_ms(),
+            received_at_ms: None,
+            summary: None,
+            project: None,
+            kind: EventKind::TurnStarted,
+        };
+        writer.process(Some(start), &view).unwrap();
+        assert_eq!(view.snapshot().sessions[0].status, SessionStatus::Running);
+
+        let rollout = day_dir.join(format!("rollout-2026-12-07T12-00-00-{sid}.jsonl"));
+        fs::write(
+            &rollout,
+            format!(
+                "{}\n{}\n",
+                serde_json::json!({"type":"event_msg","payload":{"type":"task_started","turn_id":turn_id}}),
+                serde_json::json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":turn_id,"error":{"codex_error_info":"usage_limit_exceeded"}}})
+            ),
+        )
+        .unwrap();
+
+        // 超过 1 秒错误宽限期后触发校准
+        std::thread::sleep(Duration::from_millis(1100));
+        writer.reconcile(&view);
+        let snap = view.snapshot();
+        assert_eq!(snap.sessions[0].status, SessionStatus::Failed);
+        assert_eq!(snap.notifications.len(), 1);
+        assert_eq!(snap.notifications[0].summary.as_deref(), Some("额度已达上限"));
+        assert!(matches!(
+            snap.notifications[0].kind,
+            pet_core::NotificationKind::TurnEnded {
+                outcome: TurnOutcome::Failed
+            }
+        ));
     }
 }

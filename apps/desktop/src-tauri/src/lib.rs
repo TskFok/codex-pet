@@ -6,6 +6,7 @@ mod integrations;
 pub mod navigation;
 pub mod placement;
 pub mod platform;
+pub mod reconciler;
 pub mod settings;
 mod tray;
 mod windows;
