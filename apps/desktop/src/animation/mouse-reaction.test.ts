@@ -93,24 +93,27 @@ it('滑过脚部会小跳，身体两侧会向不同方向轻避', () => {
   expect(reaction('body-right').offsetX).toBeLessThan(-0.007);
 });
 
-it('外部左右键都能直接引来张望，只有近处点击发出冷却粒子', () => {
+it.each([
+  ['left', 0.8, 72],
+  ['right', -0.2, -170],
+  ['left', 5, 1080],
+] as const)('宠物以外的 %s 点击（x=%s）不触发反馈或动作', (click, x, dx) => {
   const controller = new MouseReaction();
-  expect(controller.handlePointer(pointer({ x: 1.1, dx: 145, pressed: true, click: 'left' }), undefined, 0)?.effect?.kind).toBe('question');
-  expect(controller.sample(90, true)).toMatchObject({ active: true, lookDirectionIndex: 4 });
-  expect(controller.sample(90, true).transform.offsetY).toBeLessThan(-0.02);
-  expect(controller.handlePointer(pointer({ x: -0.2, dx: -170, pressed: true, click: 'right' }), undefined, 200)).toBeUndefined();
-  expect(controller.sample(300, true).lookDirectionIndex).toBe(12);
-  expect(controller.handlePointer(pointer({ x: 5, dx: 1100, pressed: true, click: 'left' }), undefined, 2300)).toBeUndefined();
-  expect(controller.sample(2430, true).lookDirectionIndex).toBe(4);
+  const position = pointer({ x, dx });
+  const pressed = { ...position, pressed: true, click };
+  expect(controller.handlePointer(pressed, undefined, 0)).toBeUndefined();
+  expect(controller.sample(90, true)).toEqual({ active: false, transform: IDENTITY_TRANSFORM });
+  expect(controller.handlePointer(position, undefined, 100)).toBeUndefined();
+  expect(controller.sample(190, true)).toEqual({ active: false, transform: IDENTITY_TRANSFORM });
 });
 
-it('气泡屏蔽移入、轻抚、划过和外部点击反馈，按住移动也不会抚摸宠物', () => {
+it('气泡屏蔽移入、轻抚和划过反馈，按住移动也不会抚摸宠物', () => {
   const controller = new MouseReaction();
   controller.handlePointer(head(-15), 'head', 0);
-  const bubble = { ...head(70), hoveringBubble: true, click: 'right' as const, pressed: true };
+  const bubble = { ...head(70), hoveringBubble: true, pressed: true };
   expect(controller.handlePointer(bubble, 'head', 50)).toBeUndefined();
   for (const [i, dx] of [15, -15, 15, -15].entries()) {
-    expect(controller.handlePointer({ ...bubble, dx, pressed: false, click: undefined }, 'head', 100 + i * 60)).toBeUndefined();
+    expect(controller.handlePointer({ ...bubble, dx, pressed: false }, 'head', 100 + i * 60)).toBeUndefined();
     expect(controller.handlePointer({ ...head(dx), pressed: true }, 'head', 500 + i * 60)).toBeUndefined();
   }
 });

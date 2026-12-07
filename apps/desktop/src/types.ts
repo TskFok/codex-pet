@@ -176,7 +176,6 @@ export interface PetPointerEvent {
   hoveringPet: boolean;
   hoveringBubble: boolean;
   pressed: boolean;
-  click?: 'left' | 'right';
 }
 
 export type DeepSeekModel = 'deepseek-chat' | 'deepseek-reasoner';
