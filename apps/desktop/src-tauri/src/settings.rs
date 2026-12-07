@@ -8,13 +8,21 @@ pub const DEFAULT_PET_NAME: &str = "ChatGPT娘";
 pub const NERO_PADORU_PET: &str = "nero-padoru-3d";
 pub const DARK_ANGEL_PET: &str = "dark-angel-3d";
 pub const DEEP_PET: &str = "deep-3d";
+pub const MIO_PET: &str = "mio-3d";
 pub const BUILTIN_PETS: &[(&str, &str)] = &[
     (DEFAULT_PET, DEFAULT_PET_NAME),
     (NERO_PADORU_PET, "圣诞尼禄"),
     (DARK_ANGEL_PET, "暗黑天使"),
     (DEEP_PET, "deepseek"),
+    (MIO_PET, "Mio"),
 ];
-pub const BUILTIN_PET_IDS: &[&str] = &[DEFAULT_PET, NERO_PADORU_PET, DARK_ANGEL_PET, DEEP_PET];
+pub const BUILTIN_PET_IDS: &[&str] = &[
+    DEFAULT_PET,
+    NERO_PADORU_PET,
+    DARK_ANGEL_PET,
+    DEEP_PET,
+    MIO_PET,
+];
 const RETIRED_BUILTIN_IDS: &[&str] = &[
     "yueying-cape-dancer",
     "deepseek-whale-maid",

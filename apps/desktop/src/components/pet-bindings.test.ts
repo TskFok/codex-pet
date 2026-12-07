@@ -12,6 +12,8 @@ import dragonModelUrl from '../../../../pet-output/chatgpt-dragon-3d/package/mod
 import neroModelUrl from '../../../../pet-output/nero-padoru-3d/package/model.vrm?url';
 import darkAngelModelUrl from '../../../../pet-output/dark-angel-3d/package/model.vrm?url';
 import deepModelUrl from '../../../../pet-output/deep-3d/package/model.vrm?url';
+import mioModelUrl from '../../../../pet-output/mio-3d/package/model.vrm?url';
+import mioWavingUrl from '../../../../pet-output/mio-3d/package/animations/waving.vrma?url';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 
@@ -158,6 +160,32 @@ it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名�
       }),
       deepModelUrl,
       undefined,
+      undefined,
+    );
+    receive({ ...prefs, revision: 6, petId: 'mio-3d' });
+    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('Mio'));
+    expect(mount).toHaveBeenLastCalledWith(
+      canvas,
+      expect.objectContaining({
+        version: 2,
+        id: 'mio-3d',
+        name: 'Mio',
+        expressionMap: {
+          happy: 'happy',
+          excited: 'excited',
+          confused: 'thinking',
+          angry: 'angry',
+          sad: 'sad',
+          shy: 'relaxed',
+          sleepy: 'sleepy',
+          surprised: 'surprised',
+          dizzy: 'sad',
+          smug: 'smug',
+          wink: 'wink',
+        },
+      }),
+      mioModelUrl,
+      { waving: mioWavingUrl },
       undefined,
     );
     expect(asset).toHaveBeenCalledTimes(1);

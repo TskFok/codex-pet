@@ -29,6 +29,10 @@ const IMMUTABLE_SOURCE_HASHES = {
     '3b67114611afaf016a13a48903573fbe307ccf9767a2ab327b2951de637744a0',
   'deep-3d/package/model.vrm':
     '5afc7468aa68892234de24cabdec8c88c111238010573c6ab5e4ebfcad53b6d9',
+  'mio-3d/package/pet.json':
+    'd863dbe3cf57792913b173dc4f8d5d645d1bf2757ba16ec5f4a81661ec978c6c',
+  'mio-3d/package/model.vrm':
+    '57c8a70285ba75fd5e4101046bdc45dfab8bfb8e413116aa62f86696deafef38',
 };
 
 const REQUIRED_WINDOWS_INSTALL_CHECKS = [

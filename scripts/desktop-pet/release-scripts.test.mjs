@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const validateScript = join(repoRoot, 'scripts/desktop-pet/validate-release.mjs');
 const prepareScript = join(repoRoot, 'scripts/desktop-pet/prepare-resources.mjs');
-const builtinPetIds = ['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d', 'deep-3d'];
+const builtinPetIds = ['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d', 'deep-3d', 'mio-3d'];
 const sourcePetOutput = join(repoRoot, 'pet-output');
 
 function makeMachOHeader(arch) {
@@ -251,6 +251,11 @@ test('validate-release 检查转发器、兼容和 GUI 报告以及内置桌宠�
       ['deepseek 源清单缺失', { omitSourcePetOutput: 'deep-3d/package/pet.json' }, /pet-output 缺少 deep-3d\/package\/pet\.json/],
       ['deepseek 源模型缺失', { omitSourcePetOutput: 'deep-3d/package/model.vrm' }, /pet-output 缺少 deep-3d\/package\/model\.vrm/],
       ['内置清单缺少 deepseek', { omitBuiltinFromManifest: 'deep-3d' }, /资源清单内置桌宠.*deep-3d/],
+      ['Mio 清单被覆盖并重算摘要', { mutateSourcePetOutput: 'mio-3d/package/pet.json', rehashMutatedSource: true }, /pet-output\/mio-3d\/package\/pet\.json.*哈希/],
+      ['Mio 模型被覆盖并重算摘要', { mutateSourcePetOutput: 'mio-3d/package/model.vrm', rehashMutatedSource: true }, /pet-output\/mio-3d\/package\/model\.vrm.*哈希/],
+      ['Mio 源清单缺失', { omitSourcePetOutput: 'mio-3d/package/pet.json' }, /pet-output 缺少 mio-3d\/package\/pet\.json/],
+      ['Mio 源模型缺失', { omitSourcePetOutput: 'mio-3d/package/model.vrm' }, /pet-output 缺少 mio-3d\/package\/model\.vrm/],
+      ['内置清单缺少 Mio', { omitBuiltinFromManifest: 'mio-3d' }, /资源清单内置桌宠.*mio-3d/],
       ['源素材被转换为 CRLF', { crlfSourcePetJson: true }, /CRLF.*\.gitattributes/],
     ];
     for (const [label, opts, pattern] of failureCases) {
@@ -344,5 +349,9 @@ test('.gitattributes 保护 pet-output 源素材不被 Windows core.autocrlf 转
   assert.deepEqual(
     await readFile(join(repoRoot, 'apps/desktop/src/assets/deep-3d.json')),
     await readFile(join(sourcePetOutput, 'deep-3d/package/pet.json')),
+  );
+  assert.deepEqual(
+    await readFile(join(repoRoot, 'apps/desktop/src/assets/mio-3d.json')),
+    await readFile(join(sourcePetOutput, 'mio-3d/package/pet.json')),
   );
 });
