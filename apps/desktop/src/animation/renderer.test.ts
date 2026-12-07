@@ -143,3 +143,74 @@ it('一次性动作播完触发 onAnimationEnd，隐藏时停止循环', async (
   expect(vi.mocked(cancelAnimationFrame)).toHaveBeenCalled();
   renderer.dispose();
 });
+
+it('在宠物外原地按下或松开鼠标不会开始或续期 3D 视线跟随', async () => {
+  const { frames, canvas } = setupRaf();
+  const renderer = new PetRenderer({ resolveModelUrl: () => 'model.vrm' });
+  await renderer.mount(canvas, manifest, 'model.vrm');
+  const mount = renderer['mounted']!;
+  const update = vi.fn();
+  // 在无 WebGL 的环境下观察实际传给动画器的姿态指令。
+  Object.assign(mount, {
+    asset: {},
+    animator: { update },
+    rig: {
+      workScene: { update: vi.fn() },
+      shadowMesh: { scale: { set: vi.fn() }, position: { set: vi.fn() } },
+      renderer: { render: vi.fn() },
+      hitMask: { projectAnchors: vi.fn() },
+    },
+  });
+  renderer.setIdleChoreographyEnabled(false);
+  renderer.setVisible(true, 0);
+  const outside = { x: 1.1, y: 0.72, dx: 144, dy: 0, hoveringPet: false, hoveringBubble: false, pressed: false };
+  const frameAt = (ts: number) => {
+    update.mockClear();
+    frames.shift()!(ts);
+    return update.mock.lastCall?.[1];
+  };
+  try {
+    renderer.handlePointer({ ...outside, pressed: true }, undefined, 50);
+    expect(frameAt(100)).toMatchObject({ lookActive: false });
+    renderer.handlePointer(outside, undefined, 150);
+    expect(frameAt(200)).toMatchObject({ lookActive: false });
+
+    const moved = { ...outside, x: 1.2, dx: 168 };
+    renderer.handlePointer(moved, undefined, 250);
+    expect(frameAt(300)).toMatchObject({ lookActive: true, lookX: 0.6 });
+    expect(frameAt(2700)).toMatchObject({ lookActive: false });
+    renderer.handlePointer({ ...moved, pressed: true }, undefined, 2750);
+    expect(frameAt(2800)).toMatchObject({ lookActive: false });
+    renderer.handlePointer(moved, undefined, 2850);
+    expect(frameAt(2900)).toMatchObject({ lookActive: false });
+  } finally {
+    Object.assign(mount, { asset: undefined, animator: undefined, rig: undefined });
+    renderer.dispose();
+  }
+});
+
+it('边缘探头时，原地点按宠物旁的透明区域不会打断悬停动作', async () => {
+  const { frames, canvas } = setupRaf();
+  const onDraw = vi.fn();
+  const renderer = new PetRenderer({ resolveModelUrl: () => 'model.vrm', onDraw });
+  await renderer.mount(canvas, manifest, 'model.vrm');
+  renderer.setVisible(true, 0);
+  renderer.setEdgePeek({ side: 'left', dragging: false }, 0);
+  const outside = { x: 0.7, y: 0.72, dx: 48, dy: 0, hoveringPet: false, hoveringBubble: false, pressed: false };
+  const clipAt = (ts: number) => {
+    frames.shift()!(ts);
+    return onDraw.mock.lastCall?.[2].clipId;
+  };
+  try {
+    renderer.handlePointer(outside, undefined, 500);
+    const nearby = { ...outside, x: 0.71, dx: 50 };
+    renderer.handlePointer(nearby, undefined, 1500);
+    expect(clipAt(1600)).toBe('edge-peek-left');
+    renderer.handlePointer({ ...nearby, pressed: true }, undefined, 1650);
+    expect(clipAt(1700)).toBe('edge-peek-left');
+    renderer.handlePointer(nearby, undefined, 1750);
+    expect(clipAt(1800)).toBe('edge-peek-left');
+  } finally {
+    renderer.dispose();
+  }
+});
