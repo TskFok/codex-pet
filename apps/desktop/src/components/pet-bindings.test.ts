@@ -80,6 +80,7 @@ it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名�
           excited: 'excited',
           confused: 'thinking',
           angry: 'angry',
+          sad: 'sad',
           shy: 'relaxed',
           sleepy: 'sleepy',
           surprised: 'surprised',
@@ -104,6 +105,7 @@ it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名�
           excited: 'excited',
           confused: 'thinking',
           angry: 'angry',
+          sad: 'sad',
           shy: 'relaxed',
           sleepy: 'sleepy',
           surprised: 'surprised',
@@ -123,6 +125,7 @@ it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名�
       expect.objectContaining({
         id: 'dark-angel-3d',
         name: '暗黑天使',
+        expressionMap: { sad: 'sad' },
         helmetFx: expect.objectContaining({
           eyeMaterialNames: ['HelmetEyeGlow'],
         }),
@@ -144,6 +147,7 @@ it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名�
           excited: 'excited',
           confused: 'thinking',
           angry: 'angry',
+          sad: 'sad',
           shy: 'relaxed',
           sleepy: 'sleepy',
           surprised: 'surprised',
@@ -567,7 +571,9 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
     return () => {};
   });
   vi.spyOn(api, 'snapshot').mockResolvedValue(initial);
-  const renderer = { setState: vi.fn(), setFps: vi.fn() };
+  const renderer = {
+    setState: vi.fn(), setFps: vi.fn(), setEdgePeekUrgent: vi.fn(), setMouseReactionEnabled: vi.fn(),
+  };
   const handle = bindReminder(
     document.querySelector('canvas')!,
     { renderer } as unknown as ReturnType<typeof mountPet>,
@@ -640,8 +646,10 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
     };
     update(failedB);
     expect(renderer.setState).toHaveBeenLastCalledWith('failed', expect.any(Number));
+    expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith('failed', expect.any(Number));
     handle.animationEnded('failed', 2620);
     expect(renderer.setState).toHaveBeenLastCalledWith('idle', 2620);
+    expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith(false, 2620);
 
     update({
       ...failedB,
@@ -650,6 +658,33 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
       notifications: [{ ...failedB.notifications[0], read: true }],
     });
     expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
+
+    const stopped = {
+      ...failedB.sessions[0], status: 'interrupted' as const, turnId: 't4', lastEventAtMs: 500,
+    };
+    update({ revision: 7, sessions: [stopped], notifications: [] });
+    expect(renderer.setState).toHaveBeenLastCalledWith('interrupted', expect.any(Number));
+    expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith('interrupted', expect.any(Number));
+    expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(false, false);
+    handle.animationEnded('interrupted', 4300);
+    expect(renderer.setState).toHaveBeenLastCalledWith('idle', 4300);
+    expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith(false, 4300);
+    expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(true, false);
+    update({ revision: 8, sessions: [stopped], notifications: [] });
+    expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
+
+    const question = {
+      ...stopped, status: 'needs_attention' as const, pending: [{ id: 'q1', reason: 'answer' as const }],
+    };
+    update({ revision: 9, sessions: [question], notifications: [] });
+    expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number));
+    update({ revision: 10, sessions: [question], notifications: [] });
+    expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number));
+    update({ revision: 11, sessions: [{ ...question, pending: [{ ...question.pending[0], id: 'q2' }] }], notifications: [] });
+    expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number), true);
+    update({ revision: 12, sessions: [{ ...question, turnId: 't5' }], notifications: [] });
+    update({ revision: 13, sessions: [{ ...question, turnId: 't6' }], notifications: [] });
+    expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number), true);
   } finally {
     handle.stop();
     vi.restoreAllMocks();
@@ -2205,7 +2240,7 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
     expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: null, dragging: false }, expect.any(Number));
 
     update({ ...singleAttentionSnapshot(), revision: 2 });
-    expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith(true, expect.any(Number));
+    expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith('attention', expect.any(Number));
     update({ revision: 3, sessions: [], notifications: [] });
     expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith(false, expect.any(Number));
   } finally {
@@ -2260,7 +2295,7 @@ it('DeepSeek 可显式播放待机动作，常规快照不会抢占，活动结�
 
     renderer.playIdleAction.mockReturnValue(false);
     deliver({ id: 'fallback', phase: 'start', state: 'waiting', idleAction: 'daydream' });
-    expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number), true);
+    expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number), true, { taskFeedback: false });
   } finally {
     handle.stop();
     vi.restoreAllMocks();

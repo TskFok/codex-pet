@@ -18,6 +18,7 @@
     "shy": "relaxed",
     "sleepy": "relaxed",
     "surprised": "surprised",
+    "sad": "sad",
     "dizzy": "sad"
   }
 }

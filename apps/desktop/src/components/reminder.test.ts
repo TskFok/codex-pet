@@ -368,3 +368,29 @@ it('会话状态为 unknown 但收到未读失败通知（如额度上限）时�
   expect(result.detail).toContain('额度已达上限');
   expect(result.animationKey).toBeTruthy();
 });
+
+it('在同级结束提醒中按会话时间选中中断或完成，且中断通知键不随快照更新', () => {
+  const key = { source: 'codex' as const, installationId: 'i1', sessionId: 'stopped' };
+  const snap: PetSnapshot = {
+    revision: 1,
+    sessions: [
+      { key, status: 'running', turnId: 't1', pending: [], unread: false, lastEventAtMs: 200 },
+      { key: { ...key, sessionId: 'done' }, status: 'ended', pending: [], unread: true, lastEventAtMs: 100 },
+    ],
+    notifications: [
+      { id: 'n1', key, turnId: 't1', kind: { type: 'turn_ended', outcome: 'interrupted' }, occurredAtMs: 190, read: false },
+    ],
+  };
+  const result = presentation(snap, []);
+  expect(result).toMatchObject({ state: 'interrupted', fallbackState: 'running' });
+  expect(result.reminders[0]).toMatchObject({ key, rank: 3 });
+  expect(presentation({ ...snap, revision: 2 }, ['codex']).animationKey).toBe(result.animationKey);
+  snap.sessions[1].lastEventAtMs = 201;
+  expect(presentation(snap, []).state).toBe('waving');
+
+  snap.sessions[0].status = 'interrupted';
+  snap.sessions[0].unread = true;
+  snap.sessions[0].lastEventAtMs = 202;
+  snap.notifications = [];
+  expect(presentation(snap, [])).toMatchObject({ state: 'interrupted', animationKey: result.animationKey });
+});

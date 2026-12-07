@@ -745,6 +745,16 @@ export class WorkScene3D {
       ctx.fillRect(194, 118 + i * 19, 46 * ratio, 8);
     }
 
+    if (frame.exitState === 'failed') {
+      // 折叠前短闪警示色，保留错误标记直到屏幕收起。
+      const flash = Math.max(0, 1 - frame.phaseMs / 180);
+      ctx.fillStyle = `rgba(255, 70, 40, ${0.22 + 0.34 * flash})`;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffb071';
+      ctx.fillRect(cx - 3, cy - 12, 6, 15);
+      ctx.fillRect(cx - 3, cy + 7, 6, 6);
+    }
+
     this.screenTexture.needsUpdate = true;
   }
 
@@ -847,6 +857,7 @@ export class WorkScene3D {
     this.holoKbGroup.scale.set(Math.max(0.05, e), 1, Math.max(0.05, e));
     this.kbDeckMat.opacity = 0.3 * e;
     this.holoFrameMat.opacity = 0.82 * e;
+    this.holoFrameMat.color.setHex(frame.exitState === 'failed' ? 0xff8d61 : 0x8be8ff);
 
     // 确认回车涟漪扩散
     if (frame.completion > 0.02) {

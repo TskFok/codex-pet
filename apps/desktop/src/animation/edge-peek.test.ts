@@ -190,3 +190,18 @@ it('深藏潜伏期按节拍吐出单颗小鲸鱼换气泡泡线索', () => {
   expect(peek.consumeHideBubble(6620)).toBe(true);
   expect(peek.consumeHideBubble(6700)).toBe(false);
 });
+
+it('贴边时用招手回应待处理请求，用失落探头提醒失败', () => {
+  const peek = new EdgePeek(() => 0);
+  peek.setState({ side: 'right', dragging: false }, 0);
+  peek.setUrgent('attention', 600);
+  expect(peek.sample(900)).toMatchObject({
+    phase: 'urgent', clipKind: 'caught', expression: 'confused', exposure: 0.96,
+  });
+  peek.setUrgent('failed', 1000);
+  expect(peek.sample(1300)).toMatchObject({
+    phase: 'urgent', clipKind: 'peek', expression: 'sad', exposure: 0.96,
+  });
+  peek.setUrgent(false, 1400);
+  expect(peek.sample(1700)).toMatchObject({ phase: 'hiding' });
+});

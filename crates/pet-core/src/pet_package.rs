@@ -254,6 +254,7 @@ fn default_expression_map() -> BTreeMap<String, String> {
         ("excited", "happy"),
         ("confused", "neutral"),
         ("angry", "angry"),
+        ("sad", "sad"),
         ("shy", "relaxed"),
         ("sleepy", "relaxed"),
         ("surprised", "surprised"),
@@ -536,11 +537,12 @@ impl PetManifest {
     }
 }
 
-const PET_EXPRESSION_IDS: [&str; 10] = [
+const PET_EXPRESSION_IDS: [&str; 11] = [
     "happy",
     "excited",
     "confused",
     "angry",
+    "sad",
     "shy",
     "sleepy",
     "surprised",

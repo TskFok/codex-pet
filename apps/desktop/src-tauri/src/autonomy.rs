@@ -491,7 +491,7 @@ pub fn build_system_prompt() -> &'static str {
 - durationMs: 动作持续毫秒数（1500 到 5000）。\n\
 - pauseMs: 本次活动结束后休息毫秒数（12000 到 30000）。\n\
 - effect: \"sparkle\" | \"heart\" | \"note\" | \"star\" | \"zzz\" | \"question\" | \"bubble\" | \"none\" 之一。原地动作已自带粒子，可选 none。\n\
-- expression: 可选字符串，必须是 \"happy\" | \"excited\" | \"confused\" | \"angry\" | \"shy\" | \"sleepy\" | \"surprised\" | \"dizzy\" | \"none\" 之一，按心情搭配面部表情。\n\
+- expression: 可选字符串，必须是 \"happy\" | \"excited\" | \"confused\" | \"angry\" | \"sad\" | \"shy\" | \"sleepy\" | \"surprised\" | \"dizzy\" | \"none\" 之一，按心情搭配面部表情。\n\
 - thought: 动作开始时的中文碎碎念（10 到 32 字，语气自然俏皮、有画面感，尽量每次都说一句，不要留空）。\n\
 - thoughts: 字符串数组，提供 1 到 2 句紧接着的补充碎碎念（每句 10 到 32 字），用于在走路到达、动作后或休息间隙继续小声嘀咕；题材可轮换桌面角落见闻、幻想小零食、伸懒腰/打盹感叹、哼歌小脑洞、关心主人喝水眨眼放松等，避免和最近碎碎念重复。"
 }
@@ -615,8 +615,8 @@ fn normalize_expression(raw: Option<String>) -> Option<String> {
         .as_deref()
     {
         Some(
-            expr @ ("happy" | "excited" | "confused" | "angry" | "shy" | "sleepy" | "surprised"
-            | "dizzy"),
+            expr @ ("happy" | "excited" | "confused" | "angry" | "sad" | "shy" | "sleepy"
+            | "surprised" | "dizzy"),
         ) => Some(expr.into()),
         _ => None,
     }
@@ -2000,6 +2000,9 @@ mod tests {
     #[test]
     fn permits_ambient_effects_and_advertises_stationary_actions() {
         let prompt = build_system_prompt();
+        let plan = parse_activity_plan(r#"{"expression":" SAD "}"#, 0.5, 0.5).unwrap();
+        assert_eq!(plan.expression.as_deref(), Some("sad"));
+        assert!(prompt.contains("\"sad\""));
         for kind in ["zzz", "question", "bubble"] {
             let raw = serde_json::json!({ "effect": format!(" {} ", kind.to_ascii_uppercase()) });
             let plan = parse_activity_plan(&raw.to_string(), 0.5, 0.5).unwrap();

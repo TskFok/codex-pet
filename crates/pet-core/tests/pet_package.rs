@@ -130,6 +130,10 @@ fn imports_standalone_vrm_file_and_generates_manifest() {
         manifest.expression_map.get("happy").map(String::as_str),
         Some("happy")
     );
+    assert_eq!(
+        manifest.expression_map.get("sad").map(String::as_str),
+        Some("sad")
+    );
 
     let loaded = load_pet(&library.join("my-cute-chibi")).unwrap();
     assert_eq!(loaded, manifest);
@@ -179,6 +183,7 @@ fn chatgpt_dragon_package_manifest_matches_builtin_configuration() {
         ("excited", "excited"),
         ("confused", "thinking"),
         ("angry", "angry"),
+        ("sad", "sad"),
         ("shy", "relaxed"),
         ("sleepy", "sleepy"),
         ("surprised", "surprised"),
@@ -213,6 +218,7 @@ fn nero_padoru_package_manifest_matches_builtin_configuration() {
         ("excited", "excited"),
         ("confused", "thinking"),
         ("angry", "angry"),
+        ("sad", "sad"),
         ("shy", "relaxed"),
         ("sleepy", "sleepy"),
         ("surprised", "surprised"),
@@ -339,6 +345,9 @@ fn helmet_fx_manifest() -> Value {
         "expressions": {
             "angry": {
                 "color": "#FF3124", "intensity": 2.4, "pulseHz": 6.5, "pulseAmplitude": 0.65
+            },
+            "sad": {
+                "color": "#5366BE", "intensity": 0.74, "pulseHz": 0.48, "pulseAmplitude": 0.19
             }
         },
         "angrySteam": {
@@ -430,7 +439,17 @@ fn validates_real_dark_angel_package_with_helmet_fx() {
     let (manifest, bytes) = load_pet_with_model(&source).unwrap();
     assert_eq!(manifest.id, "dark-angel-3d");
     assert_eq!(manifest.name, "暗黑天使");
-    assert_eq!(manifest.helmet_fx.as_ref().unwrap().expressions.len(), 10);
+    assert_eq!(
+        manifest.expression_map.get("sad").map(String::as_str),
+        Some("sad")
+    );
+    let fx = manifest.helmet_fx.as_ref().unwrap();
+    assert_eq!(fx.expressions.len(), 11);
+    assert_eq!(fx.expressions["sad"].color, "#5366BE");
+    assert_eq!(
+        fx.angry_steam.as_ref().unwrap().trigger_expressions,
+        ["angry"]
+    );
     assert!(bytes.len() < 32 * 1024 * 1024);
     let (_temp, root) = sandbox();
     let paths = AppPaths::under(&root.join("app-data"));
