@@ -6,6 +6,7 @@ export const EXPRESSION_IDS: readonly PetExpressionId[] = [
   'excited',
   'confused',
   'angry',
+  'sad',
   'shy',
   'sleepy',
   'surprised',
@@ -19,6 +20,7 @@ export const EXPRESSION_LABELS: Readonly<Record<PetExpressionId, string>> = {
   excited: '兴奋',
   confused: '疑惑',
   angry: '生气',
+  sad: '失落',
   shy: '害羞',
   sleepy: '困倦',
   surprised: '惊讶',
@@ -32,6 +34,7 @@ export const EXPRESSION_QUIPS: Readonly<Record<PetExpressionId, string>> = {
   excited: '哇塞！闪闪发光，干劲满满 ✨',
   confused: '嗯…？让我歪着头仔细想想~',
   angry: '哼！再这样我可要鼓起脸生气啦！',
+  sad: '唉… 我先缓一缓。',
   shy: '唔… 突然这么看着人家会害羞的啦…',
   sleepy: '呼噜… 有点困了，稍微眯一小会儿…',
   surprised: '呜哇！吓了我一大跳！',
@@ -45,6 +48,7 @@ export const DEFAULT_EXPRESSION_DURATIONS: Readonly<Record<PetExpressionId, numb
   excited: 2400,
   confused: 2000,
   angry: 2200,
+  sad: 2800,
   shy: 2300,
   sleepy: 3000,
   surprised: 1600,
@@ -197,6 +201,17 @@ export function expressionTransform(sample: ExpressionSample): SpriteTransform {
         scaleX: 1 + 0.032 * puff,
         scaleY: 1 - 0.024 * puff,
         rotation: -0.028 * puff + 0.02 * shiver,
+      };
+    }
+    case 'sad': {
+      const slump = smoothstep(sample.elapsedMs / 320) * env;
+      const tremble = Math.sin(sec * 13) * slump;
+      return {
+        offsetX: 0.004 * tremble,
+        offsetY: slump * 0.018 + tremble * 0.003,
+        scaleX: 1 + 0.008 * slump,
+        scaleY: 1 - 0.025 * slump,
+        rotation: 0.016 * slump + 0.006 * tremble,
       };
     }
     case 'shy': {
@@ -436,6 +451,28 @@ export function drawExpressionAccent(
       ctx.scale(pop, pop);
       drawHaloText(ctx, '?', 0, 0, unit * 0.21, '#2a3578');
       ctx.restore();
+      break;
+    }
+    case 'sad': {
+      if (typeof ctx.quadraticCurveTo === 'function') {
+        const y = topRightY + unit * (0.04 + 0.014 * Math.sin(sec * 3));
+        const r = unit * 0.052 * pop;
+        const x = topRightX - dir * unit * 0.04;
+        ctx.beginPath();
+        ctx.moveTo(x, y - r);
+        ctx.quadraticCurveTo(x + r * 1.6, y + r, x, y + r);
+        ctx.quadraticCurveTo(x - r * 1.6, y + r, x, y - r);
+        ctx.closePath();
+        ctx.fillStyle = '#a4b9d3';
+        ctx.fill();
+        ctx.strokeStyle = '#657da0';
+        ctx.lineWidth = Math.max(1, r * 0.18);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x + dir * r * 1.3, y + r * 1.2);
+        ctx.quadraticCurveTo(x + dir * r * 2.7, y + r * 0.5, x + dir * r * 3.6, y + r * 1.3);
+        ctx.stroke();
+      }
       break;
     }
     case 'angry': {

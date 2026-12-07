@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, observeSnapshot } from '../api';
 import { isPetExpressionId } from '../animation/expressions';
+import { isTaskFeedbackState } from '../animation/task-feedback';
 import { builtinPets, defaultPet } from '../assets/builtin-pets';
 import type { AlphaMask } from '../animation/hit-mask';
 import type {
@@ -214,8 +215,10 @@ export function bindReminder(
   let autonomousActivity: { id: string; state?: string; idleAction?: boolean } | undefined;
   let soundedActivityId: string | undefined;
   let lastTaskKey: string | undefined;
+  let lastAttentionKey: string | undefined;
   let desiredState = 'idle';
   let mouseTaskBlocked = false;
+  let taskPeek: 'failed' | 'interrupted' | false = false;
   let idleChoreographyEnabled: boolean | undefined;
   let edgeState: EdgePeekState = { side: null, dragging: false };
   let edgeRevision = 0;
@@ -389,6 +392,10 @@ export function bindReminder(
     );
   }
 
+  function hasUrgentEdgeReminder(): boolean {
+    return Boolean(taskPeek) || hasUrgentAttention();
+  }
+
   function scheduleEphemeralExpiry(entry: EphemeralBubble, delayMs: number) {
     clearEphemeralTimer(entry);
     entry.timer = setTimeout(() => {
@@ -523,6 +530,13 @@ export function bindReminder(
     }
   }
 
+  function playActivityClip(state: string, nowMs: number): boolean {
+    if (isTaskFeedbackState(state)) {
+      return pet.renderer.setState(state, nowMs, true, { taskFeedback: false });
+    }
+    return pet.renderer.setState(state, nowMs, true);
+  }
+
   function playNextInteractionStep(nowMs: number) {
     if (stopped || validationState) {
       clearInteractionAnimation();
@@ -534,7 +548,7 @@ export function bindReminder(
     }
     while (interactionQueue.length > 0) {
       const next = interactionQueue.shift()!;
-      const applied = pet.renderer.setState(next.state, nowMs, true);
+      const applied = playActivityClip(next.state, nowMs);
       if (applied === false) continue;
       const timed = next.durationMs !== undefined;
       interactionStep = { state: next.state, timed };
@@ -615,20 +629,20 @@ export function bindReminder(
           const time = performance.now();
           applyInteraction(interactions.handleEdgeUndock(time, { petName }), time, { fromClick: true });
         }).catch(console.error).finally(() => { undocking = false; });
-      } else {
+      } else if (!taskPeek) {
         const stage = pet.renderer.triggerEdgePeekCaught
           ? pet.renderer.triggerEdgePeekCaught(now)
           : (pet.renderer.triggerEdgePeekStartle?.(now), 'startle' as const);
         applyInteraction(interactions.handleEdgeClick(event, now, { petName }, stage), now, { fromClick: true });
         clearEdgeRepositionTimer();
-        if (stage === 'startle' && !validationState && !hasUrgentAttention()) {
+        if (stage === 'startle' && !validationState && !hasUrgentEdgeReminder()) {
           // 捉迷藏彩蛋：被点中惊跳缩回后，偷偷沿着当前屏幕侧边换个高度继续藏
           const dockedSide = edgeState.side;
           const deltaY = edgeRepositionDirection * (120 + Math.round(Math.random() * 50));
           edgeRepositionDirection *= -1;
           edgeRepositionTimer = setTimeout(() => {
             edgeRepositionTimer = undefined;
-            if (stopped || undocking || edgeState.dragging || edgeState.side !== dockedSide || hasUrgentAttention()) {
+            if (stopped || undocking || edgeState.dragging || edgeState.side !== dockedSide || hasUrgentEdgeReminder()) {
               return;
             }
             void Promise.resolve(api.repositionPetEdge(deltaY)).catch(() => {});
@@ -683,7 +697,7 @@ export function bindReminder(
     pet.renderer.interruptIdleAction?.(now);
     const wasAutonomous = Boolean(autonomousActivity);
     clearAutonomousActivity();
-    if (validationState || hasUrgentAttention()) return;
+    if (validationState || hasUrgentEdgeReminder()) return;
     applyInteraction(
       interactions.handleDragEnd(now, {
         petName,
@@ -756,7 +770,7 @@ export function bindReminder(
     } else if (event.state) {
       if (autonomousActivity.idleAction) pet.renderer.interruptIdleAction?.(now);
       autonomousActivity.idleAction = false;
-      pet.renderer.setState(event.state, now, true);
+      playActivityClip(event.state, now);
     }
     if (event.expression && isPetExpressionId(event.expression)) {
       pet.renderer.setExpression?.(event.expression, now, {
@@ -1499,30 +1513,32 @@ export function bindReminder(
     if (!snapshot) return;
     const result = presentation(snapshot, settings?.mutedSources, notifySubagentsEnabled());
     const now = performance.now();
-    if (!validationState) pet.renderer.setEdgePeekUrgent?.(hasUrgentAttention(), now);
-    const taskKey = JSON.stringify([result.state, result.animationKey ?? '', result.reminderId ?? '']);
+    const taskKey = JSON.stringify([result.state, result.animationKey ?? '', result.attentionKey ?? result.reminderId ?? '']);
     const taskChanged = taskKey !== lastTaskKey;
     lastTaskKey = taskKey;
+    const restartAttention = Boolean(result.attentionKey && lastAttentionKey && result.attentionKey !== lastAttentionKey);
+    lastAttentionKey = result.attentionKey;
     const animationCompleted = Boolean(result.animationKey && completedAnimations.has(result.animationKey));
+    const pendingAnimation = Boolean(result.animationKey && !animationCompleted);
+    taskPeek = !validationState && pendingAnimation &&
+      (result.state === 'failed' || result.state === 'interrupted') && result.state;
+    if (!validationState) {
+      pet.renderer.setEdgePeekUrgent?.(hasUrgentAttention() ? 'attention' : taskPeek, now);
+    }
     desiredState = animationCompleted ? result.fallbackState : result.state;
     mouseTaskBlocked = result.state === 'review' || result.state === 'waiting' ||
-      result.state === 'running' || (result.state === 'failed' && !animationCompleted);
+      result.state === 'running' || (pendingAnimation && (result.state === 'failed' || result.state === 'interrupted'));
     const urgentTask =
       result.state === 'review' ||
       result.state === 'waiting' ||
-      Boolean(result.animationKey && !completedAnimations.has(result.animationKey));
+      pendingAnimation;
     if (taskChanged && desiredState !== 'idle') {
       pet.renderer.interruptIdleAction?.(now);
       if (urgentTask) clearInteractionAnimation();
       clearAutonomousActivity();
-      if (!validationState) {
-        if (desiredState === 'failed') {
-          pet.renderer.setExpression?.('angry', now, { durationMs: 2800, priority: 3 });
-        } else if (desiredState === 'waving') {
-          pet.renderer.setExpression?.('excited', now, { durationMs: 2600, priority: 3 });
-        } else if (desiredState === 'review' || desiredState === 'waiting') {
-          pet.renderer.setExpression?.('confused', now, { durationMs: 2400, priority: 2 });
-        }
+      // 失败、中断和待处理请求的表情与粒子随渲染阶段启动。
+      if (!validationState && desiredState === 'waving') {
+        pet.renderer.setExpression?.('excited', now, { durationMs: 2600, priority: 3 });
       }
     }
     if (validationState) {
@@ -1555,7 +1571,8 @@ export function bindReminder(
         }
       } else {
         activeAnimation = undefined;
-        pet.renderer.setState(result.state, now);
+        if (restartAttention) pet.renderer.setState(result.state, now, true);
+        else pet.renderer.setState(result.state, now);
       }
     }
     syncIdleChoreography(now);
@@ -1757,7 +1774,7 @@ export function bindReminder(
       }
     },
     edgeRecoiled(side: EdgeSide, timestamp: number) {
-      if (stopped || validationState || edgeState.dragging || edgeState.side !== side || hasUrgentAttention()) {
+      if (stopped || validationState || edgeState.dragging || edgeState.side !== side || hasUrgentEdgeReminder()) {
         return;
       }
       const outcome = interactions.handleEdgeRecoil(side, timestamp, { petName });
@@ -1790,6 +1807,10 @@ export function bindReminder(
       }
       desiredState = finished.fallbackState;
       mouseTaskBlocked = finished.fallbackState !== 'idle';
+      if (state === taskPeek) {
+        taskPeek = false;
+        pet.renderer.setEdgePeekUrgent?.(false, timestamp);
+      }
       pet.renderer.setState(finished.fallbackState, timestamp);
       syncIdleChoreography(timestamp);
     },

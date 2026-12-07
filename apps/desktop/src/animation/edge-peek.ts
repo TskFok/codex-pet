@@ -2,6 +2,8 @@ import type { EdgePeekState, PetExpressionId } from '../types';
 import type { SpriteTransform } from './idle-actions';
 
 export const EDGE_TRANSITION_MS = 240;
+type UrgentReminder = 'attention' | 'failed' | 'interrupted';
+export type EdgePeekUrgency = boolean | UrgentReminder;
 export const EDGE_DUCK_IN_MS = 420;
 export const EDGE_RECOIL_MS = 380;
 export const EDGE_RECOIL_FAST_MS = 145;
@@ -99,7 +101,7 @@ export class EdgePeek {
   private recoilCooldownUntil = -Infinity;
   private hoverSince?: number;
   private teasing = false;
-  private urgent = false;
+  private urgent: UrgentReminder | false = false;
   private caughtKind?: 'startle' | 'surrender';
   private caughtAt = -Infinity;
   private caughtUntil = -Infinity;
@@ -159,8 +161,8 @@ export class EdgePeek {
     this.resolvePhase(now);
   }
 
-  setUrgent(urgent: boolean, now: number): void {
-    this.urgent = urgent;
+  setUrgent(urgent: EdgePeekUrgency, now: number): void {
+    this.urgent = urgent === true ? 'attention' : urgent;
     this.resolvePhase(now);
   }
 
@@ -364,8 +366,8 @@ export class EdgePeek {
 
   private currentPhase(now: number): EdgePeekPhase {
     if (!this.state.side) return 'hiding';
-    if (this.urgent) return 'urgent';
     if (this.state.dragging) return 'preview';
+    if (this.urgent) return 'urgent';
     if (this.caughtKind === 'surrender' && now < this.caughtUntil) return 'caught-surrender';
     if (this.caughtKind === 'startle' && now < this.caughtUntil) return 'caught-startle';
     if (now < this.recoilUntil) return 'recoil';
@@ -506,11 +508,11 @@ export class EdgePeek {
         };
       case 'urgent':
         return {
-          clipKind: 'caught',
-          expression: 'excited',
+          clipKind: this.urgent === 'attention' ? 'caught' : 'peek',
+          expression: this.urgent === 'failed' ? 'sad' : 'confused',
           expressionWeight: 1,
           lookX: innerDir * 0.5,
-          lookY: -0.06,
+          lookY: this.urgent === 'failed' ? 0.16 : -0.12,
           glance: 4,
         };
     }

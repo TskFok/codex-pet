@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PetManifest } from '../types';
 import { PetRenderer } from './renderer';
+import type { LoadedVrmAsset } from './vrm/vrm-loader';
 
 const manifest: PetManifest = {
   version: 2,
@@ -213,4 +214,138 @@ it('边缘探头时，原地点按宠物旁的透明区域不会打断悬停动�
   } finally {
     renderer.dispose();
   }
+});
+
+it.each([
+  ['failed', 'failed'],
+  ['interrupted', 'interrupted'],
+  ['waiting', 'ask-call'],
+  ['review', 'ask-call'],
+  ['waving', 'waving'],
+])('展开工位后切换 %s 时先收工，再从头播放 %s', async (state, clip) => {
+  const { frames, canvas } = setupRaf();
+  const onDraw = vi.fn();
+  const onAnimationEnd = vi.fn();
+  const renderer = new PetRenderer({ onDraw, onAnimationEnd });
+  await renderer.mount(canvas, manifest);
+  renderer.setVisible(true, 0);
+  renderer.setState('running', 100);
+  frames.shift()!(600);
+
+  expect(renderer.setState(state, 700)).toBe(true);
+  frames.shift()!(800);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('work-exit');
+  frames.shift()!(1100);
+  expect(onDraw.mock.lastCall?.[2]).toMatchObject({ clipId: clip, frameIndex: 0 });
+  expect(onAnimationEnd).not.toHaveBeenCalled();
+  if (state === 'interrupted') {
+    frames.shift()!(2400);
+    expect(onAnimationEnd).not.toHaveBeenCalled();
+    frames.shift()!(2520);
+    frames.shift()!(2560);
+    expect(onAnimationEnd).toHaveBeenCalledExactlyOnceWith('interrupted', 2520);
+  }
+  renderer.dispose();
+});
+
+it('失败蹲下后维持失落，回调一次并在回到待机前起身', async () => {
+  const { frames, canvas } = setupRaf();
+  const onDraw = vi.fn();
+  const onAnimationEnd = vi.fn((state: string, ts: number) => {
+    if (state === 'failed') renderer.setState('idle', ts);
+  });
+  const renderer = new PetRenderer({ onDraw, onAnimationEnd });
+  await renderer.mount(canvas, manifest);
+  renderer.setVisible(true, 0);
+  renderer.setIdleChoreographyEnabled(false);
+  renderer.setState('failed', 100);
+  frames.shift()!(120);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('failed');
+  frames.shift()!(1650);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('failed-loop');
+  expect(onAnimationEnd).not.toHaveBeenCalled();
+  frames.shift()!(2500);
+  expect(onAnimationEnd).toHaveBeenCalledExactlyOnceWith('failed', 2500);
+  frames.shift()!(2540);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('failed-recover');
+  frames.shift()!(3200);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('idle');
+  expect(onAnimationEnd).toHaveBeenCalledTimes(1);
+  renderer.dispose();
+});
+
+it('静态帧与尚未展开的工位直接切入目标动作', async () => {
+  for (const staticFrame of [true, false]) {
+    const { frames, canvas } = setupRaf();
+    const onDraw = vi.fn();
+    const renderer = new PetRenderer({ staticFrame, onDraw });
+    await renderer.mount(canvas, manifest);
+    renderer.setVisible(true, 0);
+    renderer.setState('running', 100);
+    renderer.setState('interrupted', 150);
+    frames.shift()!(160);
+    expect(onDraw.mock.lastCall?.[2].clipId).toBe('interrupted');
+    renderer.dispose();
+  }
+});
+
+it('自主活动复用普通审阅动作，同名任务到达时开始招呼和催促', async () => {
+  const { frames, canvas } = setupRaf();
+  const onDraw = vi.fn();
+  const renderer = new PetRenderer({ onDraw });
+  await renderer.mount(canvas, manifest);
+  renderer.setVisible(true, 0);
+  renderer.setState('review', 100, true, { taskFeedback: false });
+  frames.shift()!(120);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('review');
+  renderer.setState('review', 200);
+  frames.shift()!(220);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('ask-call');
+  frames.shift()!(1400);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('review');
+  frames.shift()!(6600);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('ask-nudge');
+  renderer.dispose();
+});
+
+it('提着桌宠时跳过工位退场，放手后从头播放中断反馈', async () => {
+  const { frames, canvas } = setupRaf();
+  const onDraw = vi.fn();
+  const onAnimationEnd = vi.fn();
+  const renderer = new PetRenderer({ onDraw, onAnimationEnd });
+  await renderer.mount(canvas, manifest);
+  renderer.setVisible(true, 0);
+  renderer.setState('running', 100);
+  frames.shift()!(600);
+  renderer.setEdgePeek({ side: null, dragging: true }, 700);
+  renderer.setState('interrupted', 710);
+  frames.shift()!(2400);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('drag-dangle');
+  expect(onAnimationEnd).not.toHaveBeenCalled();
+
+  renderer.setEdgePeek({ side: null, dragging: false }, 2500);
+  frames.shift()!(3100);
+  expect(onDraw.mock.lastCall?.[2]).toMatchObject({ clipId: 'interrupted', frameIndex: 0 });
+  frames.shift()!(4600);
+  expect(onAnimationEnd).toHaveBeenCalledExactlyOnceWith('interrupted', 4600);
+  renderer.dispose();
+});
+
+it('模型加载期间收到待回答任务时，首帧仍会从头招呼', async () => {
+  const { frames, canvas } = setupRaf();
+  const onDraw = vi.fn();
+  const asset = { dispose: vi.fn() } as unknown as LoadedVrmAsset;
+  let resolveAsset!: (asset: LoadedVrmAsset) => void;
+  const renderer = new PetRenderer({
+    onDraw,
+    loadAsset: () => new Promise((resolve) => { resolveAsset = resolve; }),
+  });
+  const ready = renderer.mount(canvas, manifest);
+  renderer.setVisible(true, 0);
+  renderer.setState('waiting', 100);
+  resolveAsset(asset);
+  await ready;
+  frames.shift()!(5000);
+  expect(onDraw.mock.lastCall?.[2]).toMatchObject({ clipId: 'ask-call', frameIndex: 0 });
+  renderer.dispose();
 });

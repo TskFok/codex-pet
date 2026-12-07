@@ -16,6 +16,7 @@ export interface Presentation {
   state: string;
   fallbackState: string;
   animationKey?: string;
+  attentionKey?: string;
   title?: string;
   detail?: string;
   key?: SessionKey;
@@ -96,7 +97,8 @@ export function presentation(
       reminderId,
       title,
       detail: [
-        end ? historyName(end.kind) : value === 4 ? '回合失败' : '收到回合结束提醒',
+        end ? historyName(end.kind) : value === 4 ? '回合失败'
+          : s.status === 'interrupted' ? '回合中断' : '收到回合结束提醒',
         end?.summary || (s.status === 'running' ? undefined : s.summary),
       ]
         .filter(Boolean)
@@ -108,33 +110,48 @@ export function presentation(
   reminders.sort((a, b) => b.rank - a.rank || b.lastEventAtMs - a.lastEventAtMs);
   const defaultStates = ['idle', 'idle', 'running', 'waving', 'failed', 'waiting'];
   const singleApproval = animation?.pending.length === 1 && animation.pending[0].reason === 'approval';
-  const state = animationRank === 5 && singleApproval ? 'review' : defaultStates[animationRank];
+  const animId = animation && keyId(animation.key);
+  const animEnd = animId === undefined ? undefined : ends.get(animId);
+  const interruptedEnd = animEnd?.kind.type === 'turn_ended' && animEnd.kind.outcome === 'interrupted'
+    ? animEnd : undefined;
+  const interrupted = animation?.status === 'interrupted' || interruptedEnd !== undefined;
+  const state = animationRank === 5 && singleApproval
+    ? 'review'
+    : animationRank === 3 && interrupted ? 'interrupted' : defaultStates[animationRank];
   const fallbackState = animationRank === 5 ? state : hasRunning ? 'running' : 'idle';
+  const attentionKey = animationRank === 5 && animation
+    ? JSON.stringify(['attention', animId, animation.pending.map((pending) =>
+        JSON.stringify([pending.turnId ?? animation.turnId ?? null, pending.id])).sort()])
+    : undefined;
   let animationKey: string | undefined;
-  if (animation && animationRank === 4) {
-    const animId = keyId(animation.key);
-    const animEnd = ends.get(animId);
+  if (animation && animId !== undefined && animationRank === 4) {
     animationKey =
       animation.status === 'failed'
         ? JSON.stringify(['failed', animId, animation.turnId ?? animation.lastEventAtMs])
         : animEnd
           ? JSON.stringify(['failed-notification', animId, animEnd.id])
           : JSON.stringify(['failed', animId, animation.turnId ?? animation.lastEventAtMs]);
-  } else if (animation && animationRank === 3) {
-    const animId = keyId(animation.key);
-    const animEnd = ends.get(animId);
-    animationKey = animEnd
-      ? JSON.stringify(['notification', animId, animEnd.id])
-      : importedEnds.has(animId)
-        ? JSON.stringify(['imported', animId])
-        : JSON.stringify(['session', animId, animation.status, animation.turnId ?? animation.lastEventAtMs]);
+  } else if (animation && animId !== undefined && animationRank === 3) {
+    if (interrupted) {
+      const turn = animation.status === 'interrupted' ? animation.turnId : interruptedEnd?.turnId;
+      animationKey = JSON.stringify([
+        'interrupted', animId, turn ?? interruptedEnd?.turnId ?? interruptedEnd?.id ?? animation.lastEventAtMs,
+      ]);
+    } else {
+      animationKey = animEnd
+        ? JSON.stringify(['notification', animId, animEnd.id])
+        : importedEnds.has(animId)
+          ? JSON.stringify(['imported', animId])
+          : JSON.stringify(['session', animId, animation.status, animation.turnId ?? animation.lastEventAtMs]);
+    }
   }
   const primary = reminders[0];
-  if (!primary) return { state, fallbackState, animationKey, reminders };
+  if (!primary) return { state, fallbackState, animationKey, attentionKey, reminders };
   return {
     state,
     fallbackState,
     animationKey,
+    attentionKey,
     key: primary.key,
     reminderId: primary.reminderId,
     title: primary.title,

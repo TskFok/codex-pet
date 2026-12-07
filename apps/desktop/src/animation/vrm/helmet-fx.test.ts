@@ -221,8 +221,12 @@ it('通过桌宠加载器和动画器使用真实暗黑天使 VRM 的镜片材�
     expect(material.emissive.g).toBeCloseTo(new THREE.Color(manifest.helmetFx!.expressions!.happy!.color).g, 3);
     expect(material.emissiveIntensity).toBeGreaterThan(1);
 
-    animator.update(0.05, { clipId: 'idle', expression: 'angry', lookActive: true, lookX: 1 });
     const steam = steamIn(scene);
+    for (let i = 0; i < 60; i++) animator.update(1 / 60, { clipId: 'failed-loop', expression: 'sad' });
+    expect(material.emissive.getHex()).toBe(new THREE.Color(manifest.helmetFx!.expressions!.sad!.color).getHex());
+    expect(steam.geometry.instanceCount).toBe(0);
+
+    animator.update(0.05, { clipId: 'idle', expression: 'angry', lookActive: true, lookX: 1 });
     expect(steam.geometry.instanceCount).toBeGreaterThan(0);
     const expected = anchor.localToWorld(new THREE.Vector3(manifest.helmetFx!.angrySteam!.holeOffsets[0], 0, 0));
     expect(particleOrigin(steam).distanceTo(expected)).toBeLessThan(1e-6);

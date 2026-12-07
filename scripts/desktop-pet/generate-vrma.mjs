@@ -392,6 +392,30 @@ function blendPose(a, b, t) {
   return out;
 }
 
+const FAILED_CROUCH_Y = 0.5;
+
+function failedCrouch(slump = 1, breath = 0, tremble = 0) {
+  return sitBase({
+    hips: [4 + slump, 0, 0],
+    spine: [10 + 3 * slump - breath, 0, 0],
+    chest: [8 + slump - breath, 0, tremble],
+    neck: [2, 0, 0],
+    head: [6 + 2 * slump - breath, 0, 8 * slump + tremble],
+    leftShoulder: [0, 0, -6 + 2 * tremble],
+    rightShoulder: [0, 0, 6 - tremble],
+    leftUpperArm: [-32, -26, -54],
+    leftLowerArm: [0, -64, -10],
+    rightUpperArm: [-32, 26, 54],
+    rightLowerArm: [0, 64, 10],
+    leftUpperLeg: [-95, 10, 8],
+    leftLowerLeg: [108, 0, 0],
+    leftFoot: [-18, 0, 0],
+    rightUpperLeg: [-95, -10, -8],
+    rightLowerLeg: [108, 0, 0],
+    rightFoot: [-18, 0, 0],
+  });
+}
+
 function makeRunCycle(facingYawDeg) {
   return (u) => {
     const stride = sin(u, 1);
@@ -595,6 +619,59 @@ const ANIMATIONS = {
     },
   },
 
+  'ask-call': {
+    duration: 1.15,
+    steps: 30,
+    sample: (u) => {
+      // 前倾向头侧外方举手，两次挥动都在手臂举稳后完成。
+      const raise = smoothstep(u / 0.23) * smoothstep((1 - u) / 0.26);
+      const wavePhase = Math.min(1, Math.max(0, (u - 0.23) / 0.51));
+      const wave = sin(wavePhase, 2);
+      return {
+        hipsPos: [0.012 * raise, 1, 0.035 * raise],
+        bones: blendPose(standBase(), standBase({
+          hips: [-4, -5, -4],
+          spine: [12, 2, 5],
+          chest: [7, 0, 4],
+          head: [-14, 0, 11],
+          leftShoulder: [0, 0, 11],
+          leftUpperArm: [4, -9, 19],
+          leftLowerArm: [4, -7, 20 + 5 * wave],
+          leftHand: [-74, 4 + 23 * wave, 0],
+          rightUpperArm: [-24, 18, 56],
+          rightLowerArm: [0, 46, 4],
+          ...handCurl('left', 0.05, 0.72),
+        }), raise),
+      };
+    },
+  },
+
+  'ask-nudge': {
+    duration: 1.3,
+    steps: 30,
+    sample: (u) => {
+      const lean = smoothstep(u / 0.28) * smoothstep((1 - u) / 0.36);
+      const tiptoe = Math.sin(Math.PI * u) ** 2;
+      const flick = sin(u, 3) * lean;
+      return {
+        hipsPos: [0.035 * lean, 1 + 0.045 * tiptoe, 0.04 * lean],
+        bones: blendPose(standBase(), standBase({
+          spine: [11, 4, 7],
+          chest: [6, 2, 2],
+          head: [-12, -4, -12 + 3 * flick],
+          leftUpperArm: [-30, -20, 7],
+          leftLowerArm: [-8, -65, 26],
+          leftHand: [0, 14, 10 + 22 * flick],
+          rightUpperArm: [-20, 22, 53],
+          rightLowerArm: [0, 50, 8],
+          leftFoot: [18 * tiptoe, 0, 0],
+          rightFoot: [18 * tiptoe, 0, 0],
+          ...handCurl('left', 0.1, 0.56),
+        }), lean),
+      };
+    },
+  },
+
   waiting: {
     duration: 2.2,
     steps: 24,
@@ -605,9 +682,9 @@ const ANIMATIONS = {
         hipsPos: [0.02 * sway, 0.99 + 0.015 * bob, 0],
         bones: standBase({
           hips: [0, 5 * sway, 3 * sway],
-          spine: [6, -3 * sway, -3 * sway],
-          chest: [4, 0, 0],
-          head: [-6, 5 * sway, 7 * sway],
+          spine: [10, -3 * sway, -3 * sway],
+          chest: [6, 0, 0],
+          head: [-12, 5 * sway, -9 + 5 * sway],
           leftUpperArm: [-24, -36, -46],
           leftLowerArm: [0, -76, -12],
           leftHand: [0, 0, 12],
@@ -616,6 +693,8 @@ const ANIMATIONS = {
           rightHand: [0, 0, -12],
           leftUpperLeg: [-4, 4, 3],
           rightUpperLeg: [-4, -4, -3],
+          ...handCurl('left', 0.06, 0.65),
+          ...handCurl('right', 0.08, 0.55),
         }),
       };
     },
@@ -625,19 +704,51 @@ const ANIMATIONS = {
     duration: 2.4,
     steps: 24,
     sample: (u) => {
-      const think = sin(u, 1);
+      const think = sin(u);
+      const nod = Math.max(0, sin(u, 1, -Math.PI / 2)) ** 4;
       return {
         hipsPos: [0, 0.995 + 0.008 * think, 0],
         bones: standBase({
           spine: [3, -6, 2],
           chest: [2, -4, 2],
-          head: [4 + 3 * think, 10, 12 + 4 * think],
+          head: [-8 + 13 * nod, 8 + 3 * think, 12 + 4 * think],
           rightShoulder: [0, 6, 4],
           rightUpperArm: [-34, 42, 34],
           rightLowerArm: [0, 104, 18],
           rightHand: [-10, 0, -14],
           leftUpperArm: [-22, -30, -52],
           leftLowerArm: [0, -68, -6],
+          ...handCurl('right', 0.38),
+        }),
+      };
+    },
+  },
+
+  interrupted: {
+    duration: 1.4,
+    steps: 32,
+    sample: (u) => {
+      // 停手后仰，歪头辨认，最后摊手耸肩。
+      const jolt = smoothstep(u / 0.12) * smoothstep((0.46 - u) / 0.30);
+      const tilt = smoothstep((u - 0.13) / 0.20) * smoothstep((1 - u) / 0.26);
+      const shrug = smoothstep((u - 0.31) / 0.22) * smoothstep((1 - u) / 0.28);
+      return {
+        hipsPos: [-0.021 * tilt, 1 - 0.027 * jolt + 0.014 * shrug, -0.05 * jolt],
+        bones: standBase({
+          hips: [-5 * jolt, 0, 3 * tilt],
+          spine: [2 - 11 * jolt + 4 * shrug, 5 * tilt, -3 * tilt],
+          chest: [1 - 9 * jolt, 0, 0],
+          head: [-9 * jolt + 3 * shrug, -11 * tilt, 17 * tilt],
+          leftShoulder: [0, 0, -4 + 12 * shrug],
+          rightShoulder: [0, 0, 4 - 9 * shrug],
+          leftUpperArm: [-6 - 25 * jolt - 8 * shrug, -6 - 22 * shrug, -60 + 13 * jolt + 25 * shrug],
+          rightUpperArm: [-6 - 20 * jolt - 7 * shrug, 6 + 24 * shrug, 60 - 15 * jolt - 21 * shrug],
+          leftLowerArm: [0, -14 - 45 * jolt - 36 * shrug, -6 - 15 * shrug],
+          rightLowerArm: [0, 14 + 49 * jolt + 42 * shrug, 6 + 14 * shrug],
+          leftHand: [18 * shrug, -12 * shrug, 6 + 18 * shrug],
+          rightHand: [17 * shrug, 14 * shrug, -6 - 18 * shrug],
+          ...handCurl('left', 0.18 - 0.13 * shrug, 0.7 * shrug),
+          ...handCurl('right', 0.18 - 0.12 * shrug, 0.65 * shrug),
         }),
       };
     },
@@ -649,24 +760,44 @@ const ANIMATIONS = {
     sample: (u) => {
       const drop = smoothstep(u / 0.65);
       const slump = smoothstep((u - 0.5) / 0.5);
-      const crouchPose = sitBase({
-        hips: [16 * slump, 0, 0],
-        spine: [24 + 14 * slump, 0, 0],
-        chest: [18 + 12 * slump, 0, 0],
-        neck: [14, 0, 0],
-        head: [26 + 8 * slump, 0, 6 * slump],
-        leftUpperArm: [-32, -26, -54],
-        leftLowerArm: [0, -64, -10],
-        rightUpperArm: [-32, 26, 54],
-        rightLowerArm: [0, 64, 10],
-        leftUpperLeg: [-104, 10, 8],
-        leftLowerLeg: [122, 0, 0],
-        rightUpperLeg: [-104, -10, -8],
-        rightLowerLeg: [122, 0, 0],
-      });
       return {
-        hipsPos: [0, lerp(1.0, 0.44, drop), 0],
-        bones: blendPose(standBase(), crouchPose, drop),
+        hipsPos: [0, lerp(1, FAILED_CROUCH_Y, drop), 0],
+        bones: blendPose(standBase(), failedCrouch(slump), drop),
+      };
+    },
+  },
+
+  'failed-loop': {
+    duration: 2.4,
+    steps: 36,
+    sample: (u) => {
+      const breath = sin(u);
+      const tremble = sin(u, 5) * Math.max(0, -breath);
+      return {
+        hipsPos: [0, FAILED_CROUCH_Y + 0.007 * breath, 0],
+        bones: failedCrouch(1, breath, tremble),
+      };
+    },
+  },
+
+  'failed-recover': {
+    duration: 0.65,
+    steps: 24,
+    sample: (u) => {
+      // 先扶住膝盖、抬头，再重心前移平稳起身。
+      const brace = smoothstep(u / 0.24) * smoothstep((1 - u) / 0.55);
+      const rise = smoothstep((u - 0.11) / 0.89);
+      const bones = blendPose(failedCrouch(), standBase(), rise);
+      bones.spine[0] += 3 * brace;
+      bones.neck[0] -= 5 * brace;
+      bones.head[0] -= 18 * brace;
+      bones.leftUpperArm[0] -= 11 * brace;
+      bones.rightUpperArm[0] -= 16 * brace;
+      bones.leftLowerArm[1] += 12 * brace;
+      bones.rightLowerArm[1] -= 16 * brace;
+      return {
+        hipsPos: [0, lerp(FAILED_CROUCH_Y, 1, rise), 0.06 * brace],
+        bones,
       };
     },
   },

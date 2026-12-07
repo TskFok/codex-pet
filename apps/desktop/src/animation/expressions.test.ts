@@ -37,7 +37,7 @@ describe('PetExpressionController', () => {
     expect(controller.currentId).toBeUndefined();
   });
 
-  it('校验全部 8 种表情标识与程序化微动数值范围', () => {
+  it('校验全部表情标识与程序化微动数值范围', () => {
     for (const id of EXPRESSION_IDS) {
       expect(isPetExpressionId(id)).toBe(true);
       const t = expressionTransform({
@@ -181,4 +181,18 @@ describe('PetExpressionController', () => {
 
     renderer.dispose();
   });
+});
+
+it('失落表情默认持续数秒并带有垂肩微动', () => {
+  expect(isPetExpressionId('sad')).toBe(true);
+  const controller = new PetExpressionController();
+  controller.trigger('sad', 100);
+  const mid = controller.sample(1200)!;
+  expect(expressionTransform(mid)).toMatchObject({
+    offsetY: expect.any(Number),
+    scaleY: expect.any(Number),
+  });
+  expect(expressionTransform(mid).offsetY).toBeGreaterThan(0);
+  expect(expressionTransform(mid).scaleY).toBeLessThan(1);
+  expect(controller.sample(3100)).toBeUndefined();
 });

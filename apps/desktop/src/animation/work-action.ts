@@ -5,6 +5,7 @@ import { IDENTITY_TRANSFORM, type SpriteTransform } from './idle-actions';
 export type WorkPhase = 'enter' | 'typing' | 'sprint' | 'thinking' | 'confirm' | 'exit';
 export type WorkLookTarget = 'screen' | 'thought' | 'keyboard' | 'user';
 export type WorkEffectAnchor = 'screen' | 'thought' | 'keyboard' | 'head';
+export type WorkExitState = 'idle' | 'failed' | 'interrupted' | 'waiting' | 'review' | 'waving';
 
 export interface WorkEffect extends InteractionEffect {
   anchor: WorkEffectAnchor;
@@ -38,6 +39,7 @@ export interface WorkFrame {
   keyGlow: number;
   completion: number;
   effects: readonly WorkEffect[];
+  exitState?: WorkExitState;
 }
 
 export const WORK_ENTER_MS = 450;
@@ -87,6 +89,7 @@ export class WorkChoreographer {
   private lastCycle = 0;
   private exitStartedAt?: number;
   private exitFromEntrance = 0;
+  private exitState?: WorkExitState;
 
   get isExiting(): boolean {
     return this.exitStartedAt !== undefined;
@@ -105,10 +108,12 @@ export class WorkChoreographer {
     this.lastCycle = 0;
     this.exitStartedAt = undefined;
     this.exitFromEntrance = 0;
+    this.exitState = undefined;
   }
 
   /** 启动优雅收工过渡（work-exit），让全息工位折叠淡出、角色从高脚凳平稳起身。 */
-  beginExit(nowMs: number): boolean {
+  beginExit(nowMs: number, state: WorkExitState = 'idle'): boolean {
+    this.exitState = state;
     if (this.exitStartedAt !== undefined) return true;
     if (this.startedAt === undefined || this.lastEntrance <= 0.01) {
       this.reset();
@@ -129,6 +134,7 @@ export class WorkChoreographer {
     this.lastCycle = 0;
     this.exitStartedAt = undefined;
     this.exitFromEntrance = 0;
+    this.exitState = undefined;
   }
 
   /** 采样收工阶段帧；收工播完后自动清理并返回 undefined。 */
@@ -141,6 +147,9 @@ export class WorkChoreographer {
     }
     const progress = smoothstep(phaseMs / WORK_EXIT_MS);
     const entrance = this.exitFromEntrance * (1 - progress);
+    const expression = this.exitState === 'failed' ? 'sad'
+      : this.exitState === 'interrupted' ? 'surprised'
+        : this.exitState === 'waiting' || this.exitState === 'review' ? 'confused' : 'happy';
     this.lastEntrance = entrance;
     return {
       phase: 'exit',
@@ -151,13 +160,14 @@ export class WorkChoreographer {
       entrance,
       transform: { ...IDENTITY_TRANSFORM },
       lookTarget: 'user',
-      expression: entrance > 0.15 ? 'happy' : undefined,
+      expression: entrance > 0.15 ? expression : undefined,
       expressionWeight: entrance * 0.5,
       scroll: this.lastScroll,
       keyIndex: -1,
       keyGlow: 0,
       completion: 0,
       effects: NO_EFFECTS,
+      exitState: this.exitState,
     };
   }
 

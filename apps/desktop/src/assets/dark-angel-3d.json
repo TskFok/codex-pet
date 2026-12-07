@@ -10,6 +10,9 @@
     "cameraDistance": 2.55,
     "cameraTargetY": 0.5
   },
+  "expressionMap": {
+    "sad": "sad"
+  },
   "armClearance": {
     "sections": [
       {
@@ -91,6 +94,12 @@
         "pulseHz": 6.8,
         "pulseAmplitude": 0.61,
         "flicker": 0.12
+      },
+      "sad": {
+        "color": "#5366BE",
+        "intensity": 0.74,
+        "pulseHz": 0.48,
+        "pulseAmplitude": 0.19
       },
       "shy": {
         "color": "#F077CC",

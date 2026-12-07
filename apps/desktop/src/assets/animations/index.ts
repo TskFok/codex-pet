@@ -1,3 +1,5 @@
+import askCallUrl from './ask-call.vrma?url';
+import askNudgeUrl from './ask-nudge.vrma?url';
 import dragDangleUrl from './drag-dangle.vrma?url';
 import edgeCaughtLeftUrl from './edge-caught-left.vrma?url';
 import edgeCaughtRightUrl from './edge-caught-right.vrma?url';
@@ -7,8 +9,11 @@ import edgePeekLeftUrl from './edge-peek-left.vrma?url';
 import edgePeekRightUrl from './edge-peek-right.vrma?url';
 import edgeRecoilLeftUrl from './edge-recoil-left.vrma?url';
 import edgeRecoilRightUrl from './edge-recoil-right.vrma?url';
+import failedLoopUrl from './failed-loop.vrma?url';
+import failedRecoverUrl from './failed-recover.vrma?url';
 import failedUrl from './failed.vrma?url';
 import idleUrl from './idle.vrma?url';
+import interruptedUrl from './interrupted.vrma?url';
 import jumpingUrl from './jumping.vrma?url';
 import reviewUrl from './review.vrma?url';
 import runningLeftUrl from './running-left.vrma?url';
@@ -38,7 +43,12 @@ export type VrmClipId =
   | 'jumping'
   | 'waiting'
   | 'review'
+  | 'ask-call'
+  | 'ask-nudge'
+  | 'interrupted'
   | 'failed'
+  | 'failed-loop'
+  | 'failed-recover'
   | 'stretch'
   | 'sit-enter'
   | 'sit-idle'
@@ -78,7 +88,12 @@ export const SHARED_VRMA_CLIPS: Readonly<Record<VrmClipId, VrmClipSpec>> = {
   jumping: { url: jumpingUrl, loop: false, fadeSec: 0.14, durationMs: 1050 },
   waiting: { url: waitingUrl, loop: true, fadeSec: 0.24, durationMs: 2200 },
   review: { url: reviewUrl, loop: true, fadeSec: 0.24, durationMs: 2400 },
+  'ask-call': { url: askCallUrl, loop: false, fadeSec: 0.16, durationMs: 1150 },
+  'ask-nudge': { url: askNudgeUrl, loop: false, fadeSec: 0.18, durationMs: 1300 },
+  interrupted: { url: interruptedUrl, loop: false, fadeSec: 0.14, durationMs: 1400 },
   failed: { url: failedUrl, loop: false, fadeSec: 0.24, durationMs: 1500 },
+  'failed-loop': { url: failedLoopUrl, loop: true, fadeSec: 0.16, durationMs: 2400 },
+  'failed-recover': { url: failedRecoverUrl, loop: false, fadeSec: 0.16, durationMs: 650 },
   stretch: { url: stretchUrl, loop: false, fadeSec: 0.22, durationMs: 2400 },
   'sit-enter': { url: sitEnterUrl, loop: false, fadeSec: 0.18, durationMs: 480 },
   'sit-idle': { url: sitIdleUrl, loop: true, fadeSec: 0.24, durationMs: 2600 },

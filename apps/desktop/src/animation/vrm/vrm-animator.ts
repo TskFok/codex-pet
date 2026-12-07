@@ -13,6 +13,7 @@ const DEFAULT_EXPRESSION_MAP: Readonly<Record<PetExpressionId, string>> = {
   excited: VRMExpressionPresetName.Happy,
   confused: VRMExpressionPresetName.Neutral,
   angry: VRMExpressionPresetName.Angry,
+  sad: VRMExpressionPresetName.Sad,
   shy: VRMExpressionPresetName.Relaxed,
   sleepy: VRMExpressionPresetName.Relaxed,
   surprised: VRMExpressionPresetName.Surprised,

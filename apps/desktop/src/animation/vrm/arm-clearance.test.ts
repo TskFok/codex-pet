@@ -25,6 +25,9 @@ const transitionTargets: VrmClipId[] = [
   ...VRM_CLIP_IDS.filter((id) => id !== 'idle').flatMap((id) => [id, 'idle'] as const),
   'sit-enter', 'sit-idle', 'sit-doze', 'sleep-curl', 'sit-exit', 'idle',
   'work-enter', 'work-typing', 'work-sprint', 'work-think', 'work-confirm', 'work-exit', 'idle',
+  'work-enter', 'work-typing', 'work-exit', 'failed', 'failed-loop', 'failed-recover', 'idle',
+  'ask-call', 'waiting', 'ask-nudge', 'waiting', 'idle',
+  'ask-call', 'review', 'ask-nudge', 'review', 'idle',
   'edge-hide-left', 'edge-peek-left', 'edge-recoil-left', 'edge-caught-left', 'idle',
 ];
 
@@ -482,7 +485,7 @@ it('加载真实 ChatGPT 娘 VRM，播放共享动作并避让裙摆', async () 
   }
 }, 90_000);
 
-it('真实 deepseek VRM 的十种表情、自动眨眼和四向视线驱动实际形态键', async () => {
+it('真实 deepseek VRM 的十一种表情、自动眨眼和四向视线驱动实际形态键', async () => {
   const bytes = await readFile(new URL('../../../../../pet-output/deep-3d/package/model.vrm', import.meta.url));
   const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
   expect(gltf.extensionsUsed).toContain('VRMC_vrm');
@@ -504,7 +507,7 @@ it('真实 deepseek VRM 的十种表情、自动眨眼和四向视线驱动实�
     expect(overlay).toBeInstanceOf(THREE.SkinnedMesh);
     const manager = asset.vrm.expressionManager!;
     const expressions = Object.entries(manifest.expressionMap!) as [PetExpressionId, string][];
-    expect(expressions).toHaveLength(10);
+    expect(expressions).toHaveLength(11);
     for (const [expression, target] of expressions) {
       expect(manager.getExpression(target)?.isBinary, target).toBe(true);
       animator.update(dt, { clipId: 'idle', expression });
@@ -592,11 +595,11 @@ it('真实 deepseek 从右边缘缩回切到待机时左手不会突然大幅转
   }
 });
 
-it('真实 deepseek 的 30 个共享动作和交叉淡化逐帧避开裙摆', async () => {
+it('真实 deepseek 的所有共享动作和交叉淡化逐帧避开裙摆', async () => {
   const manifest = deepManifest;
   const asset = await loadPet(manifest);
   try {
-    expect(asset.clips.size).toBe(30);
+    expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
     for (const clipId of VRM_CLIP_IDS) {
       expect(asset.clips.get(clipId)!.duration * 1000).toBeCloseTo(SHARED_VRMA_CLIPS[clipId].durationMs, 2);
     }
@@ -667,10 +670,9 @@ it('加载真实圣诞尼禄 VRM，校验表情叠层、眨眼与全部共享动
   }
 }, 90_000);
 
-it('真实 ChatGPT 娘的 30 个动作在首帧、多个相位及交叉淡化时均避开裙摆', async () => {
+it('真实 ChatGPT 娘的所有共享动作在首帧、多个相位及交叉淡化时均避开裙摆', async () => {
   const files = (await readdir(animations)).filter((name) => name.endsWith('.vrma'));
   expect(files.sort()).toEqual(VRM_CLIP_IDS.map((id) => `${id}.vrma`).sort());
-  expect(files).toHaveLength(30);
   if (baseline) expect((await readdir(baseline)).filter((name) => name.endsWith('.vrma')).sort()).toEqual(files);
   const manifest = baseline ? { ...defaultPet.manifest, armClearance: undefined } : defaultPet.manifest;
   const asset = await loadPet(manifest, Boolean(baseline));
@@ -679,7 +681,7 @@ it('真实 ChatGPT 娘的 30 个动作在首帧、多个相位及交叉淡化时
   const transitions: { clip: VrmClipId; depth: number; phase: string }[] = [];
   const halfPoses = new Map<VrmClipId, number[][]>();
   try {
-    expect(asset.clips.size).toBe(30);
+    expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
     for (const clipId of VRM_CLIP_IDS) {
       const duration = asset.clips.get(clipId)!.duration;
       expect(duration * 1000).toBeCloseTo(SHARED_VRMA_CLIPS[clipId].durationMs, 2);

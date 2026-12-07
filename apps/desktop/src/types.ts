@@ -21,6 +21,7 @@ export type PetExpressionId =
   | 'excited'
   | 'confused'
   | 'angry'
+  | 'sad'
   | 'shy'
   | 'sleepy'
   | 'surprised'

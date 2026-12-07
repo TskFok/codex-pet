@@ -154,3 +154,16 @@ it('expressionPoses 仅在自由站立动作叠加捧腹大笑，不干扰边缘
     animator.dispose(scene);
   }
 });
+
+it('清单未覆盖时将失落表情映射到 VRM 的 sad 预设', () => {
+  const scene = new THREE.Scene();
+  const { asset } = createStubAsset();
+  const setValue = vi.fn();
+  Object.assign(asset.vrm, {
+    expressionManager: { getExpression: (name: string) => (name === 'sad' ? {} : null), setValue },
+  });
+  const animator = new VrmAnimator(asset, manifest, scene);
+  animator.update(1 / 30, { clipId: 'edge-hide-left', expression: 'sad' });
+  expect(setValue.mock.calls.some(([name, weight]) => name === 'sad' && weight > 0)).toBe(true);
+  animator.dispose(scene);
+});
