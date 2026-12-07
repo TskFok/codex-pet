@@ -2,9 +2,7 @@ use crate::placement::{
     DesktopContext, EdgeSide, HEIGHT, WIDTH, WindowPlacement, WorkArea, desktop_context_for,
     docked_placement,
 };
-use crate::windows::{
-    AlphaMask, BubbleHit, BubbleInput, PointerButtons, PointerPosition, PointerSample,
-};
+use crate::windows::{AlphaMask, BubbleHit, BubbleInput, PointerPosition, PointerSample};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSCompositingOperation, NSEvent, NSEventModifierFlags,
@@ -325,17 +323,12 @@ pub(super) fn sample_pointer() -> Option<PointerSample> {
             (frame.origin.x, frame.origin.y),
             (frame.size.width, frame.size.height),
         )?;
-        let pressed = NSEvent::pressedMouseButtons();
-        let buttons = PointerButtons {
-            left: pressed & 1 != 0,
-            right: pressed & 2 != 0,
-            other: pressed & !3 != 0,
-        };
+        let pressed = NSEvent::pressedMouseButtons() != 0;
         Some(PointerSample::new(
             position,
             mask,
             input.bubble.borrow().as_ref(),
-            buttons,
+            pressed,
         ))
     })
 }

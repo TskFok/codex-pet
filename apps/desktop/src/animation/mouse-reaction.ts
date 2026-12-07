@@ -16,7 +16,7 @@ const HEAD_RUB_MS = 950;
 
 type Vector = { x: number; y: number };
 type Aim = { from: Vector; to: Vector; startedAt: number; expiresAt: number };
-type Gesture = 'enter' | 'rub' | 'swipe' | 'outside-click' | 'pet-click' | 'feet' | 'side';
+type Gesture = 'enter' | 'rub' | 'swipe' | 'pet-click' | 'feet' | 'side';
 type Pulse = { gesture: Gesture; startedAt: number; duration: number; direction: Vector };
 type Feedback = {
   effect?: InteractionEffect;
@@ -25,7 +25,7 @@ type Feedback = {
   expressionDurationMs?: number;
 };
 type PointerFrame = { active: boolean; transform: SpriteTransform; lookDirectionIndex?: number };
-type Cooldown = 'enter' | 'rub' | 'swipe' | 'outside-click' | 'sound';
+type Cooldown = 'enter' | 'rub' | 'swipe' | 'sound';
 
 const CENTER: Vector = { x: 0, y: 0 };
 const REST: PointerFrame = { active: false, transform: IDENTITY_TRANSFORM };
@@ -83,7 +83,6 @@ function pulsePose(pulse: Pulse | undefined, now: number): SpriteTransform {
       const recoil = Math.cos(t * 4);
       return pose(0.077 * x * recoil, -0.019 + 0.025 * y * recoil, 0.17 * x * recoil, 0.03);
     }
-    case 'outside-click': return pose(0.037 * x, -0.043 + 0.012 * y, 0.095 * x, 0.06);
     case 'pet-click': return pose(0.018 * x, -0.012, 0.039 * x, 0.021);
     case 'feet': return pose(0, -0.042, 0.046 * Math.sin(t * 7 * Math.PI), 0.039);
     case 'side': return pose(0.029 * x, -0.009, 0.075 * x, 0.013);
@@ -112,22 +111,8 @@ export class MouseReaction {
     const elapsed = now - this.lastMovedAt;
     if (moved) this.lastMovedAt = now;
 
-    const range = Math.hypot(event.dx, event.dy);
-    if (event.click && !event.hoveringPet && !event.hoveringBubble) {
-      this.rub = undefined;
-      this.startAim(event.dx, event.dy, now, 680);
-      this.gesture = { gesture: 'outside-click', startedAt: now, duration: 410, direction: direction(event.dx, event.dy, 75) };
-      if (range <= 260 && this.cooled('outside-click', now, 1300)) {
-        return {
-          effect: { kind: 'question', x: 0.5 + 0.16 * Math.sign(event.dx), y: 0.66, count: 1, bounce: 0 },
-          expression: 'confused',
-          expressionDurationMs: 1300,
-        };
-      }
-      return;
-    }
-
     if (moved && !event.pressed) {
+      const range = Math.hypot(event.dx, event.dy);
       if (range <= ATTENTION_RANGE) this.startAim(event.dx, event.dy, now, ATTENTION_MS);
       else if (this.aim && now < this.aim.expiresAt) {
         const current = aimAt(this.aim, now);

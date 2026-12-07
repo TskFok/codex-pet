@@ -3,7 +3,7 @@ use crate::{
         DesktopContext, EdgeSide, HEIGHT, PlacementState, WIDTH, WindowPlacement, WorkArea,
         desktop_context_for, docked_placement,
     },
-    windows::{AlphaMask, BubbleInput, PointerButtons, PointerPosition, PointerSample},
+    windows::{AlphaMask, BubbleInput, PointerPosition, PointerSample},
 };
 use std::{ffi::c_void, io, sync::Mutex};
 use tauri::{Manager, PhysicalPosition, PhysicalSize};
@@ -187,17 +187,15 @@ pub(super) fn sample_pointer(window: &tauri::WebviewWindow) -> Option<PointerSam
         f64::from(dpi) / 96.0,
     )?;
     // 只使用当前按下状态的高位，低位可能已被其它进程读取。
-    let down = |key| unsafe { GetAsyncKeyState(key) < 0 };
-    let buttons = PointerButtons {
-        left: down(0x01),                              // VK_LBUTTON
-        right: down(0x02),                             // VK_RBUTTON
-        other: down(0x04) || down(0x05) || down(0x06), // VK_MBUTTON / VK_XBUTTON1 / VK_XBUTTON2
-    };
+    // VK_LBUTTON、VK_RBUTTON、VK_MBUTTON、VK_XBUTTON1、VK_XBUTTON2。
+    let pressed = [0x01, 0x02, 0x04, 0x05, 0x06]
+        .into_iter()
+        .any(|key| unsafe { GetAsyncKeyState(key) < 0 });
     Some(PointerSample::new(
         position,
         mask,
         state.bubble.as_ref(),
-        buttons,
+        pressed,
     ))
 }
 
