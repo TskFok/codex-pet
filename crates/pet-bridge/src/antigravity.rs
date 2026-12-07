@@ -7,7 +7,7 @@ use std::{
     env,
     ffi::OsStr,
     fs::{self, File},
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -18,6 +18,7 @@ const MAX_MESSAGE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_MESSAGE_PREFIX_BYTES: usize = 16 * 1024;
 const MAX_TRANSCRIPT_LINES: usize = 8;
 const MAX_TRANSCRIPT_READ_BYTES: u64 = 512 * 1024;
+const MAX_ANCHOR_SCAN_BYTES: u64 = 4 * 1024 * 1024;
 const ANTIGRAVITY_PRODUCTS: [&str; 3] = ["antigravity", "antigravity-cli", "antigravity-ide"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,29 +74,43 @@ pub fn normalize_antigravity(
         return Err("Antigravity 来源身份无效".into());
     }
     let session_id = hook_session_id(input)?;
-    let (turn_id, kind) = match event {
-        HookEvent::SessionStart => (None, EventKind::TurnStarted),
-        HookEvent::PreInvocation => {
-            if let Some(invocation) = optional_u64(input, "invocationNum")?
-                && invocation > 1
-            {
-                return Ok(Vec::new());
-            }
-            (None, EventKind::TurnStarted)
-        }
+    if event == HookEvent::PreInvocation
+        && let Some(invocation) = optional_u64(input, "invocationNum")?
+        && invocation > 1
+    {
+        return Ok(Vec::new());
+    }
+    let (system_dirs, transcript_paths) = collect_session_paths(input, session_id);
+    let (is_subagent, parent_session_id) =
+        detect_subagent_with_paths(input, session_id, &system_dirs, &transcript_paths);
+    let turn_anchor = detect_turn_anchor(&transcript_paths);
+    let (turn_id, sequence, kind, summary) = match event {
+        HookEvent::SessionStart | HookEvent::PreInvocation => (
+            turn_anchor.map(|step| format!("step-{step}")),
+            turn_anchor.map(|step| step.saturating_mul(16)),
+            EventKind::TurnStarted,
+            None,
+        ),
         HookEvent::Stop => {
-            let turn_id =
-                optional_u64(input, "executionNum")?.map(|value| format!("execution-{value}"));
-            let outcome = match input.get("terminationReason").and_then(Value::as_str) {
-                Some("NO_TOOL_CALL") => TurnOutcome::Completed,
-                Some("USER_CANCELED") => TurnOutcome::Interrupted,
-                Some("ERROR") => TurnOutcome::Failed,
-                _ => TurnOutcome::Unknown,
+            let execution_num = optional_u64(input, "executionNum")?;
+            let (turn_id, sequence) = match turn_anchor {
+                Some(step) => (
+                    Some(format!("step-{step}")),
+                    Some(
+                        step.saturating_mul(16)
+                            .saturating_add(1)
+                            .saturating_add(execution_num.unwrap_or(0).min(14)),
+                    ),
+                ),
+                None => (
+                    execution_num.map(|value| format!("execution-{value}")),
+                    None,
+                ),
             };
-            (turn_id, EventKind::TurnEnded { outcome })
+            let (outcome, summary) = stop_outcome_and_summary(input);
+            (turn_id, sequence, EventKind::TurnEnded { outcome }, summary)
         }
     };
-    let (is_subagent, parent_session_id) = detect_subagent(input, session_id);
     let envelope = EventEnvelope {
         schema_version: SCHEMA_VERSION,
         event_id: uuid::Uuid::new_v4().to_string(),
@@ -105,19 +120,78 @@ pub fn normalize_antigravity(
         is_subagent,
         turn_id,
         upstream_event_id: None,
-        sequence: None,
+        sequence,
         observation: None,
         question_birth: None,
         direct_question_owner: None,
         occurred_at_ms: now_ms,
         received_at_ms: None,
-        summary: None,
+        summary,
         project: project_from_workspaces(input),
         kind,
     };
     let bytes = serde_json::to_vec(&envelope).map_err(|_| "统一事件序列化失败")?;
     decode_event(&bytes).map_err(|_| "统一事件不符合协议限制")?;
     Ok(vec![envelope])
+}
+
+fn stop_outcome_and_summary(input: &Value) -> (TurnOutcome, Option<String>) {
+    let raw_reason = input
+        .get("terminationReason")
+        .and_then(Value::as_str)
+        .map(|value| {
+            let trimmed = value.trim().to_ascii_uppercase();
+            trimmed
+                .strip_prefix("EXECUTOR_TERMINATION_REASON_")
+                .unwrap_or(&trimmed)
+                .to_owned()
+        });
+    let error_text = input
+        .get("error")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let is_quota = raw_reason
+        .as_deref()
+        .is_some_and(is_quota_termination_reason)
+        || error_text.is_some_and(is_quota_error_text);
+    let outcome = match raw_reason.as_deref() {
+        Some("NO_TOOL_CALL" | "MODEL_STOP") => TurnOutcome::Completed,
+        Some("USER_CANCELED") => TurnOutcome::Interrupted,
+        Some(
+            "ERROR"
+            | "MAX_TOKEN_BUDGET_EXCEEDED"
+            | "QUOTA_EXCEEDED"
+            | "RESOURCE_EXHAUSTED"
+            | "RATE_LIMIT_EXCEEDED",
+        ) => TurnOutcome::Failed,
+        _ if error_text.is_some() => TurnOutcome::Failed,
+        _ => TurnOutcome::Unknown,
+    };
+    // 绝不落盘宿主原始错误文本，仅在命中额度上限特征时输出静态安全提示。
+    let summary = is_quota.then(|| "额度已达上限".to_owned());
+    (outcome, summary)
+}
+
+fn is_quota_termination_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "MAX_TOKEN_BUDGET_EXCEEDED" | "QUOTA_EXCEEDED" | "RESOURCE_EXHAUSTED" | "RATE_LIMIT_EXCEEDED"
+    )
+}
+
+fn is_quota_error_text(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("resource_exhausted")
+        || lower.contains("quota_exhausted")
+        || lower.contains("quota_exceeded")
+        || lower.contains("individual quota")
+        || lower.contains("quota reached")
+        || lower.contains("quota exceeded")
+        || lower.contains("quota exhausted")
+        || lower.contains("rate_limit_exceeded")
+        || lower.contains("usage limit")
+        || lower.contains("usage_limit")
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -127,26 +201,7 @@ enum TranscriptCheck {
     Unknown,
 }
 
-/// Antigravity 当前公共 Hook stdin 仅携带通用元数据，不含 `isSubagent` / `parentConversationId`。
-/// 因此按以下优先级识别子代理（绝不把任何提示词、transcript 或本机路径写入事件）：
-/// 1. 显式载荷字段（`isSubagent` / `parentConversationId` 等，兼容未来宿主）；
-/// 2. 会话 `.system_generated/messages/`（含 `undelivered/`）中由父会话 `invoke_subagent` 派发的消息元数据；
-/// 3. 会话 `transcriptPath` 首段在 `USER_INPUT` / `PLANNER_RESPONSE` 之前出现的父会话 `[Message]` 系统消息。
-fn detect_subagent(input: &Value, session_id: &str) -> (bool, Option<String>) {
-    let explicit_parent = input
-        .get("parentConversationId")
-        .or_else(|| input.get("parent_conversation_id"))
-        .and_then(Value::as_str)
-        .and_then(|value| sanitize_parent_id(value, session_id));
-    let explicit_flag = input
-        .get("isSubagent")
-        .or_else(|| input.get("is_subagent"))
-        .and_then(Value::as_bool)
-        == Some(true);
-    if explicit_flag || explicit_parent.is_some() {
-        return (true, explicit_parent);
-    }
-
+fn collect_session_paths(input: &Value, session_id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut system_dirs = Vec::new();
     let mut transcript_paths = Vec::new();
 
@@ -180,6 +235,100 @@ fn detect_subagent(input: &Value, session_id: &str) -> (bool, Option<String>) {
     }
 
     for system_dir in &system_dirs {
+        let logs = system_dir.join("logs");
+        push_unique(&mut transcript_paths, logs.join("transcript.jsonl"));
+        push_unique(&mut transcript_paths, logs.join("transcript_full.jsonl"));
+    }
+
+    (system_dirs, transcript_paths)
+}
+
+/// Antigravity 真实运行时 `Stop` 的 `executionNum` 在每个用户回合都会重置为 `0`，
+/// 而 `PreInvocation` 不携带 `executionNum`。若会话 `transcript.jsonl` 在磁盘可读，
+/// 取最近一次回合发起步（`USER_INPUT` / `SYSTEM_MESSAGE`）的 `step_index` 作为共享回合锚点，
+/// 使同回合的 `PreInvocation` 与 `Stop` 精确配对，并支持多回合及额度失败后的干净退出。
+fn detect_turn_anchor(transcript_paths: &[PathBuf]) -> Option<u64> {
+    for path in transcript_paths {
+        if let Some(step_index) = latest_turn_anchor(path) {
+            return Some(step_index);
+        }
+    }
+    None
+}
+
+fn latest_turn_anchor(path: &Path) -> Option<u64> {
+    let len = is_regular_file(path)?;
+    if len == 0 {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let start = len.saturating_sub(MAX_ANCHOR_SCAN_BYTES);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start)).ok()?;
+    }
+    let mut bytes = Vec::with_capacity((len - start).min(64 * 1024) as usize);
+    file.take(MAX_ANCHOR_SCAN_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let slice = if start > 0 {
+        let newline = bytes.iter().position(|&b| b == b'\n')?;
+        &bytes[newline + 1..]
+    } else {
+        &bytes[..]
+    };
+    let text = String::from_utf8_lossy(slice);
+    for line in text.rsplit('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !trimmed.contains("\"USER_INPUT\"")
+            && !trimmed.contains("\"USER_EXPLICIT\"")
+            && !trimmed.contains("\"SYSTEM_MESSAGE\"")
+        {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let source = value.get("source").and_then(Value::as_str);
+        let step_type = value.get("type").and_then(Value::as_str);
+        let is_turn_start = source == Some("USER_EXPLICIT")
+            || step_type == Some("USER_INPUT")
+            || (source == Some("SYSTEM") && step_type == Some("SYSTEM_MESSAGE"));
+        if is_turn_start && let Some(step_index) = value.get("step_index").and_then(Value::as_u64) {
+            return Some(step_index);
+        }
+    }
+    None
+}
+
+/// Antigravity 当前公共 Hook stdin 仅携带通用元数据，不含 `isSubagent` / `parentConversationId`。
+/// 因此按以下优先级识别子代理（绝不把任何提示词、transcript 或本机路径写入事件）：
+/// 1. 显式载荷字段（`isSubagent` / `parentConversationId` 等，兼容未来宿主）；
+/// 2. 会话 `.system_generated/messages/`（含 `undelivered/`）中由父会话 `invoke_subagent` 派发的消息元数据；
+/// 3. 会话 `transcriptPath` 首段在 `USER_INPUT` / `PLANNER_RESPONSE` 之前出现的父会话 `[Message]` 系统消息。
+fn detect_subagent_with_paths(
+    input: &Value,
+    session_id: &str,
+    system_dirs: &[PathBuf],
+    transcript_paths: &[PathBuf],
+) -> (bool, Option<String>) {
+    let explicit_parent = input
+        .get("parentConversationId")
+        .or_else(|| input.get("parent_conversation_id"))
+        .and_then(Value::as_str)
+        .and_then(|value| sanitize_parent_id(value, session_id));
+    let explicit_flag = input
+        .get("isSubagent")
+        .or_else(|| input.get("is_subagent"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if explicit_flag || explicit_parent.is_some() {
+        return (true, explicit_parent);
+    }
+
+    for system_dir in system_dirs {
         if let Some(parent) = inspect_messages_dir(&system_dir.join("messages"), session_id)
             .or_else(|| {
                 inspect_messages_dir(&system_dir.join("messages").join("undelivered"), session_id)
@@ -187,12 +336,9 @@ fn detect_subagent(input: &Value, session_id: &str) -> (bool, Option<String>) {
         {
             return (true, parent);
         }
-        let logs = system_dir.join("logs");
-        push_unique(&mut transcript_paths, logs.join("transcript.jsonl"));
-        push_unique(&mut transcript_paths, logs.join("transcript_full.jsonl"));
     }
 
-    for transcript_path in &transcript_paths {
+    for transcript_path in transcript_paths {
         match inspect_transcript(transcript_path, session_id) {
             TranscriptCheck::Subagent(parent) => return (true, parent),
             TranscriptCheck::Root => return (false, None),

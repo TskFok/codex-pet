@@ -57,11 +57,19 @@ pub fn normalize_codex(
         "Stop" | "SubagentStop" => EventKind::TurnEnded {
             outcome: TurnOutcome::Unknown,
         },
+        "StopFailure" => EventKind::TurnEnded {
+            outcome: TurnOutcome::Failed,
+        },
         "Interrupt" => EventKind::TurnEnded {
             outcome: TurnOutcome::Interrupted,
         },
         // 当前适配器不支持 Codex 精确审批/提问等待及解除，不从工具事件猜测。
         _ => return Ok(Vec::new()),
+    };
+    let summary = if name == "StopFailure" && is_quota_failure(input) {
+        Some("额度已达上限".into())
+    } else {
+        None
     };
     let event = EventEnvelope {
         schema_version: SCHEMA_VERSION,
@@ -79,13 +87,35 @@ pub fn normalize_codex(
         direct_question_owner: None,
         occurred_at_ms: now_ms,
         received_at_ms: None,
-        summary: None,
+        summary,
         project: None,
         kind,
     };
     let bytes = serde_json::to_vec(&event).map_err(|_| "统一事件序列化失败")?;
     decode_event(&bytes).map_err(|_| "统一事件不符合协议限制")?;
     Ok(vec![event])
+}
+
+fn is_quota_failure(input: &Value) -> bool {
+    let candidates = [
+        input.get("codex_error_info").and_then(Value::as_str),
+        input.get("error_type").and_then(Value::as_str),
+        input.get("error").and_then(Value::as_str),
+        input
+            .pointer("/error/codex_error_info")
+            .and_then(Value::as_str),
+        input.pointer("/error/type").and_then(Value::as_str),
+        input.pointer("/error/message").and_then(Value::as_str),
+    ];
+    candidates.into_iter().flatten().any(|raw| {
+        let lower = raw.to_ascii_lowercase();
+        lower.contains("usage_limit")
+            || lower.contains("usage limit")
+            || lower.contains("rate_limit")
+            || lower.contains("quota_exceeded")
+            || lower.contains("quota reached")
+            || lower.contains("resource_exhausted")
+    })
 }
 
 fn required<'a>(input: &'a Value, field: &str) -> Result<&'a str, AdapterError> {

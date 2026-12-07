@@ -45,9 +45,11 @@ export function presentation(
   const priority = (s: SessionProjection) => {
     if (s.status === 'needs_attention') return 5;
     if (s.status === 'failed') return 4;
+    const end = ends.get(keyId(s.key));
+    if (end?.kind.type === 'turn_ended' && end.kind.outcome === 'failed') return 4;
     if (
       importedEnds.has(keyId(s.key)) ||
-      ends.has(keyId(s.key)) ||
+      end !== undefined ||
       (s.unread && ['ended', 'unknown', 'interrupted'].includes(s.status))
     )
       return 3;
@@ -110,7 +112,14 @@ export function presentation(
   const fallbackState = animationRank === 5 ? state : hasRunning ? 'running' : 'idle';
   let animationKey: string | undefined;
   if (animation && animationRank === 4) {
-    animationKey = JSON.stringify(['failed', keyId(animation.key), animation.turnId ?? animation.lastEventAtMs]);
+    const animId = keyId(animation.key);
+    const animEnd = ends.get(animId);
+    animationKey =
+      animation.status === 'failed'
+        ? JSON.stringify(['failed', animId, animation.turnId ?? animation.lastEventAtMs])
+        : animEnd
+          ? JSON.stringify(['failed-notification', animId, animEnd.id])
+          : JSON.stringify(['failed', animId, animation.turnId ?? animation.lastEventAtMs]);
   } else if (animation && animationRank === 3) {
     const animId = keyId(animation.key);
     const animEnd = ends.get(animId);
