@@ -4,8 +4,8 @@ import { PetRenderer } from './renderer';
 
 const manifest: PetManifest = {
   version: 2,
-  id: 'deepseek-whale-maid-3d',
-  name: 'DeepSeek娘',
+  id: 'test-pet',
+  name: '测试桌宠',
   model: {
     path: 'model.vrm',
     scale: 1,

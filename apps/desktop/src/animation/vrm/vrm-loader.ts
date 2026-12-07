@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import {
+  VRM,
+  VRMLoaderPlugin,
+  VRMSpringBoneColliderShapeCapsule,
+  VRMSpringBoneColliderShapeSphere,
+  VRMUtils,
+} from '@pixiv/three-vrm';
 import {
   createVRMAnimationClip,
   VRMAnimation,
@@ -327,17 +333,34 @@ export async function loadVrmAsset(
 
   const rawHeight = size.y > 0.05 ? size.y : 1.4;
   const unitScale = (1.0 / rawHeight) * manifest.model.scale;
+  // deepseek 的长鲸尾会拉偏包围盒中心，水平旋转与工位坐姿以身体的髋骨为轴。
+  const horizontalCenter = manifest.id === 'deep-3d'
+    ? vrm.humanoid.getRawBoneNode('hips')?.getWorldPosition(new THREE.Vector3()) ?? center
+    : center;
 
   const root = new THREE.Group();
   root.name = `pet-root-${manifest.id}`;
   vrm.scene.scale.setScalar(unitScale);
   vrm.scene.position.set(
-    -center.x * unitScale,
+    -horizontalCenter.x * unitScale,
     -box.min.y * unitScale + manifest.model.yOffset,
-    -center.z * unitScale,
+    -horizontalCenter.z * unitScale,
   );
   root.add(vrm.scene);
   root.updateMatrixWorld(true);
+
+  if (manifest.id === 'deep-3d' && vrm.springBoneManager) {
+    // 此模型按原始尺寸标定。three-vrm 会缩放碰撞体端点，但碰撞半径以世界单位参与求解。
+    for (const { shape } of vrm.springBoneManager.colliders) {
+      if (shape instanceof VRMSpringBoneColliderShapeCapsule || shape instanceof VRMSpringBoneColliderShapeSphere) {
+        shape.radius *= unitScale;
+      }
+    }
+    for (const { settings } of vrm.springBoneManager.joints) {
+      settings.hitRadius *= unitScale;
+    }
+  }
+
   const metrics = measureWorkRigMetrics(vrm, manifest.model.scale);
 
   const clips = await loadClipLibrary(vrm, overrideUrls);

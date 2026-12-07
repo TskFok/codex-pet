@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const validateScript = join(repoRoot, 'scripts/desktop-pet/validate-release.mjs');
 const prepareScript = join(repoRoot, 'scripts/desktop-pet/prepare-resources.mjs');
-const builtinPetIds = ['deepseek-whale-maid-3d', 'chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d'];
+const builtinPetIds = ['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d', 'deep-3d'];
 const sourcePetOutput = join(repoRoot, 'pet-output');
 
 function makeMachOHeader(arch) {
@@ -52,7 +52,10 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
     await cp(join(sourcePetOutput, id, 'package'), join(petOutput, id, 'package'), { recursive: true });
   }
   const sourcePetOutputChecksums = await sourcePetChecksums(petOutput);
-  const defaultPackage = join(petOutput, 'deepseek-whale-maid-3d/package');
+  if (opts.rehashMutatedSource) {
+    sourcePetOutputChecksums[opts.mutateSourcePetOutput] = sha256('mutated');
+  }
+  const defaultPackage = join(petOutput, 'chatgpt-dragon-3d/package');
   const petJsonBytes = await readFile(join(defaultPackage, 'pet.json'));
   const modelBytes = await readFile(join(defaultPackage, 'model.vrm'));
 
@@ -109,7 +112,7 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
         sha256: sha256(t.bridgeBytes),
       },
       defaultPet: {
-        id: 'deepseek-whale-maid-3d',
+        id: 'chatgpt-dragon-3d',
         files: {
           'pet.json': sha256(petJsonBytes),
           'model.vrm': sha256(modelBytes),
@@ -133,6 +136,9 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
   } else if (opts.crlfSourcePetJson) {
     const crlfBytes = Buffer.from(petJsonBytes.toString('utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
     await writeFile(join(defaultPackage, 'pet.json'), crlfBytes);
+  }
+  if (opts.omitSourcePetOutput) {
+    await rm(join(petOutput, opts.omitSourcePetOutput));
   }
 
   if (!opts.omitCompatReports) {
@@ -233,13 +239,18 @@ test('validate-release 检查转发器、兼容和 GUI 报告以及内置桌宠�
       ['错架构', { wrongArm64Arch: true }, /架构|arm64/],
       ['缺 Windows 真实 GUI 报告', { windowsGuiPending: true }, /windowsX64|Windows/],
       ['缺兼容版本报告', { omitCompatReports: true }, /兼容/],
-      ['默认桌宠源素材被覆盖', { mutateSourcePetOutput: 'deepseek-whale-maid-3d/package/pet.json' }, /pet-output\/deepseek-whale-maid-3d\/package\/pet\.json.*哈希/],
+      ['默认桌宠源素材被覆盖', { mutateSourcePetOutput: 'chatgpt-dragon-3d/package/pet.json' }, /pet-output\/chatgpt-dragon-3d\/package\/pet\.json.*哈希/],
       ['ChatGPT 娘模型被覆盖', { mutateSourcePetOutput: 'chatgpt-dragon-3d/package/model.vrm' }, /pet-output\/chatgpt-dragon-3d\/package\/model\.vrm.*哈希/],
       ['内置清单缺少 ChatGPT 娘', { omitBuiltinFromManifest: 'chatgpt-dragon-3d' }, /资源清单内置桌宠.*chatgpt-dragon-3d/],
       ['圣诞尼禄模型被覆盖', { mutateSourcePetOutput: 'nero-padoru-3d/package/model.vrm' }, /pet-output\/nero-padoru-3d\/package\/model\.vrm.*哈希/],
       ['内置清单缺少圣诞尼禄', { omitBuiltinFromManifest: 'nero-padoru-3d' }, /资源清单内置桌宠.*nero-padoru-3d/],
       ['暗黑天使模型被覆盖', { mutateSourcePetOutput: 'dark-angel-3d/package/model.vrm' }, /pet-output\/dark-angel-3d\/package\/model\.vrm.*哈希/],
       ['内置清单缺少暗黑天使', { omitBuiltinFromManifest: 'dark-angel-3d' }, /资源清单内置桌宠.*dark-angel-3d/],
+      ['deepseek 清单被覆盖并重算摘要', { mutateSourcePetOutput: 'deep-3d/package/pet.json', rehashMutatedSource: true }, /pet-output\/deep-3d\/package\/pet\.json.*哈希/],
+      ['deepseek 模型被覆盖并重算摘要', { mutateSourcePetOutput: 'deep-3d/package/model.vrm', rehashMutatedSource: true }, /pet-output\/deep-3d\/package\/model\.vrm.*哈希/],
+      ['deepseek 源清单缺失', { omitSourcePetOutput: 'deep-3d/package/pet.json' }, /pet-output 缺少 deep-3d\/package\/pet\.json/],
+      ['deepseek 源模型缺失', { omitSourcePetOutput: 'deep-3d/package/model.vrm' }, /pet-output 缺少 deep-3d\/package\/model\.vrm/],
+      ['内置清单缺少 deepseek', { omitBuiltinFromManifest: 'deep-3d' }, /资源清单内置桌宠.*deep-3d/],
       ['源素材被转换为 CRLF', { crlfSourcePetJson: true }, /CRLF.*\.gitattributes/],
     ];
     for (const [label, opts, pattern] of failureCases) {
@@ -297,8 +308,8 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
 
     const manifest = JSON.parse(await readFile(join(outDir, 'resources/resource-manifest.json'), 'utf8'));
     assert.equal(manifest.target, 'aarch64-apple-darwin');
-    assert.equal(manifest.defaultPet.id, 'deepseek-whale-maid-3d');
-    assert.equal(manifest.defaultPet.files['model.vrm'], sourceBefore['deepseek-whale-maid-3d/package/model.vrm']);
+    assert.equal(manifest.defaultPet.id, 'chatgpt-dragon-3d');
+    assert.equal(manifest.defaultPet.files['model.vrm'], sourceBefore['chatgpt-dragon-3d/package/model.vrm']);
     assert.deepEqual(manifest.builtinPets, builtinPetIds);
     assert.deepEqual(manifest.sourcePetOutputChecksums, sourceBefore);
     assert.equal(manifest.bridge.fileName, 'pet-bridge');
@@ -330,4 +341,8 @@ test('.gitattributes 保护 pet-output 源素材不被 Windows core.autocrlf 转
     const petJsonBytes = await readFile(join(sourcePetOutput, id, 'package/pet.json'));
     assert.equal(petJsonBytes.includes(0x0d), false, `${id} 的 pet.json 必须保持 LF 原字节`);
   }
+  assert.deepEqual(
+    await readFile(join(repoRoot, 'apps/desktop/src/assets/deep-3d.json')),
+    await readFile(join(sourcePetOutput, 'deep-3d/package/pet.json')),
+  );
 });

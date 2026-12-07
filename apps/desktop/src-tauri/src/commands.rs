@@ -650,10 +650,10 @@ mod settings_commit_tests {
                 .map(|pet| (pet.id.as_str(), pet.name.as_str()))
                 .collect::<Vec<_>>(),
             [
-                ("deepseek-whale-maid-3d", "DeepSeek娘"),
                 ("chatgpt-dragon-3d", "ChatGPT娘"),
                 ("nero-padoru-3d", "圣诞尼禄"),
                 ("dark-angel-3d", "暗黑天使"),
+                ("deep-3d", "deepseek"),
             ]
         );
     }
@@ -675,7 +675,7 @@ mod settings_commit_tests {
         };
         assert_eq!(
             Preferences::load(&paths).unwrap().pet_id,
-            "deepseek-whale-maid-3d"
+            "chatgpt-dragon-3d"
         );
         let selected = select("chatgpt-dragon-3d").unwrap();
         assert_eq!(selected.preferences.pet_id, "chatgpt-dragon-3d");
@@ -683,7 +683,16 @@ mod settings_commit_tests {
         assert_eq!(selected.preferences.pet_id, "nero-padoru-3d");
         let selected = select("dark-angel-3d").unwrap();
         assert_eq!(selected.preferences.pet_id, "dark-angel-3d");
+        let selected = select("deep-3d").unwrap();
+        assert_eq!(selected.preferences.pet_id, "deep-3d");
         assert!(!paths.pets.exists());
+        assert!(matches!(
+            select("deepseek-whale-maid-3d"),
+            Err(CommandError {
+                code: "pet_package",
+                ..
+            })
+        ));
         assert!(matches!(
             select("chibi-starter-vrm"),
             Err(CommandError {
@@ -699,7 +708,7 @@ mod settings_commit_tests {
             })
         ));
         assert_eq!(Preferences::load(&paths).unwrap(), selected.preferences);
-        assert_eq!(host.events.borrow().len(), 3);
+        assert_eq!(host.events.borrow().len(), 4);
     }
 
     #[test]

@@ -560,8 +560,8 @@ mod tests {
             Some(MenuAction::SelectPet("yueying-cape-dancer".into()))
         );
         assert_eq!(
-            MenuAction::parse("pet-menu:pet:deepseek-whale-maid"),
-            Some(MenuAction::SelectPet("deepseek-whale-maid".into()))
+            MenuAction::parse("pet-menu:pet:chatgpt-dragon-3d"),
+            Some(MenuAction::SelectPet("chatgpt-dragon-3d".into()))
         );
         for &(code, _, _) in EXPRESSION_PRESETS {
             assert_eq!(

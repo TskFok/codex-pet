@@ -103,6 +103,7 @@ function quatFromWxyz(wxyz: readonly number[]): THREE.Quaternion {
 export class VrmAnimator {
   private readonly mixer: THREE.AnimationMixer;
   private readonly armClearance?: ArmClearance;
+  private readonly clearArmsAfterSprings: boolean;
   private readonly helmetFx?: HelmetFxController;
   private readonly neroWorkRig?: NeroWorkRig;
   private readonly actions = new Map<VrmClipId, THREE.AnimationAction>();
@@ -138,8 +139,9 @@ export class VrmAnimator {
     workScene?: WorkScene3D,
   ) {
     this.mixer = new THREE.AnimationMixer(asset.vrm.scene);
+    this.clearArmsAfterSprings = manifest.id === 'deep-3d';
     if (manifest.armClearance) {
-      this.armClearance = new ArmClearance(asset.vrm, manifest.armClearance);
+      this.armClearance = new ArmClearance(asset.vrm, manifest.armClearance, this.clearArmsAfterSprings);
     }
     if (manifest.helmetFx) {
       this.helmetFx = new HelmetFxController(
@@ -157,7 +159,7 @@ export class VrmAnimator {
       }
     }
 
-    // 编译可选的姿态校正形态键规则（如 DeepSeek娘的 18 组裙摆/长发防穿模校正键）
+    // 编译可选的姿态校正形态键规则
     if (poseCorrectives?.correctives && asset.vrm.humanoid) {
       for (const rule of poseCorrectives.correctives) {
         if (!asset.vrm.expressionManager?.getExpression(rule.expression)) continue;
@@ -521,13 +523,18 @@ export class VrmAnimator {
     this.playClip(command.clipId, forceRestart);
     this.mixer.update(dt);
     this.updateExpressionPose(dt, command);
-    this.armClearance?.update(dt);
+    if (!this.clearArmsAfterSprings) this.armClearance?.update(dt);
     this.updateRootTransform(command);
     this.neroWorkRig?.update(dt, command.clipId);
     this.updateLookAt(dt, command);
     this.updateExpressions(dt, command.expression, command.expressionWeight ?? 1);
     this.updatePoseCorrectives();
     this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0);
+    if (this.clearArmsAfterSprings && this.armClearance) {
+      // 避让本帧已经摆动的裙摆，再把校正后的肩肘姿态同步到渲染骨骼。
+      this.armClearance.update(dt);
+      this.asset.vrm.humanoid.update();
+    }
     // VRM 更新先同步原始骨架及材质表情，再用最终姿态发射并覆盖眼片发光。
     this.helmetFx?.update(dt, command.expression, command.expressionWeight);
   }

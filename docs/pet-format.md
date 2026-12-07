@@ -7,8 +7,8 @@
 ```json
 {
   "version": 2,
-  "id": "deepseek-whale-maid-3d",
-  "name": "DeepSeek娘",
+  "id": "my-vrm-pet",
+  "name": "我的桌宠",
   "model": {
     "path": "model.vrm",
     "scale": 1.0,
@@ -87,4 +87,4 @@
 
 - **一键单文件导入**：`pet_core::pet_package::import_pet_to_library_with_reserved` 同时支持导入完整目录包或单个 `.vrm` 文件；导入单文件时会自动校验 GLB/VRM 头、提取模型元信息名称并生成默认 `pet.json`，原子发布到 `AppPaths::pets/<id>/`。
 - **零 Base64 二进制流加载**：桌面端注册了 Tauri 自定义协议 `pet-asset://`（Windows 为 `http://pet-asset.localhost`），按 `pet_core::pet_package::load_pet_file` 校验安全路径后直接返回 `model/gltf-binary` 原始字节流。
-- **旧配置平滑迁移**：历史 `preferences.json` 中指向已退役内置宠物（`yueying-cape-dancer`、`deepseek-whale-maid`、`chibi-starter-vrm`）的配置会在加载时自动回退至默认 3D 宠物 `deepseek-whale-maid-3d`。
+- **旧配置平滑迁移**：历史 `preferences.json` 中指向已退役内置宠物（`yueying-cape-dancer`、`deepseek-whale-maid`、`deepseek-whale-maid-3d`、`chibi-starter-vrm`）的配置会在加载时自动回退至默认 3D 宠物 `chatgpt-dragon-3d`。

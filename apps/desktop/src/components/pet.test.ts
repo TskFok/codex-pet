@@ -1,7 +1,5 @@
 import { expect, it, vi } from 'vitest';
 import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS } from '../assets/animations';
-import whaleMaidCorrectives from '../assets/deepseek-whale-maid-3d-correctives.json';
-import whaleMaidManifest from '../assets/deepseek-whale-maid-3d.json';
 import {
   bindPetInput,
   PET_STAGE_HEIGHT,
@@ -13,26 +11,7 @@ import {
   type PlaybackSignal,
 } from './pet';
 
-it('内置 DeepSeek 娘 3D VRM 1.0 清单、18 组姿态校正键与 22 组共享动作库完整', () => {
-  expect(whaleMaidManifest).toMatchObject({
-    version: 2,
-    id: 'deepseek-whale-maid-3d',
-    name: 'DeepSeek娘',
-    model: { path: 'model.vrm', cameraFov: 26 },
-    expressionMap: {
-      happy: 'happy',
-      excited: 'excited',
-      confused: 'mouthClosed',
-      angry: 'angry',
-      shy: 'relaxed',
-      sleepy: 'sleepy',
-      surprised: 'surprised',
-      dizzy: 'sad',
-      smug: 'smug',
-      wink: 'wink',
-    },
-  });
-  expect(whaleMaidCorrectives.correctives).toHaveLength(18);
+it('内置共享动作库包含各类桌宠动作', () => {
   expect(VRM_CLIP_IDS.length).toBeGreaterThanOrEqual(30);
   for (const required of [
     'idle', 'running-right', 'running-left', 'waving', 'jumping', 'failed', 'waiting', 'review',

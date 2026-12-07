@@ -131,6 +131,7 @@ export class WorkScene3D {
   private readonly stoolStem: THREE.Mesh;
   private readonly stoolFootRing: THREE.Mesh;
   private readonly stoolRingMat: THREE.MeshBasicMaterial;
+  private stoolOnlyWhileSeated = false;
 
   private readonly holoScreenGroup = new THREE.Group();
   private readonly thoughtCardGroup = new THREE.Group();
@@ -498,11 +499,14 @@ export class WorkScene3D {
     const supportUnderSkirt = lowerGarmentDrop >= 0.12
       && !options?.hasPoseCorrectives
       && localSkirtBottomY <= localSoleY + 0.025;
+    this.stoolOnlyWhileSeated = options?.petId === 'deep-3d';
+    // deepseek 的短腿会扫到坐垫，坐姿抬高 0.04 并沿用低凳标定。
+    const seatedLift = this.stoolOnlyWhileSeated ? 0.04 : 0;
     // 宽躯干已垂到估算脚底以下，抬高坐姿，让整套凳体留在下方，并为俯身和摆尾留间隙。
     const seatOffsetY = supportUnderTorso
       ? Math.max(baseSeatOffsetY, LOW_STOOL_TOP_Y + LOWER_TORSO_CLEARANCE - localTorsoBottomY)
       : supportUnderSkirt
-        ? clamp(0.188 - localSkirtBottomY, baseSeatOffsetY, 0.205)
+        ? clamp(0.188 + seatedLift - localSkirtBottomY, baseSeatOffsetY, 0.205 + seatedLift)
         : baseSeatOffsetY;
 
     const seatX = 0.14;
@@ -516,7 +520,7 @@ export class WorkScene3D {
     const seatedHeadY = metrics.headY + deltaY;
 
     // 长裙的坐垫沿裙底标定，并为弹簧骨和工作动作的下沉留出间隙。
-    const stoolTopY = supportUnderTorso
+    const stoolTopY = supportUnderTorso || this.stoolOnlyWhileSeated
       ? LOW_STOOL_TOP_Y
       : supportUnderSkirt
         ? clamp(localSkirtBottomY + seatOffsetY - 0.018, 0.14, 0.46)
@@ -809,6 +813,8 @@ export class WorkScene3D {
     }
 
     const e = frame.entrance;
+    // 起身和落座时双脚经过凳体所在区域，等进入完整坐姿再展开高脚凳。
+    this.stoolGroup.visible = !this.stoolOnlyWhileSeated || e >= 1;
     // 软垫高脚凳随入场平稳显现，全息光屏与键带横向展开，退场时同步折叠收起
     this.stoolGroup.scale.set(0.84 + 0.16 * e, 0.84 + 0.16 * e, 0.84 + 0.16 * e);
     this.stoolRingMat.opacity = 0.28 * e + 0.08 * Math.sin(frame.elapsedMs / 380) * e;

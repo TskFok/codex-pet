@@ -78,6 +78,7 @@ export class ArmClearance {
   private readonly rotatedElbow = new THREE.Vector3();
   private readonly forward = new THREE.Vector3(-1, 0, 0);
   private readonly preferred = new THREE.Vector3();
+  private readonly previousAxis = new THREE.Vector3();
   private readonly collisionPoint = new THREE.Vector3();
   private readonly collisionNormal = new THREE.Vector3();
   private readonly sampleNormal = new THREE.Vector3();
@@ -95,11 +96,24 @@ export class ArmClearance {
   }[] = [];
   private hasSample = false;
 
-  constructor(private readonly vrm: VRM, private readonly config: ArmClearanceConfig) {
+  constructor(
+    private readonly vrm: VRM,
+    private readonly config: ArmClearanceConfig,
+    private readonly includeSkirtMesh = false,
+  ) {
     const { humanoid, springBoneManager } = vrm;
     this.hips = humanoid.getRawBoneNode('hips');
+    const skirtBones: THREE.Object3D[] = [];
+    if (includeSkirtMesh && config.skirtSpring) {
+      const { jointPrefixes } = config.skirtSpring;
+      vrm.scene.traverse((node) => {
+        if (node instanceof THREE.Bone && jointPrefixes.some((prefix) => node.name.startsWith(prefix))) skirtBones.push(node);
+      });
+    }
     if (config.useMeshEnvelope && this.hips) {
-      const envelope = new SkinnedTorsoEnvelope(vrm, this.hips, config.sections[0].y, config.sections[config.sections.length - 1].y);
+      const envelope = new SkinnedTorsoEnvelope(
+        vrm, this.hips, config.sections[0].y, config.sections[config.sections.length - 1].y, skirtBones,
+      );
       if (envelope.anchors.length > 0) this.meshEnvelope = envelope;
     }
     for (const side of ['left', 'right'] as const) {
@@ -141,6 +155,7 @@ export class ArmClearance {
     }
     if (this.meshEnvelope) {
       for (const name of TORSO_BONES) addChain(humanoid.getRawBoneNode(name));
+      for (const bone of skirtBones) addChain(bone);
       for (const { mesh } of this.meshEnvelope.anchors) addChain(mesh);
     }
 
@@ -230,6 +245,14 @@ export class ArmClearance {
         [arm.outward, 1 + front * 0.65],
         [this.forward, 1 + (1 - front) * 0.65],
       ];
+      const preferContinuity = this.includeSkirtMesh && this.hasSample;
+      if (preferContinuity) {
+        // 接触点可能在相邻帧切换，保留上一帧的避让轴参与求解。
+        const { upper, lower } = arm.correction;
+        const rotation = upper.w < 1 - 1e-8 ? upper : lower;
+        this.previousAxis.set(rotation.x, rotation.y, rotation.z).normalize().multiplyScalar(swingSign);
+        axes.push([this.previousAxis, 1]);
+      }
       const elbowAngles = this.meshEnvelope ? [0, 8, 16, 24, 36] : [0, 8, 16];
       if (this.meshEnvelope) {
         // 沿接触面法线把最深的采样点推出，保留俯身和前伸动作的主要方向。
@@ -276,10 +299,14 @@ export class ArmClearance {
               if (this.penetration(arm, this.candidate, false, Number.MIN_VALUE) > 0) lo = mid;
               else hi = mid;
             }
-            const refinedCost = (hi + lower * 1.35) * penalty;
+            this.candidate.upper.setFromAxisAngle(axis, hi * swingSign);
+            let refinedCost = (hi + lower * 1.35) * penalty;
+            if (preferContinuity) {
+              refinedCost += this.candidate.upper.angleTo(arm.correction.upper)
+                + this.candidate.lower.angleTo(arm.correction.lower);
+            }
             if (refinedCost < bestCost) {
               bestCost = refinedCost;
-              this.candidate.upper.setFromAxisAngle(axis, hi * swingSign);
               this.target.copy(this.candidate);
             }
             break;

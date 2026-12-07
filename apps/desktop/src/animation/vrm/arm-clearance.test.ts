@@ -1,9 +1,10 @@
-import { readdir } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import * as THREE from 'three';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
 import { builtinPets, defaultPet } from '../../assets/builtin-pets';
-import type { PetManifest } from '../../types';
+import type { PetExpressionId, PetManifest } from '../../types';
+import { sampleMeshProbe, selectForearmProbes, type MeshProbe } from './arm-clearance-mesh';
 import { VrmAnimator } from './vrm-animator';
 import { loadVrmAsset, type LoadedVrmAsset } from './vrm-loader';
 
@@ -18,6 +19,14 @@ const tolerance = 0.015;
 const dt = 1 / 60;
 const dragonManifest = builtinPets.get('chatgpt-dragon-3d')!.manifest;
 const neroManifest = builtinPets.get('nero-padoru-3d')!.manifest;
+const deepManifest = builtinPets.get('deep-3d')!.manifest;
+const deepBodyMesh = 'Deep_•_Whale_Maid';
+const transitionTargets: VrmClipId[] = [
+  ...VRM_CLIP_IDS.filter((id) => id !== 'idle').flatMap((id) => [id, 'idle'] as const),
+  'sit-enter', 'sit-idle', 'sit-doze', 'sleep-curl', 'sit-exit', 'idle',
+  'work-enter', 'work-typing', 'work-sprint', 'work-think', 'work-confirm', 'work-exit', 'idle',
+  'edge-hide-left', 'edge-peek-left', 'edge-recoil-left', 'edge-caught-left', 'idle',
+];
 
 beforeAll(() => mockVrmAssetFetch(baseline));
 afterAll(() => vi.unstubAllGlobals());
@@ -46,6 +55,7 @@ class SkinnedSurface {
   private readonly boneMatrices: Float32Array;
   private readonly morphs: { index: number; vertices: Uint32Array; deltas: Float32Array }[] = [];
   private readonly faceIndices: Uint32Array;
+  private readonly armProbes: MeshProbe[];
   private readonly ray = new THREE.Ray();
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
@@ -57,15 +67,23 @@ class SkinnedSurface {
 
   constructor(
     asset: LoadedVrmAsset,
-    meshName = 'output_unwrapped',
-    jointPattern = /^Skirt_/,
+    meshName: string,
+    jointPattern: RegExp,
     minSurfaceWeight = 0.15,
+    sampleArmMesh = false,
   ) {
     const mesh = asset.vrm.scene.getObjectByName(meshName);
     const hips = asset.vrm.humanoid.getRawBoneNode('hips');
     if (!(mesh instanceof THREE.SkinnedMesh) || !hips) throw new Error('缺少蒙皮网格或髋骨');
     this.mesh = mesh;
     this.hips = hips;
+    const { humanoid } = asset.vrm;
+    this.armProbes = sampleArmMesh ? sides.flatMap((side) => selectForearmProbes(
+      asset.vrm,
+      humanoid.getRawBoneNode(`${side}LowerArm`)!,
+      humanoid.getRawBoneNode(`${side}Hand`)!,
+    )) : [];
+    if (sampleArmMesh) expect(this.armProbes.length).toBeGreaterThan(0);
 
     const indices = mesh.geometry.getIndex()!;
     const positionAttr = mesh.geometry.getAttribute('position');
@@ -272,6 +290,16 @@ class SkinnedSurface {
     return arms;
   }
 
+  *sampleArmPoints(asset: LoadedVrmAsset) {
+    for (const [index, arm] of this.sample(asset).entries()) {
+      for (const [name, point] of Object.entries(arm)) yield [`${sides[index]} ${name}`, point] as const;
+    }
+    for (const probe of this.armProbes) {
+      sampleMeshProbe(probe, this.inverse);
+      yield [`蒙皮顶点 ${probe.index}`, probe.point] as const;
+    }
+  }
+
   penetration(point: THREE.Vector3): number {
     if (!Number.isFinite(point.lengthSq())) throw new Error('手臂采样点坐标无效');
     const py = point.y;
@@ -328,8 +356,15 @@ class SkinnedSurface {
 function createAnimator(asset: LoadedVrmAsset, manifest: PetManifest) {
   const scene = new THREE.Scene();
   scene.add(asset.root);
-  const correctives = manifest.id === defaultPet.manifest.id ? defaultPet.poseCorrectives : undefined;
-  return { scene, animator: new VrmAnimator(asset, manifest, scene, correctives) };
+  return { scene, animator: new VrmAnimator(asset, manifest, scene) };
+}
+
+function resetPose(asset: LoadedVrmAsset): void {
+  // 重建 Animator 前同步回绑定姿态，包络和手臂探针才能按原始网格选点。
+  asset.vrm.humanoid.resetNormalizedPose();
+  asset.vrm.humanoid.update();
+  asset.root.updateMatrixWorld(true);
+  asset.vrm.springBoneManager?.reset();
 }
 
 function expectSharedClipsClearArms(
@@ -340,15 +375,16 @@ function expectSharedClipsClearArms(
 ): void {
   for (const clipId of VRM_CLIP_IDS) {
     const duration = asset.clips.get(clipId)!.duration;
-    asset.vrm.springBoneManager?.reset();
+    resetPose(asset);
     const { scene, animator } = createAnimator(asset, manifest);
     try {
       for (let frame = 0; frame <= Math.ceil(duration / dt); frame++) {
         animator.update(frame === 0 ? 0 : dt, { clipId, expression: 'happy' });
         if (frame % frameStride !== 0) continue;
-        for (const arm of surface.sample(asset)) {
-          for (const [name, point] of Object.entries(arm)) {
-            expect(surface.penetration(point), `${clipId} 帧 ${frame} ${name}`).toBeLessThanOrEqual(depthTolerance);
+        for (const [name, point] of surface.sampleArmPoints(asset)) {
+          const depth = surface.penetration(point);
+          if (depth > depthTolerance) {
+            expect(depth, `${clipId} 帧 ${frame} ${name} (${point.toArray().join(', ')})`).toBeLessThanOrEqual(depthTolerance);
           }
         }
       }
@@ -372,8 +408,8 @@ function trackArms(asset: LoadedVrmAsset) {
 }
 
 it.each([
-  { manifest: defaultPet.manifest, expectedJoints: 24 },
   { manifest: dragonManifest, expectedJoints: 18 },
+  { manifest: deepManifest, expectedJoints: 16 },
 ])('$manifest.name 仅柔化配置匹配的侧裙弹簧骨，并在销毁时恢复设置', async ({ manifest, expectedJoints }) => {
   const asset = await loadPet(manifest);
   const settings = Array.from(asset.vrm.springBoneManager!.joints, (joint) => ({
@@ -446,6 +482,152 @@ it('加载真实 ChatGPT 娘 VRM，播放共享动作并避让裙摆', async () 
   }
 }, 90_000);
 
+it('真实 deepseek VRM 的十种表情、自动眨眼和四向视线驱动实际形态键', async () => {
+  const bytes = await readFile(new URL('../../../../../pet-output/deep-3d/package/model.vrm', import.meta.url));
+  const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  expect(gltf.extensionsUsed).toContain('VRMC_vrm');
+  expect(gltf.extensions.VRMC_vrm.specVersion).toBe('1.0');
+  const manifest = deepManifest;
+  const asset = await loadPet(manifest);
+  const { scene, animator } = createAnimator(asset, manifest);
+  try {
+    expect(asset.vrm.meta.metaVersion).toBe('1');
+    const hips = asset.vrm.humanoid.getRawBoneNode('hips')!.getWorldPosition(new THREE.Vector3());
+    expect(hips.x).toBeCloseTo(0, 6);
+    expect(hips.z).toBeCloseTo(0, 6);
+    const bounds = new THREE.Box3().setFromObject(asset.root);
+    expect(bounds.min.y).toBeCloseTo(manifest.model.yOffset);
+    expect(bounds.max.y).toBeCloseTo(manifest.model.yOffset + manifest.model.scale);
+    const body = asset.vrm.scene.getObjectByName(deepBodyMesh) as THREE.SkinnedMesh;
+    const overlay = asset.vrm.scene.getObjectByName('FacialExpressionsOverlay') as THREE.SkinnedMesh;
+    expect(body).toBeInstanceOf(THREE.SkinnedMesh);
+    expect(overlay).toBeInstanceOf(THREE.SkinnedMesh);
+    const manager = asset.vrm.expressionManager!;
+    const expressions = Object.entries(manifest.expressionMap!) as [PetExpressionId, string][];
+    expect(expressions).toHaveLength(10);
+    for (const [expression, target] of expressions) {
+      expect(manager.getExpression(target)?.isBinary, target).toBe(true);
+      animator.update(dt, { clipId: 'idle', expression });
+      expect(manager.getValue(target)).toBe(1);
+      expect(overlay.morphTargetInfluences).toContain(1);
+      animator.update(dt, { clipId: 'idle' });
+      expect(manager.getValue(target)).toBe(0);
+      expect(overlay.morphTargetInfluences).not.toContain(1);
+    }
+
+    expect(manager.getExpression('blink')?.isBinary).toBe(true);
+    const blink = overlay.morphTargetDictionary!['Art.blink.R'];
+    let blinkPeak = 0;
+    for (let frame = 0; frame < 180; frame++) {
+      animator.update(dt, { clipId: 'idle' });
+      blinkPeak = Math.max(blinkPeak, overlay.morphTargetInfluences![blink]);
+    }
+    expect(blinkPeak).toBe(1);
+
+    for (const [lookX, lookY, target] of [
+      [1, 0, 'lookLeft'], [-1, 0, 'lookRight'], [0, -1, 'lookUp'], [0, 1, 'lookDown'],
+    ] as const) {
+      for (let frame = 0; frame < 40; frame++) {
+        animator.update(dt, { clipId: 'idle', lookActive: true, lookX, lookY });
+      }
+      expect(manager.getValue(target), target).toBeGreaterThan(0.1);
+      expect(body.morphTargetInfluences![body.morphTargetDictionary![`Face.${target}`]]).toBeGreaterThan(0.1);
+    }
+  } finally {
+    animator.dispose(scene);
+    asset.dispose();
+  }
+}, 30_000);
+
+it.each([30, 60])('真实 deepseek 以 %i FPS 待机时双手连续移动并避开裙摆', async (fps) => {
+  const asset = await loadPet(deepManifest);
+  const { scene, animator } = createAnimator(asset, deepManifest);
+  try {
+    const surface = new SkinnedSurface(asset, deepBodyMesh, /^skirt_/, 0.15, true);
+    const hands = sides.map((side) => asset.vrm.humanoid.getRawBoneNode(`${side}Hand`)!);
+    animator.update(0, { clipId: 'idle' });
+    const previous = hands.map((hand) => hand.getWorldQuaternion(new THREE.Quaternion()));
+    const current = new THREE.Quaternion();
+    const frames = Math.ceil(asset.clips.get('idle')!.duration * fps * 2);
+
+    for (let frame = 1; frame <= frames; frame++) {
+      animator.update(1 / fps, { clipId: 'idle' });
+      for (const [name, point] of surface.sampleArmPoints(asset)) {
+        expect(surface.penetration(point), `帧 ${frame} ${name}`).toBe(0);
+      }
+      hands.forEach((hand, index) => {
+        hand.getWorldQuaternion(current);
+        const step = THREE.MathUtils.radToDeg(current.angleTo(previous[index]));
+        expect(step, `帧 ${frame} ${sides[index]} 手腕`).toBeLessThan(60 / fps);
+        previous[index].copy(current);
+      });
+    }
+  } finally {
+    animator.dispose(scene);
+    asset.dispose();
+  }
+}, 30_000);
+
+it('真实 deepseek 从右边缘缩回切到待机时左手不会突然大幅转动', async () => {
+  const asset = await loadPet(deepManifest);
+  const { scene, animator } = createAnimator(asset, deepManifest);
+  try {
+    const hand = asset.vrm.humanoid.getRawBoneNode('leftHand')!;
+    const clipId = 'edge-recoil-right';
+    const frames = Math.ceil(asset.clips.get(clipId)!.duration / dt);
+    for (let frame = 0; frame < frames; frame++) animator.update(dt, { clipId });
+
+    const previous = hand.getWorldQuaternion(new THREE.Quaternion());
+    const current = new THREE.Quaternion();
+    for (let frame = 0; frame <= Math.ceil(SHARED_VRMA_CLIPS.idle.fadeSec / dt); frame++) {
+      animator.update(dt, { clipId: 'idle' });
+      hand.getWorldQuaternion(current);
+      const step = THREE.MathUtils.radToDeg(current.angleTo(previous));
+      expect(step, `交叉淡化第 ${frame + 1} 帧`).toBeLessThan(16);
+      previous.copy(current);
+    }
+  } finally {
+    animator.dispose(scene);
+    asset.dispose();
+  }
+});
+
+it('真实 deepseek 的 30 个共享动作和交叉淡化逐帧避开裙摆', async () => {
+  const manifest = deepManifest;
+  const asset = await loadPet(manifest);
+  try {
+    expect(asset.clips.size).toBe(30);
+    for (const clipId of VRM_CLIP_IDS) {
+      expect(asset.clips.get(clipId)!.duration * 1000).toBeCloseTo(SHARED_VRMA_CLIPS[clipId].durationMs, 2);
+    }
+    const surface = new SkinnedSurface(asset, deepBodyMesh, /^skirt_/, 0.15, true);
+    expectSharedClipsClearArms(asset, manifest, surface, { frameStride: 1, depthTolerance: 0 });
+
+    resetPose(asset);
+    const { scene, animator } = createAnimator(asset, manifest);
+    try {
+      animator.update(0, { clipId: 'idle' });
+      const targets = [...transitionTargets, 'edge-hide-right', 'edge-peek-right', 'edge-recoil-right', 'edge-caught-right', 'idle'] as const;
+      for (const target of targets) {
+        const transition = `${animator.activeClip} → ${target}`;
+        const steps = Math.ceil(SHARED_VRMA_CLIPS[target].fadeSec / dt) + 2;
+        for (let frame = 0; frame <= steps; frame++) {
+          animator.update(frame === 0 ? 0 : dt, { clipId: target });
+          for (const [name, point] of surface.sampleArmPoints(asset)) {
+            expect(surface.penetration(point), `${transition} 帧 ${frame} ${name}`).toBe(0);
+          }
+        }
+        const middle = Math.floor(asset.clips.get(target)!.duration * 0.5 / dt);
+        for (let frame = steps; frame < middle; frame++) animator.update(dt, { clipId: target });
+      }
+    } finally {
+      animator.dispose(scene);
+    }
+  } finally {
+    asset.dispose();
+  }
+}, 150_000);
+
 it('加载真实圣诞尼禄 VRM，校验表情叠层、眨眼与全部共享动作绑定', async () => {
   const asset = await loadPet(neroManifest);
   try {
@@ -485,14 +667,14 @@ it('加载真实圣诞尼禄 VRM，校验表情叠层、眨眼与全部共享动
   }
 }, 90_000);
 
-it('真实 DeepSeek 娘的 30 个动作在首帧、多个相位及交叉淡化时均避开裙摆', async () => {
+it('真实 ChatGPT 娘的 30 个动作在首帧、多个相位及交叉淡化时均避开裙摆', async () => {
   const files = (await readdir(animations)).filter((name) => name.endsWith('.vrma'));
   expect(files.sort()).toEqual(VRM_CLIP_IDS.map((id) => `${id}.vrma`).sort());
   expect(files).toHaveLength(30);
   if (baseline) expect((await readdir(baseline)).filter((name) => name.endsWith('.vrma')).sort()).toEqual(files);
   const manifest = baseline ? { ...defaultPet.manifest, armClearance: undefined } : defaultPet.manifest;
   const asset = await loadPet(manifest, Boolean(baseline));
-  const surface = new SkinnedSurface(asset);
+  const surface = new SkinnedSurface(asset, 'ChatGPT_Character', /^skirt_/);
   const results: { clip: VrmClipId; depth: number; phase: string }[] = [];
   const transitions: { clip: VrmClipId; depth: number; phase: string }[] = [];
   const halfPoses = new Map<VrmClipId, number[][]>();
@@ -529,17 +711,7 @@ it('真实 DeepSeek 娘的 30 个动作在首帧、多个相位及交叉淡化�
               if (depth > result.depth) Object.assign(result, { depth, phase: `${phase} ${sides[i]} ${point}` });
             }
           }
-          if (!baseline) {
-            if (['work-typing', 'work-sprint', 'work-think', 'waiting', 'review', 'sleep-curl'].includes(clipId)) {
-              for (const { wrist } of arms) expect(wrist.z, `${clipId} @ ${phase}`).toBeGreaterThan(0.12);
-            }
-            if (clipId === 'idle') {
-              expect(arms[0].wrist.x).toBeGreaterThan(0.24);
-              expect(arms[1].wrist.x).toBeLessThan(-0.24);
-              expect(Math.abs(arms[0].wrist.x + arms[1].wrist.x)).toBeLessThan(0.04);
-              for (const { elbow, wrist } of arms) expect(wrist.y - elbow.y).toBeLessThan(-0.05);
-            }
-          }
+
         }
       } finally {
         animator.dispose(scene);
@@ -551,13 +723,7 @@ it('真实 DeepSeek 娘的 30 个动作在首帧、多个相位及交叉淡化�
     try {
       animator.update(0, { clipId: 'idle' });
       const track = trackArms(asset);
-      const targets: VrmClipId[] = [
-        ...VRM_CLIP_IDS.filter((id) => id !== 'idle').flatMap((id) => [id, 'idle'] as const),
-        'sit-enter', 'sit-idle', 'sit-doze', 'sleep-curl', 'sit-exit', 'idle',
-        'work-enter', 'work-typing', 'work-sprint', 'work-think', 'work-confirm', 'work-exit', 'idle',
-        'edge-hide-left', 'edge-peek-left', 'edge-recoil-left', 'edge-caught-left', 'idle',
-      ];
-      for (const target of targets) {
+      for (const target of transitionTargets) {
         const from = animator.activeClip;
         const result = { clip: target, depth: 0, phase: `${from} → ${target}` };
         transitions.push(result);

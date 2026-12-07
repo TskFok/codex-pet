@@ -39,8 +39,8 @@ it('按本地小时准确划分时段，并根据句长缩放气泡停留时间'
 it('支持内置宠物专属人设、时段碎碎念与防重复历史', () => {
   const personaDraws = [0.05, 0];
   const personaController = new IdleMurmurController(() => personaDraws.shift() ?? 0.5);
-  const whaleLine = personaController.pickLine('daydream', 'deepseek-whale-maid', new Date(2026, 5, 1, 10, 0));
-  expect(PET_PERSONA_MURMURS['deepseek-whale-maid']).toContain(whaleLine);
+  const dragonLine = personaController.pickLine('daydream', 'chatgpt-dragon-3d', new Date(2026, 5, 1, 10, 0));
+  expect(PET_PERSONA_MURMURS['chatgpt-dragon-3d']).toContain(dragonLine);
 
   const timeDraws = [0.25, 0];
   const timeController = new IdleMurmurController(() => timeDraws.shift() ?? 0.5);
@@ -56,7 +56,7 @@ it('支持内置宠物专属人设、时段碎碎念与防重复历史', () => {
   expect(seen.size).toBe(IDLE_ACTION_MURMURS.stretch.length);
 });
 
-it.each(['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d'])('%s 依次抽取五条专属碎碎念', (id) => {
+it.each(['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d', 'deep-3d'])('%s 依次抽取五条专属碎碎念', (id) => {
   const controller = new IdleMurmurController(() => 0);
   const lines = PET_PERSONA_MURMURS[id];
   expect(lines).toHaveLength(5);
