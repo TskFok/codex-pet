@@ -184,9 +184,8 @@ export class PetRenderer {
   private idleChoreographyEnabled = true;
   private explicitIdleAction = false;
   private lastAutoIdleAction?: IdleActionId;
-  private lastPointerDx = 0;
-  private lastPointerDy = 0;
-  private lastPointerAt = -Infinity;
+  private lastPointer?: PetPointerEvent;
+  private lastPointerMovedAt = -Infinity;
   private dragInertiaX = 0;
   private dragInertiaY = 0;
   private edgeInertiaX = 0;
@@ -514,14 +513,21 @@ export class PetRenderer {
   }
 
   handlePointer(event: PetPointerEvent, zone: PetHitZone | undefined, nowMs = performance.now()): PetSoundCue | undefined {
-    this.lastPointerDx = event.dx;
-    this.lastPointerDy = event.dy;
-    this.lastPointerAt = nowMs;
+    const previous = this.lastPointer;
+    const moved = !previous || event.dx !== previous.dx || event.dy !== previous.dy;
+    this.lastPointer = event;
+    if (moved && !event.pressed) this.lastPointerMovedAt = nowMs;
 
     if (this.edgePeek.side && this.visible && !this.options.staticFrame) {
+      // 原地点击透明区域时，继续沿用已有的悬停状态。
+      if (
+        !event.hoveringPet && !event.hoveringBubble &&
+        (!previous || (!moved && !previous.hoveringPet && !previous.hoveringBubble)) &&
+        event.pressed !== (previous?.pressed ?? false)
+      ) return undefined;
       const side = this.edgePeek.side;
       const reaction = this.edgePeek.handlePointer(event, nowMs);
-      // 吸附侧边时始终记录桌面鼠标位置，让露出的半个脑袋与眼睛持续偷瞄用户的鼠标
+      // 吸附到侧边后，记录鼠标位置以维持探头时的视线跟随。
       this.edgePointer = event;
       this.mouseReaction.handlePointer(event, undefined, nowMs);
       if (reaction.recoiled) {
@@ -758,6 +764,8 @@ export class PetRenderer {
   private resetPointer(): void {
     this.clearMouseReaction();
     this.pendingPointerClick = undefined;
+    this.lastPointer = undefined;
+    this.lastPointerMovedAt = -Infinity;
   }
 
   private applyPendingClick(canvas: HTMLCanvasElement, timestamp: number): void {
@@ -965,10 +973,10 @@ export class PetRenderer {
       if (!drag && this.canReactToMouse()) {
         this.applyPendingClick(mount.canvas, timestamp);
         mouse = this.mouseReaction.sample(timestamp, true);
-        if (mouse.active || timestamp - this.lastPointerAt < 2100) {
+        if (mouse.active || timestamp - this.lastPointerMovedAt < 2100) {
           lookActive = true;
-          lookX = Math.max(-1, Math.min(1, this.lastPointerDx / 280));
-          lookY = Math.max(-1, Math.min(1, this.lastPointerDy / 260));
+          lookX = Math.max(-1, Math.min(1, (this.lastPointer?.dx ?? 0) / 280));
+          lookY = Math.max(-1, Math.min(1, (this.lastPointer?.dy ?? 0) / 260));
         }
       }
     }
