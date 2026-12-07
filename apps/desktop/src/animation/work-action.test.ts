@@ -124,7 +124,7 @@ it('深海全息开放工位随入场/退场弹性显隐，并按不同 VRM 骨�
     // 2 盏点光源 + 5 组 3D 道具（无靠背高脚凳、全息主屏、R1 思维副卡、悬浮全息键带、深海气泡）
     expect(scene3d.group.children.length).toBe(7);
 
-    // 校验 DeepSeek娘 默认 Q 版骨架零遮挡不变式
+    // 校验工位初始标定的零遮挡不变式
     const ds = scene3d.calibration;
     expect(ds.keyboardTopY).toBeLessThanOrEqual(ds.seatedChestY - 0.04);
     expect(ds.stoolTopY).toBeLessThan(ds.seatedHipsY);

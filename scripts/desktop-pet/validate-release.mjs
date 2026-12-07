@@ -13,10 +13,6 @@ import { BUILTIN_PET_IDS, DEFAULT_PET_ID, PET_PACKAGE_FILES } from './builtin-pe
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
 const IMMUTABLE_SOURCE_HASHES = {
-  'deepseek-whale-maid-3d/package/pet.json':
-    '14bfdb78e371c1d58e4b7dea63c0cfc41f04ae0f55443e4ae7ffbe27c6f64951',
-  'deepseek-whale-maid-3d/package/model.vrm':
-    'b914b987b706a118d285753fbbee178eaf4040ea7ccd83d198264621ef946b3a',
   'chatgpt-dragon-3d/package/pet.json':
     'd50136cbfaf22f8568121ce4f988d7d493e57fc756a20394e043d066862453b1',
   'chatgpt-dragon-3d/package/model.vrm':
@@ -29,6 +25,10 @@ const IMMUTABLE_SOURCE_HASHES = {
     'a635ef704cae1928abf825581434ca699ea5149ea294b24be82166d4ac850f6e',
   'dark-angel-3d/package/model.vrm':
     '4d5d60907a59c12e34f1f19d1788ccaa2e9c42e8ccfeafe7d66ddd1e567e43dd',
+  'deep-3d/package/pet.json':
+    'b436f0f5f5b0939437a5ef39b000bf5a65b4e3610a2e095ed4f08d9728b484c7',
+  'deep-3d/package/model.vrm':
+    '5afc7468aa68892234de24cabdec8c88c111238010573c6ab5e4ebfcad53b6d9',
 };
 
 const REQUIRED_WINDOWS_INSTALL_CHECKS = [

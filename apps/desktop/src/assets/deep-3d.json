@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "id": "deep-3d",
+  "name": "deepseek",
+  "model": {
+    "path": "model.vrm",
+    "scale": 1.06,
+    "yOffset": 0,
+    "cameraFov": 26,
+    "cameraDistance": 2.35,
+    "cameraTargetY": 0.45
+  },
+  "armClearance": {
+    "sections": [
+      { "y": -0.31, "radiusX": 0.38, "radiusZ": 0.34 },
+      { "y": -0.25, "radiusX": 0.42, "radiusZ": 0.42 },
+      { "y": -0.2, "radiusX": 0.45, "radiusZ": 0.44 },
+      { "y": -0.15, "radiusX": 0.45, "radiusZ": 0.36 },
+      { "y": -0.1, "radiusX": 0.41, "radiusZ": 0.34 },
+      { "y": -0.05, "radiusX": 0.36, "radiusZ": 0.29 },
+      { "y": 0, "radiusX": 0.3, "radiusZ": 0.32 },
+      { "y": 0.05, "radiusX": 0.25, "radiusZ": 0.29 },
+      { "y": 0.11, "radiusX": 0.24, "radiusZ": 0.15 }
+    ],
+    "margin": 0.025,
+    "smoothingRate": 14,
+    "useMeshEnvelope": true,
+    "skirtSpring": {
+      "jointPrefixes": ["skirt_"],
+      "stiffnessScale": 0.75,
+      "minHitRadius": 0.028
+    }
+  },
+  "expressionMap": {
+    "happy": "happy",
+    "excited": "excited",
+    "confused": "thinking",
+    "angry": "angry",
+    "shy": "relaxed",
+    "sleepy": "sleepy",
+    "surprised": "surprised",
+    "dizzy": "sad",
+    "smug": "smug",
+    "wink": "wink"
+  }
+}

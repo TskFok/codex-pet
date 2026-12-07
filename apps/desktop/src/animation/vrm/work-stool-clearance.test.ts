@@ -2,9 +2,9 @@ import { parseHTML } from 'linkedom';
 import * as THREE from 'three';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { VrmClipId } from '../../assets/animations';
-import { builtinPets, defaultPet } from '../../assets/builtin-pets';
+import { builtinPets } from '../../assets/builtin-pets';
 import type { PetAsset } from '../../types';
-import { WORK_CYCLE_MS, WORK_ENTER_MS, WorkChoreographer, type WorkPhase } from '../work-action';
+import { WORK_CYCLE_MS, WORK_ENTER_MS, WORK_EXIT_MS, WorkChoreographer, type WorkPhase } from '../work-action';
 import { VrmAnimator } from './vrm-animator';
 import { loadVrmAsset } from './vrm-loader';
 import { mockVrmAssetFetch } from './vrm-test-fixture';
@@ -235,12 +235,14 @@ function lowerBodyVertices(root: THREE.Object3D, includeAllVertices: boolean): L
 function stoolSolids(scene: WorkScene3D) {
   const stool = scene.group.getObjectByName('work-stool')!;
   const seat = stool.children.find((child) => child instanceof THREE.Group)!;
+  const base = stool.children.find((child) =>
+    child instanceof THREE.Mesh && child.geometry instanceof THREE.CylinderGeometry && child.geometry.parameters.height !== 1)!;
   const stem = stool.children.find((child) =>
     child instanceof THREE.Mesh && child.geometry instanceof THREE.CylinderGeometry && child.geometry.parameters.height === 1)!;
   const ring = stool.children.find((child) =>
     child instanceof THREE.Mesh && child.geometry instanceof THREE.TorusGeometry)!;
 
-  return [...seat.children, stem, ring].map((mesh) => {
+  return [...seat.children, base, stem, ring].map((mesh) => {
     if (!(mesh instanceof THREE.Mesh)) throw new Error('工位缺少碰撞检测网格');
     const inverse = new THREE.Matrix4();
     const point = new THREE.Vector3();
@@ -250,7 +252,7 @@ function stoolSolids(scene: WorkScene3D) {
       const { height, radiusTop, radiusBottom } = geometry.parameters;
       return {
         mesh, inverse,
-        part: mesh === stem ? 'stem' : 'seat',
+        part: mesh === base ? 'base' : mesh === stem ? 'stem' : 'seat',
         depth(vertex: THREE.Vector3) {
           point.copy(vertex).applyMatrix4(inverse);
           const cap = height / 2 - Math.abs(point.y);
@@ -279,7 +281,7 @@ async function expectWorkStoolClearance(
   { manifest, poseCorrectives }: Pick<PetAsset, 'manifest' | 'poseCorrectives'>,
   fps: number,
   expectedRegions: readonly (typeof regions)[number][],
-  { requireVerticalClearance = false } = {},
+  { requireVerticalClearance = false, includeTransitions = false } = {},
 ) {
   const asset = await loadVrmAsset(manifest, `model:${manifest.id}`);
   const scene = new THREE.Scene();
@@ -295,9 +297,7 @@ async function expectWorkStoolClearance(
     expect(calibration.keyboardTopY).toBeLessThanOrEqual(calibration.seatedChestY - 0.04);
     expect(calibration.screenCenter.x).toBeLessThan(calibration.seatPosition.x - 0.35);
     const solids = stoolSolids(workScene);
-    workScene.group.updateMatrixWorld(true);
-    for (const { inverse, mesh } of solids) inverse.copy(mesh.matrixWorld).invert();
-    const stoolBounds = new THREE.Box3().setFromObject(workScene.group.getObjectByName('work-stool')!);
+    const stool = workScene.group.getObjectByName('work-stool')!;
     const parts = lowerBodyVertices(asset.root, requireVerticalClearance);
     for (const [index, region] of regions.entries()) {
       expect(parts.some(({ masks }) => masks.some((mask) => mask & (1 << index))), region)
@@ -309,21 +309,21 @@ async function expectWorkStoolClearance(
     const point = new THREE.Vector3();
     const penetrations = new Map<string, { count: number; maxDepth: number; at: number; point: number[] }>();
     // 宽躯干标定将整套凳体放在角色下方。逐帧验证整个网格与凳体上下分离，覆盖三角面内部。
-    const verticalBounds = new THREE.Box3(
-      new THREE.Vector3(-Infinity, -Infinity, -Infinity),
-      new THREE.Vector3(Infinity, stoolBounds.max.y, Infinity),
-    );
-    const bounds = requireVerticalClearance ? verticalBounds : stoolBounds;
+    const bounds = new THREE.Box3();
     let verticesAtOrBelowStool = 0;
     const sampledPhases = new Set<VrmClipId>();
     const options = { hasLookDirections: true, availableStates: new Set(['running', 'review']) };
     const dt = 1 / fps;
     animator.update(dt, { clipId: 'idle' });
-    for (let step = 0; step * 1000 / fps < WORK_ENTER_MS + 2 * WORK_CYCLE_MS; step++) {
+    const cycleEnd = WORK_ENTER_MS + 2 * WORK_CYCLE_MS;
+    const end = cycleEnd + (includeTransitions ? WORK_EXIT_MS : 0);
+    for (let step = 0; step * 1000 / fps < end; step++) {
       const ms = step * 1000 / fps;
-      const frame = work.update(ms, options);
+      if (ms >= cycleEnd && !work.isExiting) expect(work.beginExit(cycleEnd)).toBe(true);
+      const frame = ms < cycleEnd ? work.update(ms, options) : work.sampleExit(ms)!;
       const clipId = clips[frame.phase];
       const { x, y, z } = workScene.seatPosition;
+      workScene.update(frame, ms);
       animator.update(dt, {
         clipId,
         position: { x: x * frame.entrance, y: y * frame.entrance, z: z * frame.entrance },
@@ -333,10 +333,18 @@ async function expectWorkStoolClearance(
         expression: frame.expression,
         expressionWeight: frame.expressionWeight,
       });
-      if (frame.entrance < 1) continue;
+      if (!workScene.group.visible || (!includeTransitions && frame.entrance < 1)) continue;
 
       sampledPhases.add(clipId);
-      workScene.update(frame, ms);
+      if (includeTransitions) expect(stool.visible).toBe(frame.entrance >= 1);
+      if (!stool.visible) continue;
+      workScene.group.updateMatrixWorld(true);
+      for (const { inverse, mesh } of solids) inverse.copy(mesh.matrixWorld).invert();
+      bounds.setFromObject(stool);
+      if (requireVerticalClearance) {
+        bounds.min.set(-Infinity, -Infinity, -Infinity);
+        bounds.max.x = bounds.max.z = Infinity;
+      }
       asset.root.updateMatrixWorld(true);
       for (const part of parts) {
         part.forEachInBounds(bounds, point, (vertex, mask) => {
@@ -358,7 +366,8 @@ async function expectWorkStoolClearance(
         });
       }
     }
-    expect([...sampledPhases]).toEqual(['work-typing', 'work-sprint', 'work-think', 'work-confirm']);
+    const seatedClips = ['work-typing', 'work-sprint', 'work-think', 'work-confirm'];
+    expect([...sampledPhases]).toEqual(includeTransitions ? ['work-enter', ...seatedClips, 'work-exit'] : seatedClips);
     expect(Object.fromEntries(penetrations)).toEqual({});
     if (requireVerticalClearance) expect(verticesAtOrBelowStool).toBe(0);
     return metrics;
@@ -380,33 +389,9 @@ it('真实圣诞尼禄连续工作两轮时，新裙摆和双腿避开高脚凳'
   await expectWorkStoolClearance(builtinPets.get('nero-padoru-3d')!, 60, regions.slice(0, -1));
 }, 60_000);
 
-it.each([defaultPet])(
-  '$manifest.name 保持原有常规坐姿标定',
-  async ({ manifest, poseCorrectives }) => {
-    const asset = await loadVrmAsset(manifest, `model:${manifest.id}`);
-    const workScene = new WorkScene3D();
-    try {
-      const { lowerGarmentDrop, lowerGarmentRadius, hasTail, ...boneMetrics } = asset.metrics!;
-      const base = workScene.calibrate(boneMetrics);
-      const calibrated = workScene.calibrate(asset.metrics, { hasPoseCorrectives: Boolean(poseCorrectives?.correctives.length) });
-      expect(calibrated).toEqual(base);
-      expect(calibrated.seatPosition.y).toBeLessThanOrEqual(0.14);
-      expect(calibrated.keyboardTopY).toBeLessThanOrEqual(calibrated.seatedChestY - 0.04);
-      expect(calibrated.screenCenter.x).toBeLessThan(calibrated.seatPosition.x - 0.35);
-      expect(calibrated.stoolTopY).toBe(THREE.MathUtils.clamp(calibrated.seatedHipsY - 0.016, 0.22, 0.46));
-      const stool = workScene.group.getObjectByName('work-stool')!;
-      expect(stool.position.x).toBe(calibrated.seatPosition.x + 0.01);
-      expect(stool.position.z).toBe(calibrated.seatPosition.z - 0.03);
-      const ring = stoolSolids(workScene).find(({ part }) => part === 'ring')!.mesh;
-      expect(ring.position.y).toBe(0.11);
-      if (!poseCorrectives) expect({ lowerGarmentDrop, lowerGarmentRadius, hasTail }).toEqual({
-        lowerGarmentDrop: 0,
-        lowerGarmentRadius: 0,
-        hasTail: false,
-      });
-    } finally {
-      workScene.dispose();
-      asset.dispose();
-    }
-  },
-);
+it.each([30, 60])('真实 deepseek 以 %i FPS 连续工作两轮时，裙摆和鲸尾均避开高脚凳', async (fps) => {
+  const metrics = await expectWorkStoolClearance(builtinPets.get('deep-3d')!, fps, regions, { includeTransitions: true });
+  expect(metrics.lowerGarmentDrop).toBeGreaterThan(0.12);
+  expect(metrics.lowerGarmentRadius).toBeGreaterThan(0.1);
+  expect(metrics.hasTail).toBe(true);
+}, 60_000);

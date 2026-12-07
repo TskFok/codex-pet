@@ -372,6 +372,7 @@ fn retired_builtin_pets_fall_back_to_default_pet() {
     for retired in [
         "yueying-cape-dancer",
         "deepseek-whale-maid",
+        "deepseek-whale-maid-3d",
         "chibi-starter-vrm",
     ] {
         std::fs::write(
@@ -382,6 +383,7 @@ fn retired_builtin_pets_fall_back_to_default_pet() {
         )
         .unwrap();
         let loaded = Preferences::load(&paths).unwrap();
-        assert_eq!(loaded.pet_id, pet_desktop::settings::DEFAULT_PET);
+        assert_eq!(loaded.pet_id, "chatgpt-dragon-3d", "旧宠物 {retired}");
+        assert_eq!(loaded.revision, 2);
     }
 }

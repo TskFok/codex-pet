@@ -75,10 +75,13 @@ export class SkinnedTorsoEnvelope {
   private readonly directions: THREE.Vector3[] = [];
   private readonly supports: Float64Array;
 
-  constructor(vrm: VRM, hips: THREE.Object3D, bottom: number, top: number) {
+  constructor(
+    vrm: VRM, hips: THREE.Object3D, bottom: number, top: number,
+    skirtBones: readonly THREE.Object3D[] = [],
+  ) {
     const hipsInverse = hips.matrixWorld.clone().invert();
     const torsoBones = new Set<THREE.Object3D | null>(
-      TORSO_BONES.map((name) => vrm.humanoid.getRawBoneNode(name)),
+      [...TORSO_BONES.map((name) => vrm.humanoid.getRawBoneNode(name)), ...skirtBones],
     );
     const point = new THREE.Vector3();
     for (const y of [0, -0.3, 0.3, -0.6, 0.6, -0.87, 0.87, -1, 1]) {

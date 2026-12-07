@@ -369,34 +369,8 @@ export function drawDragGroundShadow(ctx: Context, bounds: FrameRect, pose: Drag
   ctx.restore();
 }
 
-function drawSleeveWhaleIcon(ctx: Context): void {
-  ctx.save();
-  ctx.translate(6.5, -1.2);
-  ctx.rotate(-0.18);
-  ctx.beginPath();
-  ctx.moveTo(-5.8, 0.8);
-  ctx.bezierCurveTo(-5.6, -2.8, -1.2, -4.4, 2.4, -3.2);
-  ctx.bezierCurveTo(4.6, -2.4, 5.2, -0.2, 6.2, -1.6);
-  ctx.quadraticCurveTo(7.4, -0.4, 6.4, 1.2);
-  ctx.quadraticCurveTo(5.0, 2.2, 3.6, 1.6);
-  ctx.bezierCurveTo(1.2, 3.4, -4.4, 3.6, -5.8, 0.8);
-  ctx.closePath();
-  ctx.fillStyle = '#edf3ff';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(-1.2, 1.6, 3.2, 1.15, -0.05, 0, TAU);
-  ctx.fillStyle = '#c4d5f7';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(-2.9, 0.2, 0.65, 0.65, 0, 0, TAU);
-  ctx.fillStyle = '#2d3b6b';
-  ctx.fill();
-  ctx.restore();
-}
-
 /** 被提溜绷紧的后颈衣领/兜帽褶皱：位于宠物脑袋之后，从后颈肩背向上绷直伸入指尖夹捏处。 */
 function drawLiftedBackCollar(ctx: Context, pose: DragLiftPose, style?: DragHandStyle): void {
-  const isWhale = !style?.petId || style.petId === 'deepseek-whale-maid';
   const isYueying = style?.petId === 'yueying-cape-dancer';
 
   ctx.save();
@@ -422,18 +396,6 @@ function drawLiftedBackCollar(ctx: Context, pose: DragLiftPose, style?: DragHand
     ctx.bezierCurveTo(6.2, 34.0, 4.0, 16.0, 1.4, 3.0);
     ctx.closePath();
     ctx.fillStyle = linear(ctx, -12, 8, 8, 50, '#f6a838', '#d9761c');
-    ctx.fill();
-  } else if (isWhale) {
-    fillAndStroke(ctx, linear(ctx, -18, 4, 14, 54, '#3b4e8f', '#2a3769', '#1f2850'), OUTLINE, 1.45, true);
-    // DeepSeek娘女仆后领白色荷叶边折痕
-    ctx.beginPath();
-    ctx.moveTo(-1.8, 0.8);
-    ctx.quadraticCurveTo(0.4, -1.2, 2.4, 1.0);
-    ctx.bezierCurveTo(4.6, 11.5, 7.6, 26.0, 8.8, 44.0);
-    ctx.quadraticCurveTo(-3.2, 48.0, -15.6, 44.0);
-    ctx.bezierCurveTo(-12.2, 26.0, -5.6, 11.5, -1.8, 0.8);
-    ctx.closePath();
-    ctx.fillStyle = linear(ctx, -12, 2, 8, 42, '#ffffff', '#e6efff');
     ctx.fill();
   } else {
     fillAndStroke(ctx, linear(ctx, -18, 4, 14, 54, '#586996', '#3d4c75', '#2c3759'), OUTLINE, 1.45, true);
@@ -562,7 +524,7 @@ export function drawDragHandBack(
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  // 6. 右上方深蓝微喇斜袖口（DeepSeek娘带参考图白色小鲸鱼，其他角色配金边袖扣）
+  // 6. 右上方深蓝微喇斜袖口与金边袖扣
   ctx.save();
   ctx.translate(41.5, -31.5);
   ctx.rotate(-0.28);
@@ -586,19 +548,15 @@ export function drawDragHandBack(
   ctx.lineWidth = 1.1;
   ctx.stroke();
 
-  if (!style?.petId || style.petId === 'deepseek-whale-maid') {
-    drawSleeveWhaleIcon(ctx);
-  } else {
-    ctx.beginPath();
-    ctx.moveTo(-10.0, -7.6);
-    ctx.lineTo(-7.6, 8.8);
-    ctx.strokeStyle = '#ecc56a';
-    ctx.lineWidth = 1.45;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(3.0, 1.2, 2.2, 2.2, 0, 0, TAU);
-    fillAndStroke(ctx, linear(ctx, 1.3, -0.5, 4.7, 2.9, '#fff4c4', '#f2c55c', '#c68f32'), '#6e4e1f', 0.9);
-  }
+  ctx.beginPath();
+  ctx.moveTo(-10.0, -7.6);
+  ctx.lineTo(-7.6, 8.8);
+  ctx.strokeStyle = '#ecc56a';
+  ctx.lineWidth = 1.45;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(3.0, 1.2, 2.2, 2.2, 0, 0, TAU);
+  fillAndStroke(ctx, linear(ctx, 1.3, -0.5, 4.7, 2.9, '#fff4c4', '#f2c55c', '#c68f32'), '#6e4e1f', 0.9);
   ctx.restore();
 
   ctx.restore();
