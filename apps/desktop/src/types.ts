@@ -250,7 +250,12 @@ export type IdleActionId =
   | 'deep-bubble-blow'
   | 'deep-think-eureka'
   | 'deep-maid-curtsy'
-  | 'deep-tail-boogie';
+  | 'deep-tail-boogie'
+  | 'mio-zephyr-dance'
+  | 'mio-flute-serenade'
+  | 'mio-ring-flourish'
+  | 'mio-ear-twitch'
+  | 'mio-diary-jot';
 
 export interface PetActivityEvent {
   id: string;

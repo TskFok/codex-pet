@@ -1827,7 +1827,7 @@ export function bindReminder(
       if (stopped || validationState || edgeState.dragging || edgeState.side !== side || hasUrgentEdgeReminder()) {
         return;
       }
-      const outcome = interactions.handleEdgeRecoil(side, timestamp, { petName });
+      const outcome = interactions.handleEdgeRecoil(side, timestamp, { petName, petId: selectedPet });
       if (outcome) {
         applyInteraction(outcome, timestamp);
       }

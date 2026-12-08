@@ -2278,13 +2278,16 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
   }
 });
 
-it('deep-3d 菜单专属动作即时替换自主活动或互动步骤，迟到的结束事件不干扰待机', async () => {
+it.each([
+  ['deep-3d', 'deepseek', 'deep-dance', 'deep-bubble-blow', 4200, '深海舞台亮灯啦！'],
+  ['mio-3d', 'Mio', 'mio-zephyr-dance', 'mio-flute-serenade', 5000, '来，陪我踩完这四拍。'],
+] as const)('%s 的菜单专属动作即时替换自主活动或互动步骤', async (petId, petName, dance, second, secondDurationMs, thought) => {
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const prefs: Settings = {
     revision: 1, fps: 30, sound: false, ambientSound: true, autostart: false, mutedSources: [],
-    petId: 'deep-3d', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+    petId, placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   let changeSettings!: (value: Settings) => void;
   let changeSnapshot!: (value: PetSnapshot) => void;
@@ -2305,15 +2308,15 @@ it('deep-3d 菜单专属动作即时替换自主活动或互动步骤，迟到�
     listener![1]({ event: name, id: 1, payload });
   };
   const menu = {
-    id: 'menu-action:1', phase: 'update', idleAction: 'deep-dance', idleActionDurationMs: 4800,
-    thought: '深海舞台亮灯啦！',
+    id: 'menu-action:1', phase: 'update', idleAction: dance, idleActionDurationMs: 4800,
+    thought,
   } satisfies PetActivityEvent;
   try {
-    await vi.waitFor(() => expect(document.querySelector('canvas')?.getAttribute('aria-label')).toBe('deepseek'));
+    await vi.waitFor(() => expect(document.querySelector('canvas')?.getAttribute('aria-label')).toBe(petName));
     deliver('pet:activity', { id: 'roam', phase: 'start', state: 'running-right' });
     expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
     deliver('pet:activity', menu);
-    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('deep-dance', expect.any(Number), 4800);
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith(dance, expect.any(Number), 4800);
     expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
     expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
     expect(document.querySelector('.bubble-stack')?.textContent).toContain(menu.thought);
@@ -2331,19 +2334,24 @@ it('deep-3d 菜单专属动作即时替换自主活动或互动步骤，迟到�
     handle.click({ x: 0.5, y: 0.8, clickCount: 2 });
     expect(renderer.setState).toHaveBeenLastCalledWith('jumping', expect.any(Number), true);
     document.querySelector<HTMLButtonElement>('[data-action="pet_play"]')!.click();
-    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('deep-dance', expect.any(Number), 4800);
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith(dance, expect.any(Number), 4800);
     expect(interruptActivity).toHaveBeenCalledTimes(1);
     handle.click({ x: 0.5, y: 0.68, altKey: true });
-    deliver('pet:activity', { ...menu, id: 'menu-action:2', idleAction: 'deep-bubble-blow', idleActionDurationMs: 4200 });
-    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('deep-bubble-blow', expect.any(Number), 4200);
+    deliver('pet:activity', { ...menu, id: 'menu-action:2', idleAction: second, idleActionDurationMs: secondDurationMs });
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith(second, expect.any(Number), secondDurationMs);
     expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
     renderer.setState.mockClear();
     handle.animationEnded('jumping', performance.now());
     expect(renderer.setState).not.toHaveBeenCalled();
 
     handle.click({ x: 0.5, y: 0.68, shiftKey: true });
-    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('deep-dance', expect.any(Number), 4800);
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith(dance, expect.any(Number), 4800);
     renderer.playIdleAction.mockClear();
+    deliver('pet:edge-state', { side: 'left', dragging: false });
+    handle.edgeRecoiled('left', performance.now());
+    expect(document.querySelector('.bubble-stack')?.textContent).toContain(
+      petId === 'mio-3d' ? '贴着边框侧滑一步' : '紧急下潜',
+    );
     for (const edge of [{ side: 'left', dragging: false }, { side: null, dragging: true }]) {
       deliver('pet:edge-state', edge);
       deliver('pet:activity', menu);
@@ -2360,7 +2368,7 @@ it('deep-3d 菜单专属动作即时替换自主活动或互动步骤，迟到�
     handle.idleActionEnded(performance.now());
     expect(renderer.setState).toHaveBeenLastCalledWith('review', expect.any(Number));
     renderer.playIdleAction.mockClear();
-    changeSettings({ ...prefs, revision: 2, petId: 'chatgpt-dragon-3d' });
+    changeSettings({ ...prefs, revision: 2, petId: petId === 'mio-3d' ? 'deep-3d' : 'mio-3d' });
     deliver('pet:activity', menu);
     deliver('pet:activity', { ...menu, id: 'roam:2', phase: 'start' });
     expect(renderer.playIdleAction).not.toHaveBeenCalled();

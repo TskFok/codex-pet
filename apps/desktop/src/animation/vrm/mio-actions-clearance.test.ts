@@ -1,0 +1,125 @@
+import * as THREE from 'three';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { SHARED_VRMA_CLIPS } from '../../assets/animations';
+import { builtinPets } from '../../assets/builtin-pets';
+import { IDLE_ACTIONS } from '../idle-actions';
+import { SkinIntersections } from './skin-intersections-test-fixture';
+import { VrmAnimator } from './vrm-animator';
+import { loadVrmAsset, type LoadedVrmAsset } from './vrm-loader';
+import { mockVrmAssetFetch } from './vrm-test-fixture';
+
+const manifest = builtinPets.get('mio-3d')!.manifest;
+const actions = [
+  'mio-zephyr-dance', 'mio-flute-serenade', 'mio-ring-flourish', 'mio-ear-twitch', 'mio-diary-jot',
+] as const;
+const regions = ['L', 'R', 'L_upper', 'R_upper', 'head', 'ear', 'hair', 'torso', 'skirt', 'legs'] as const;
+type Region = typeof regions[number];
+const pairs: [Region, Region][] = [
+  ...(['L', 'R', 'L_upper', 'R_upper'] as const).flatMap((arm) =>
+    (['head', 'ear', 'hair', 'torso', 'skirt'] as const).map((body): [Region, Region] => [arm, body])),
+  ['L', 'R'], ['L', 'R_upper'], ['L_upper', 'R'], ['L_upper', 'R_upper'],
+  ['legs', 'skirt'],
+];
+
+function regionOf(bone: string): Region | undefined {
+  if (/^left(LowerArm|Hand)$/.test(bone)) return 'L';
+  if (/^right(LowerArm|Hand)$/.test(bone)) return 'R';
+  if (bone === 'leftUpperArm') return 'L_upper';
+  if (bone === 'rightUpperArm') return 'R_upper';
+  if (bone === 'head') return 'head';
+  if (/^hair_/.test(bone)) return 'hair';
+  if (/^(hips|spine|chest|upperChest|neck)$/.test(bone)) return 'torso';
+  if (bone.startsWith('skirt_')) return 'skirt';
+  if (/^(left|right)(UpperLeg|LowerLeg|Foot|Toes)$/.test(bone)) return 'legs';
+  if (bone.startsWith('ear_')) return 'ear';
+}
+
+const pairNames = pairs.map(([a, b]) => `${a}:${b}`);
+
+let asset: LoadedVrmAsset;
+let surface: SkinIntersections<Region>;
+
+beforeAll(async () => {
+  mockVrmAssetFetch();
+  asset = await loadVrmAsset(manifest, 'model:mio-3d');
+  expect([...asset.clips.keys()].filter((id) => id.startsWith('deep-'))).toEqual([]);
+  for (const id of ['idle', ...actions] as const) {
+    const clip = asset.clips.get(id);
+    expect(clip, `${id} 必须成功加载，否则 Animator 会回退至 idle`).toBeDefined();
+    expect(clip!.duration, id).toBeCloseTo(SHARED_VRMA_CLIPS[id].durationMs / 1000);
+  }
+  surface = new SkinIntersections(asset, regions, pairs, regionOf);
+}, 30_000);
+
+afterAll(() => {
+  asset?.dispose();
+  vi.unstubAllGlobals();
+});
+
+function measure(action: typeof actions[number] | undefined) {
+  const fps = 60;
+  const dt = 1 / fps;
+  const scene = new THREE.Scene();
+  scene.add(asset.root);
+  asset.vrm.humanoid.resetNormalizedPose();
+  asset.vrm.humanoid.update();
+  asset.root.updateMatrixWorld(true);
+  asset.vrm.springBoneManager!.reset();
+  const animator = new VrmAnimator(asset, manifest, scene);
+
+  const crossingFrames = new Uint32Array(pairs.length);
+  const firstCrossing = Array<string>(pairs.length).fill('');
+  const sample = (at: string) => surface.sample().forEach((value, i) => {
+    if (value) {
+      if (crossingFrames[i] === 0) firstCrossing[i] = `${at} @ ${value}`;
+      crossingFrames[i]++;
+    }
+  });
+  try {
+    // 先让 idle 及弹簧稳定，再走实际的 idle → 专属动作 → idle 淡化。
+    for (let frame = 0; frame < Math.round(1.5 * fps); frame++) animator.update(dt, { clipId: 'idle' });
+    if (action) {
+      const spec = IDLE_ACTIONS[action];
+      const frames = Math.ceil(spec.durationMs / (dt * 1000));
+      const context = { petId: manifest.id, hasLookDirections: true, availableStates: new Set(asset.clips.keys()), side: 1 };
+      let expression: ReturnType<typeof spec.pose>['expression'];
+      let expressionFrames = 0;
+      for (let frame = 0; frame <= frames; frame++) {
+        const progress = Math.min(1, frame * dt * 1000 / spec.durationMs);
+        const pose = spec.pose(progress, context);
+        expressionFrames = pose.expression === expression ? expressionFrames + 1 : 0;
+        expression = pose.expression;
+        animator.update(dt, {
+          clipId: pose.clipId ?? 'idle',
+          clipProgress: progress,
+          expression,
+          expressionWeight: Math.min(1, expressionFrames * dt / 0.14),
+          lookX: pose.lookX,
+          lookY: pose.lookY,
+          lookActive: pose.lookX !== undefined || pose.lookY !== undefined,
+          inertiaX: pose.inertiaX,
+          inertiaY: pose.inertiaY,
+        });
+        const phase = frame * dt < SHARED_VRMA_CLIPS[action].fadeSec ? '淡入' : '动作';
+        sample(`${fps} FPS ${phase} u=${progress.toFixed(3)}`);
+      }
+    }
+
+    const idleDuration = action ? 0.6 : SHARED_VRMA_CLIPS.idle.durationMs / 1000;
+    for (let frame = 0; frame <= Math.ceil(idleDuration * fps); frame++) {
+      animator.update(dt, { clipId: 'idle' });
+      sample(`${fps} FPS ${action ? '淡出' : 'idle'} 第 ${frame + 1} 帧`);
+    }
+    return { crossingFrames, firstCrossing };
+  } finally {
+    animator.dispose(scene);
+    scene.remove(asset.root);
+  }
+}
+
+it.each(['idle', ...actions] as const)('真实 Mio 蒙皮 %s 在 60 Hz 下保持各部位间隙', (clipId) => {
+  const { crossingFrames, firstCrossing } = measure(clipId === 'idle' ? undefined : clipId);
+  const overlaps = Object.fromEntries(pairNames.flatMap((name, i) =>
+    crossingFrames[i] ? [[name, `${crossingFrames[i]} 帧相交，首次在 ${firstCrossing[i]}`]] : []));
+  expect(overlaps).toEqual({});
+}, 30_000);

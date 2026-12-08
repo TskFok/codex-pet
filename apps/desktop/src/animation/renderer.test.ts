@@ -128,7 +128,10 @@ it('挂载 3D 清单并支持全套坐姿、工位、拖拽与边缘探头动作
   renderer.dispose();
 });
 
-it('只有 deep-3d 能显式播放专属 VRMA，动作结束后自动回到待机', async () => {
+it.each([
+  ['deep-3d', 'deep-dance', 'mio-zephyr-dance'],
+  ['mio-3d', 'mio-zephyr-dance', 'deep-dance'],
+] as const)('%s 只能播放自己的专属 VRMA，动作结束后回到待机', async (petId, clipId, otherClipId) => {
   const { frames, canvas } = setupRaf();
   const onDraw = vi.fn();
   const onIdleActionEnd = vi.fn();
@@ -136,16 +139,18 @@ it('只有 deep-3d 能显式播放专属 VRMA，动作结束后自动回到待�
   await renderer.mount(canvas, manifest, 'model.vrm');
   renderer.setVisible(true, 0);
   frames.shift()!(50);
-  expect(renderer.playIdleAction('deep-dance', 100)).toBe(false);
-  expect(renderer.hasAnimation('deep-dance')).toBe(false);
+  expect(renderer.playIdleAction(clipId, 100)).toBe(false);
+  expect(renderer.hasAnimation(clipId)).toBe(false);
   frames.length = 0;
-  await renderer.mount(canvas, { ...manifest, id: 'deep-3d' }, 'deep.vrm');
+  await renderer.mount(canvas, { ...manifest, id: petId }, 'exclusive.vrm');
   renderer.setIdleChoreographyEnabled(true, 100);
-  expect(renderer.playIdleAction('deep-dance', 100)).toBe(true);
+  expect(renderer.hasAnimation(otherClipId)).toBe(false);
+  expect(renderer.playIdleAction(otherClipId, 100)).toBe(false);
+  expect(renderer.playIdleAction(clipId, 100)).toBe(true);
   frames.shift()!(150);
-  expect(onDraw.mock.lastCall?.[2].clipId).toBe('deep-dance');
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe(clipId);
   frames.shift()!(4880);
-  expect(onDraw.mock.lastCall?.[2].clipId).toBe('deep-dance');
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe(clipId);
   frames.shift()!(4930);
   expect(onDraw.mock.lastCall?.[2].clipId).toBe('idle');
   expect(renderer.getActiveIdleAction()).toBeUndefined();
