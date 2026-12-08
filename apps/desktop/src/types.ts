@@ -245,7 +245,12 @@ export type IdleActionId =
   | 'daydream'
   | 'sit-rest'
   | 'sit-doze'
-  | 'nap';
+  | 'nap'
+  | 'deep-dance'
+  | 'deep-bubble-blow'
+  | 'deep-think-eureka'
+  | 'deep-maid-curtsy'
+  | 'deep-tail-boogie';
 
 export interface PetActivityEvent {
   id: string;

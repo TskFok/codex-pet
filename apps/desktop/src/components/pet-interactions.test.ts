@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { IDLE_ACTIONS, petExclusiveIdleActions } from '../animation/idle-actions';
 import {
   affinityTier,
   classifyHitZone,
@@ -93,6 +94,32 @@ it('双击打开快捷互动面板，三连击触发应援连招，连续猛戳�
   const cooling = controller.handleClick({ x: 0.5, y: 0.7, clickCount: 1 }, 3500, ctx);
   expect(cooling.steps).toBeUndefined();
   expect(cooling.bubble?.title).toContain('缓一缓');
+});
+
+it('deep-3d 的演示与玩耍各自轮播专属动作，其他宠物维持原行为', () => {
+  const controller = new PetInteractionController({ affinity: 0, interactions: 0, feeds: 0 });
+  const context = { petName: 'deepseek', petId: 'deep-3d' };
+  const click = { x: 0.5, y: 0.7, shiftKey: true };
+  const ids = petExclusiveIdleActions(context.petId);
+  expect(ids).toHaveLength(5);
+  for (const [index, id] of ids.entries()) {
+    const time = index * 5000;
+    const showcase = controller.handleClick(click, time, context);
+    const play = controller.handleAction('pet_play', time, context);
+    expect(showcase).toMatchObject({
+      idleAction: id, idleActionDurationMs: IDLE_ACTIONS[id].durationMs, sound: 'showcase',
+    });
+    expect(showcase.bubble?.title).toContain(IDLE_ACTIONS[id].label);
+    expect(play).toMatchObject({ idleAction: id, sound: 'play' });
+    expect(play.bubble?.actions).toContain('pet_play');
+    expect(play.bubble?.detail).not.toBe('');
+    expect(play.steps).toBeUndefined();
+  }
+  expect(controller.handleClick(click, 25_000, context).steps?.[0].state).toBe('jumping');
+  expect(controller.handleAction('pet_play', 25_000, context).idleAction).toBe(ids[0]);
+  const dragon = { petName: 'ChatGPT 娘', petId: 'chatgpt-dragon-3d' };
+  expect(controller.handleClick(click, 30_000, dragon).steps?.[0].state).toBe('jumping');
+  expect(controller.handleAction('pet_play', 30_000, dragon).idleAction).toBeUndefined();
 });
 
 it('支持 Alt 快捷投喂、Shift 动作轮播、面板按钮动作及拖拽放置反馈', () => {

@@ -26,6 +26,7 @@ use tauri::{Emitter, Manager};
 use tokio::sync::watch;
 
 pub const DEEPSEEK_CHAT_COMPLETIONS_URL: &str = "https://api.deepseek.com/chat/completions";
+pub(crate) const DEEPSEEK_PET_ID: &str = "deep-3d";
 
 const MIN_PAUSE_MS: u64 = 10_000;
 const MAX_PAUSE_MS: u64 = 35_000;
@@ -100,9 +101,93 @@ pub enum ActivityAction {
     SitRest,
     SitDoze,
     Nap,
+    DeepDance,
+    DeepBubbleBlow,
+    DeepThinkEureka,
+    DeepMaidCurtsy,
+    DeepTailBoogie,
 }
 
+pub(crate) struct DeepIdleAction {
+    action: ActivityAction,
+    api_name: &'static str,
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) duration_ms: u64,
+    pub(crate) thoughts: [&'static str; 3],
+}
+
+// 菜单与自由活动共用动作时长和开场台词，避免同一个动作在不同入口被截断。
+pub(crate) const DEEP_IDLE_ACTIONS: &[DeepIdleAction] = &[
+    DeepIdleAction {
+        action: ActivityAction::DeepDance,
+        api_name: "deep_dance",
+        id: "deep-dance",
+        label: "深海摇摆舞",
+        duration_ms: 4_800,
+        thoughts: [
+            "一、二、三、四！跟着深海的拍子一起摇摆吧！",
+            "海底偶像登台啦，最后一下请看我的眨眼！",
+            "脚尖一点，裙摆转个弯，鲸尾刚好赶上副歌！",
+        ],
+    },
+    DeepIdleAction {
+        action: ActivityAction::DeepBubbleBlow,
+        api_name: "deep_bubble_blow",
+        id: "deep-bubble-blow",
+        label: "吹深海泡泡",
+        duration_ms: 4_200,
+        thoughts: [
+            "遇到绕不出来的 Bug，就先吹个泡泡吧！",
+            "嘘，小泡泡正在上浮，戳一下会蹦出星光哦！",
+            "给这个泡泡装上一点灵感，看它先飘到哪里！",
+        ],
+    },
+    DeepIdleAction {
+        action: ActivityAction::DeepThinkEureka,
+        api_name: "deep_think_eureka",
+        id: "deep-think-eureka",
+        label: "深度思考顿悟",
+        duration_ms: 4_600,
+        thoughts: [
+            "让我托着下巴想想，唔……有了，就是这一步！",
+            "沿着这条思路再游一圈，答案已经露出鱼鳍了！",
+            "叮！原来只要把刚才那两步换个顺序就通了！",
+        ],
+    },
+    DeepIdleAction {
+        action: ActivityAction::DeepMaidCurtsy,
+        api_name: "deep_maid_curtsy",
+        id: "deep-maid-curtsy",
+        label: "鲸尾女仆礼",
+        duration_ms: 3_800,
+        thoughts: [
+            "裙角提好，鲸尾轻轻扬起，深海女仆向你问好！",
+            "先退半步，再行个礼，围裙上的小鲸鱼也来问好！",
+            "礼行完啦，刚刚那个眨眼是今天的特别款！",
+        ],
+    },
+    DeepIdleAction {
+        action: ActivityAction::DeepTailBoogie,
+        api_name: "deep_tail_boogie",
+        id: "deep-tail-boogie",
+        label: "鲸尾律动摇",
+        duration_ms: 4_000,
+        thoughts: [
+            "借我一股暖洋流，大鲸尾马上给你划个浪花！",
+            "左边一下，右边一下，小鱼鳍也来给鲸尾伴舞！",
+            "看见尾巴尖了吗？它还偷偷多摇了半拍哦！",
+        ],
+    },
+];
+
 impl ActivityAction {
+    fn deep_preset(self) -> Option<&'static DeepIdleAction> {
+        DEEP_IDLE_ACTIONS
+            .iter()
+            .find(|preset| preset.action == self)
+    }
+
     pub fn label_zh(self) -> &'static str {
         match self {
             Self::Walk => "桌面漫步",
@@ -118,6 +203,7 @@ impl ActivityAction {
             Self::SitRest => "坐下晃脚",
             Self::SitDoze => "坐着打盹",
             Self::Nap => "蜷缩打盹",
+            _ => self.deep_preset().expect("专属动作应有预设").label,
         }
     }
 
@@ -136,6 +222,7 @@ impl ActivityAction {
             Self::SitRest => "sit_rest",
             Self::SitDoze => "sit_doze",
             Self::Nap => "nap",
+            _ => self.deep_preset().expect("专属动作应有预设").api_name,
         }
     }
 
@@ -151,6 +238,7 @@ impl ActivityAction {
             Self::SitDoze => Some("sit-doze"),
             Self::Nap => Some("nap"),
             Self::Walk | Self::Patrol | Self::Hop | Self::Wave => None,
+            _ => self.deep_preset().map(|preset| preset.id),
         }
     }
 }
@@ -205,6 +293,7 @@ pub struct PetActivityEvent {
 
 #[derive(Clone, Debug)]
 pub struct ActivityPromptInput {
+    pub pet_id: String,
     pub pet_name: String,
     pub work_area_width: u32,
     pub work_area_height: u32,
@@ -326,7 +415,12 @@ impl DeepSeekClient {
         let content = self
             .complete(api_key, model, system_prompt, &user_prompt, true)
             .await?;
-        parse_activity_plan(&content, input.current_norm_x, input.current_norm_y)
+        parse_activity_plan_for_pet(
+            &content,
+            input.current_norm_x,
+            input.current_norm_y,
+            &input.pet_id,
+        )
     }
 
     pub async fn test_connection(
@@ -485,7 +579,7 @@ impl DeepSeekClient {
 pub fn build_system_prompt() -> &'static str {
     "你是桌面宠物的自主行为控制器，仅负责决定桌宠在电脑桌面上的自由活动和活泼可爱的中文碎碎念。\n\
 请严格只输出一个 JSON 对象，不要包含额外解释，字段如下：\n\
-- action: 字符串，必须是 \"walk\" | \"patrol\" | \"hop\" | \"wave\" | \"rest\" | \"look_around\" | \"stretch\" | \"doze\" | \"hum\" | \"spin\" | \"sit_rest\" | \"sit_doze\" | \"nap\" 之一。优先在允许活动范围内自由走动，并穿插招手、坐下晃脚、坐着打盹、蜷缩打盹、发呆、张望、伸懒腰、哼歌或转圈等原地动作。\n\
+- action: 字符串，可选 \"walk\" | \"patrol\" | \"hop\" | \"wave\" | \"rest\" | \"look_around\" | \"stretch\" | \"doze\" | \"hum\" | \"spin\" | \"sit_rest\" | \"sit_doze\" | \"nap\"，以及用户消息中列出的当前宠物专属动作。优先在允许活动范围内自由走动，并穿插招手、坐下晃脚、坐着打盹、蜷缩打盹、发呆、张望、伸懒腰、哼歌或转圈等原地动作。\n\
 - targetX: 0.00 到 1.00 之间的小数，表示目标横向位置比例（0 在桌面最左，1 在最右），请保持在用户给出的允许活动范围 x 区间内。\n\
 - targetY: 0.00 到 1.00 之间的小数，表示目标纵向位置比例（0 在桌面最上，1 在最下），请保持在用户给出的允许活动范围 y 区间内。\n\
 - durationMs: 动作持续毫秒数（1500 到 5000）。\n\
@@ -511,7 +605,7 @@ pub fn build_user_prompt(input: &ActivityPromptInput) -> String {
         )
     };
     let range = input.activity_range.normalized();
-    format!(
+    let mut prompt = format!(
         "宠物名称：{}\n桌面活动区域：{}x{}（逻辑像素）\n允许活动范围：{}（x={:.2}..{:.2}, y={:.2}..{:.2}）\n当前位置比例：x={:.2}, y={:.2}\n已自由活动时长：{} 分钟\n最近活动记录：{}{}\n请规划下一次桌宠自由活动，targetX 与 targetY 需落在允许活动范围内，并写 2 到 3 句生动自然的中文碎碎念（thought + thoughts），避免反复停留在相同位置或重复同一句话。",
         input.pet_name,
         input.work_area_width,
@@ -526,7 +620,18 @@ pub fn build_user_prompt(input: &ActivityPromptInput) -> String {
         input.active_minutes,
         history,
         thoughts_line
-    )
+    );
+    if input.pet_id == DEEPSEEK_PET_ID {
+        let actions = DEEP_IDLE_ACTIONS
+            .iter()
+            .map(|preset| format!("{}（{}）", preset.api_name, preset.label))
+            .collect::<Vec<_>>()
+            .join("、");
+        prompt.push_str(&format!(
+            "\n当前宠物是蓝发鲸尾女仆，可以穿插专属原地动作：{actions}。这些动作有固定时长、自带表情和粒子，请省略 durationMs、expression、effect，并写贴合动作与角色的中文碎碎念。"
+        ));
+    }
+    prompt
 }
 
 fn strip_think_blocks(raw: &str) -> String {
@@ -627,6 +732,15 @@ pub fn parse_activity_plan(
     fallback_x: f64,
     fallback_y: f64,
 ) -> Result<PetActivityPlan, DeepSeekError> {
+    parse_activity_plan_for_pet(raw_content, fallback_x, fallback_y, "")
+}
+
+fn parse_activity_plan_for_pet(
+    raw_content: &str,
+    fallback_x: f64,
+    fallback_y: f64,
+    pet_id: &str,
+) -> Result<PetActivityPlan, DeepSeekError> {
     let stripped = strip_think_blocks(raw_content);
     let json_slice = extract_json_object(&stripped).ok_or_else(|| DeepSeekError {
         message: "DeepSeek 返回的活动指令格式无法解析".into(),
@@ -655,7 +769,15 @@ pub fn parse_activity_plan(
         Some("nap" | "sleep") => ActivityAction::Nap,
         Some("hum" | "sing" | "dance") => ActivityAction::Hum,
         Some("spin" | "twirl" | "turn") => ActivityAction::Spin,
-        _ => ActivityAction::Walk,
+        Some(name) => match DEEP_IDLE_ACTIONS
+            .iter()
+            .find(|preset| [preset.api_name, preset.id, preset.label].contains(&name))
+        {
+            Some(preset) if pet_id == DEEPSEEK_PET_ID => preset.action,
+            Some(_) => ActivityAction::Hum,
+            None => ActivityAction::Walk,
+        },
+        None => ActivityAction::Walk,
     };
     let target_x = parsed
         .target_x
@@ -674,16 +796,24 @@ pub fn parse_activity_plan(
         ActivityAction::Hum => 3_400,
         _ => 2_800,
     };
-    let duration_ms = parsed
-        .duration_ms
-        .unwrap_or(default_duration_ms)
-        .clamp(1_200, 6_000);
+    let deep_preset = action.deep_preset();
+    let (duration_ms, expression, effect) = if let Some(preset) = deep_preset {
+        // 专属动作固定时长，表情和粒子随 VRMA 进度编排。
+        (preset.duration_ms, None, None)
+    } else {
+        (
+            parsed
+                .duration_ms
+                .unwrap_or(default_duration_ms)
+                .clamp(1_200, 6_000),
+            normalize_expression(parsed.expression),
+            normalize_effect(parsed.effect),
+        )
+    };
     let pause_ms = parsed
         .pause_ms
         .unwrap_or(DEFAULT_PAUSE_MS)
         .clamp(MIN_PAUSE_MS, MAX_PAUSE_MS);
-    let expression = normalize_expression(parsed.expression);
-    let effect = normalize_effect(parsed.effect);
     let mut collected_thoughts = Vec::with_capacity(MAX_THOUGHTS_PER_PLAN);
     if let Some(primary) = parsed.thought.as_deref().and_then(sanitize_thought) {
         collected_thoughts.push(primary);
@@ -803,6 +933,7 @@ fn action_fallback_thoughts(action: ActivityAction) -> &'static [&'static str] {
             "暖呼呼的，趴一会儿恢复满格元气…",
             "呼——小睡片刻，随时待命！",
         ],
+        _ => &action.deep_preset().expect("专属动作应有预设").thoughts,
     }
 }
 
@@ -1130,6 +1261,34 @@ pub(crate) fn emit_menu_expression(
             effect: None,
             thought: Some(thought.into()),
             thought_duration_ms: Some(2_800),
+        },
+    );
+}
+
+pub(crate) fn emit_menu_idle_action(
+    app: &tauri::AppHandle,
+    idle_action: &'static str,
+    duration_ms: u64,
+    thought: &'static str,
+) {
+    if edge_blocks_activity(app) {
+        return;
+    }
+    interrupt_user_activity(app);
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    emit_activity(
+        app,
+        &PetActivityEvent {
+            id: format!("menu-action:{}", SEQ.fetch_add(1, Ordering::Relaxed) + 1),
+            phase: "update",
+            state: None,
+            idle_action: Some(idle_action),
+            idle_action_duration_ms: Some(duration_ms),
+            expression: None,
+            expression_duration_ms: None,
+            effect: None,
+            thought: Some(thought.into()),
+            thought_duration_ms: thought_duration_ms(Some(thought), 3_600),
         },
     );
 }
@@ -1477,17 +1636,8 @@ async fn execute_plan(
                 plan.follow_up_thoughts.clone()
             }
         }
-        ActivityAction::Wave
-        | ActivityAction::Rest
-        | ActivityAction::LookAround
-        | ActivityAction::Stretch
-        | ActivityAction::Doze
-        | ActivityAction::Hum
-        | ActivityAction::Spin
-        | ActivityAction::SitRest
-        | ActivityAction::SitDoze
-        | ActivityAction::Nap => {
-            let (anim_state, default_effect, wait_ms) = match plan.action {
+        action => {
+            let (anim_state, default_effect, wait_ms) = match action {
                 ActivityAction::Wave => ("waving", Some("heart"), 1_000u64),
                 ActivityAction::Rest => ("waiting", None, plan.duration_ms.clamp(2_000, 5_000)),
                 ActivityAction::LookAround => (
@@ -1502,11 +1652,13 @@ async fn execute_plan(
                 ActivityAction::SitRest => ("idle", None, plan.duration_ms.clamp(2_600, 5_500)),
                 ActivityAction::Hum => ("waving", None, plan.duration_ms.clamp(2_200, 5_000)),
                 ActivityAction::Spin => ("review", None, plan.duration_ms.clamp(2_000, 4_500)),
-                ActivityAction::Walk | ActivityAction::Patrol | ActivityAction::Hop => {
-                    unreachable!()
-                }
+                _ => (
+                    "idle",
+                    None,
+                    action.deep_preset().expect("专属动作应有预设").duration_ms,
+                ),
             };
-            let idle_action = plan.action.idle_action();
+            let idle_action = action.idle_action();
             let bounce = if matches!(
                 plan.action,
                 ActivityAction::Wave | ActivityAction::Rest | ActivityAction::LookAround
@@ -1655,6 +1807,7 @@ async fn run_loop(app: tauri::AppHandle) {
     let started_at = Instant::now();
     let mut recent_actions: VecDeque<String> = VecDeque::with_capacity(MAX_HISTORY_ITEMS);
     let mut recent_thoughts: VecDeque<String> = VecDeque::with_capacity(MAX_RECENT_THOUGHTS);
+    let mut recent_pet_id = String::new();
     let mut backoff = INITIAL_RETRY_BACKOFF;
     let mut blocked_auth_key_model: Option<(String, String)> = None;
     let mut seq = 0u64;
@@ -1670,6 +1823,11 @@ async fn run_loop(app: tauri::AppHandle) {
         }
         let manual = state.manual_trigger.swap(false, Ordering::SeqCst);
         let (prefs, pet_name) = load_preferences_and_pet_name();
+        if recent_pet_id != prefs.pet_id {
+            recent_actions.clear();
+            recent_thoughts.clear();
+            recent_pet_id.clone_from(&prefs.pet_id);
+        }
         let api_key = prefs.deepseek_api_key.trim().to_owned();
         let model = prefs.deepseek_model.clone();
         let configured = !api_key.is_empty();
@@ -1772,6 +1930,7 @@ async fn run_loop(app: tauri::AppHandle) {
             0.5
         };
         let prompt_input = ActivityPromptInput {
+            pet_id: prefs.pet_id,
             pet_name,
             work_area_width: ctx.work_area_width.round().max(1.0) as u32,
             work_area_height: ctx.work_area_height.round().max(1.0) as u32,
@@ -1794,7 +1953,9 @@ async fn run_loop(app: tauri::AppHandle) {
                 backoff = INITIAL_RETRY_BACKOFF;
                 blocked_auth_key_model = None;
                 let (latest_prefs, _) = load_preferences_and_pet_name();
-                if !latest_prefs.deepseek_enabled || latest_prefs.deepseek_api_key.trim().is_empty()
+                if !latest_prefs.deepseek_enabled
+                    || latest_prefs.deepseek_api_key.trim().is_empty()
+                    || latest_prefs.pet_id != prompt_input.pet_id
                 {
                     continue;
                 }
@@ -1916,6 +2077,72 @@ mod tests {
     use axum::{Json, Router, extract::State, http::HeaderMap, http::StatusCode, routing::post};
     use std::sync::Arc;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn deep_idle_actions_parse_aliases_and_preserve_choreography_for_deepseek() {
+        for (action, api, id, label, duration_ms) in [
+            (
+                ActivityAction::DeepDance,
+                "deep_dance",
+                "deep-dance",
+                "深海摇摆舞",
+                4_800,
+            ),
+            (
+                ActivityAction::DeepBubbleBlow,
+                "deep_bubble_blow",
+                "deep-bubble-blow",
+                "吹深海泡泡",
+                4_200,
+            ),
+            (
+                ActivityAction::DeepThinkEureka,
+                "deep_think_eureka",
+                "deep-think-eureka",
+                "深度思考顿悟",
+                4_600,
+            ),
+            (
+                ActivityAction::DeepMaidCurtsy,
+                "deep_maid_curtsy",
+                "deep-maid-curtsy",
+                "鲸尾女仆礼",
+                3_800,
+            ),
+            (
+                ActivityAction::DeepTailBoogie,
+                "deep_tail_boogie",
+                "deep-tail-boogie",
+                "鲸尾律动摇",
+                4_000,
+            ),
+        ] {
+            assert_eq!(action.api_name(), api);
+            assert_eq!(action.idle_action(), Some(id));
+            assert_eq!(action.label_zh(), label);
+            for alias in [api, id, label] {
+                let raw = serde_json::json!({
+                    "action": alias, "durationMs": 1_500, "expression": "sad", "effect": "zzz"
+                })
+                .to_string();
+                let mut plan = parse_activity_plan_for_pet(&raw, 0.5, 0.5, "deep-3d").unwrap();
+                assert_eq!(plan.action, action);
+                assert_eq!(plan.duration_ms, duration_ms);
+                assert_eq!(plan.expression, None);
+                assert_eq!(plan.effect, None);
+                enrich_plan_thoughts(&mut plan, &[], 0);
+                assert!(plan.thought.as_ref().is_some_and(|line| !line.is_empty()));
+                for fallback in [
+                    parse_activity_plan(&raw, 0.5, 0.5),
+                    parse_activity_plan_for_pet(&raw, 0.5, 0.5, "chatgpt-dragon-3d"),
+                ] {
+                    let fallback = fallback.unwrap();
+                    assert_eq!(fallback.action, ActivityAction::Hum);
+                    assert_eq!(fallback.action.idle_action(), Some("hum-sway"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn parses_standard_and_reasoner_outputs_with_strict_clamping() {
@@ -2057,6 +2284,7 @@ mod tests {
     fn prompt_only_contains_pet_desktop_activity_context() {
         use crate::settings::ActivityRangePreset;
         let prompt = build_user_prompt(&ActivityPromptInput {
+            pet_id: String::new(),
             pet_name: DEFAULT_PET_NAME.into(),
             work_area_width: 1440,
             work_area_height: 900,
@@ -2077,10 +2305,11 @@ mod tests {
     }
 
     #[test]
-    fn activity_prompt_uses_builtin_vrm_name_without_an_import() {
+    fn activity_prompt_uses_builtin_vrm_name_and_scopes_deep_idle_actions() {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::under(dir.path());
-        let prompt = build_user_prompt(&ActivityPromptInput {
+        let mut input = ActivityPromptInput {
+            pet_id: "chatgpt-dragon-3d".into(),
             pet_name: pet_name(&paths, "chatgpt-dragon-3d"),
             work_area_width: 1440,
             work_area_height: 900,
@@ -2090,8 +2319,17 @@ mod tests {
             active_minutes: 0,
             recent_actions: Vec::new(),
             recent_thoughts: Vec::new(),
-        });
+        };
+        let prompt = build_user_prompt(&input);
         assert!(prompt.contains("ChatGPT娘"));
+        input.pet_id = DEEPSEEK_PET_ID.into();
+        input.pet_name = pet_name(&paths, DEEPSEEK_PET_ID);
+        let deep_prompt = build_user_prompt(&input);
+        for preset in DEEP_IDLE_ACTIONS {
+            assert!(!prompt.contains(preset.api_name));
+            assert!(deep_prompt.contains(preset.api_name));
+            assert!(deep_prompt.contains(preset.label));
+        }
     }
 
     #[test]
@@ -2208,6 +2446,7 @@ mod tests {
         let client =
             DeepSeekClient::with_endpoint(format!("http://{addr}/chat/completions")).unwrap();
         let input = ActivityPromptInput {
+            pet_id: String::new(),
             pet_name: DEFAULT_PET_NAME.into(),
             work_area_width: 1440,
             work_area_height: 900,

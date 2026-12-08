@@ -87,6 +87,9 @@ async function start(): Promise<void> {
     onIdleActionStart: (actionId, timestamp) => {
       reminder?.idleActionStarted(actionId, timestamp);
     },
+    onIdleActionEnd: (timestamp) => {
+      reminder?.idleActionEnded(timestamp);
+    },
     onEdgeRecoil: (side, timestamp) => {
       reminder?.edgeRecoiled(side, timestamp);
     },

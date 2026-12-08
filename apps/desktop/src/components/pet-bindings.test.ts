@@ -6,7 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import { PetRenderer } from '../animation/renderer';
 import { bindReminder } from './pet-bindings';
 import { mountPet } from './pet';
-import type { EdgePeekState, PetSnapshot, Settings } from '../types';
+import type { EdgePeekState, PetActivityEvent, PetSnapshot, Settings } from '../types';
 import fixture from '../../../../tests/fixtures/events/child-folding.json';
 import dragonModelUrl from '../../../../pet-output/chatgpt-dragon-3d/package/model.vrm?url';
 import neroModelUrl from '../../../../pet-output/nero-padoru-3d/package/model.vrm?url';
@@ -2271,6 +2271,99 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
     expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith('attention', expect.any(Number));
     update({ revision: 3, sessions: [], notifications: [] });
     expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith(false, expect.any(Number));
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('deep-3d 菜单专属动作即时替换自主活动或互动步骤，迟到的结束事件不干扰待机', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const prefs: Settings = {
+    revision: 1, fps: 30, sound: false, ambientSound: true, autostart: false, mutedSources: [],
+    petId: 'deep-3d', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  };
+  let changeSettings!: (value: Settings) => void;
+  let changeSnapshot!: (value: PetSnapshot) => void;
+  const idle: PetSnapshot = { revision: 1, sessions: [], notifications: [] };
+  vi.spyOn(api, 'settings').mockResolvedValue(prefs);
+  vi.spyOn(api, 'settingsEvents').mockImplementation(async (receive) => { changeSettings = receive; return () => {}; });
+  vi.spyOn(api, 'snapshot').mockResolvedValue(idle);
+  vi.spyOn(api, 'snapshots').mockImplementation(async (receive) => { changeSnapshot = receive; return () => {}; });
+  const interruptActivity = vi.spyOn(api, 'interruptPetActivity').mockResolvedValue(undefined);
+  const sound = vi.spyOn(api, 'playPetSound').mockResolvedValue(undefined);
+  const renderer = {
+    mount: vi.fn().mockResolvedValue(undefined), setFps: vi.fn(), setState: vi.fn(() => true),
+    setIdleChoreographyEnabled: vi.fn(), interruptIdleAction: vi.fn(), playIdleAction: vi.fn(() => true),
+  };
+  const handle = bindReminder(document.querySelector('canvas')!, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const deliver = (name: string, payload: unknown) => {
+    const listener = [...vi.mocked(listen).mock.calls].reverse().find(([event]) => event === name);
+    listener![1]({ event: name, id: 1, payload });
+  };
+  const menu = {
+    id: 'menu-action:1', phase: 'update', idleAction: 'deep-dance', idleActionDurationMs: 4800,
+    thought: '深海舞台亮灯啦！',
+  } satisfies PetActivityEvent;
+  try {
+    await vi.waitFor(() => expect(document.querySelector('canvas')?.getAttribute('aria-label')).toBe('deepseek'));
+    deliver('pet:activity', { id: 'roam', phase: 'start', state: 'running-right' });
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
+    deliver('pet:activity', menu);
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('deep-dance', expect.any(Number), 4800);
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
+    expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
+    expect(document.querySelector('.bubble-stack')?.textContent).toContain(menu.thought);
+    expect(sound).toHaveBeenLastCalledWith('ambient_murmur');
+    renderer.setState.mockClear();
+    deliver('pet:activity', { id: 'roam', phase: 'end' });
+    deliver('pet:activity', { id: 'late-roam', phase: 'start', state: 'running-left' });
+    expect(renderer.interruptIdleAction).not.toHaveBeenCalled();
+    expect(renderer.setState).not.toHaveBeenCalled();
+    handle.idleActionEnded(performance.now());
+    deliver('pet:activity', { id: 'next-roam', phase: 'start', state: 'running-left' });
+    expect(renderer.setState).toHaveBeenLastCalledWith('running-left', expect.any(Number), true);
+    deliver('pet:activity', { id: 'next-roam', phase: 'end' });
+
+    handle.click({ x: 0.5, y: 0.8, clickCount: 2 });
+    expect(renderer.setState).toHaveBeenLastCalledWith('jumping', expect.any(Number), true);
+    document.querySelector<HTMLButtonElement>('[data-action="pet_play"]')!.click();
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('deep-dance', expect.any(Number), 4800);
+    expect(interruptActivity).toHaveBeenCalledTimes(1);
+    handle.click({ x: 0.5, y: 0.68, altKey: true });
+    deliver('pet:activity', { ...menu, id: 'menu-action:2', idleAction: 'deep-bubble-blow', idleActionDurationMs: 4200 });
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('deep-bubble-blow', expect.any(Number), 4200);
+    expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
+    renderer.setState.mockClear();
+    handle.animationEnded('jumping', performance.now());
+    expect(renderer.setState).not.toHaveBeenCalled();
+
+    handle.click({ x: 0.5, y: 0.68, shiftKey: true });
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('deep-dance', expect.any(Number), 4800);
+    renderer.playIdleAction.mockClear();
+    for (const edge of [{ side: 'left', dragging: false }, { side: null, dragging: true }]) {
+      deliver('pet:edge-state', edge);
+      deliver('pet:activity', menu);
+    }
+    expect(renderer.playIdleAction).not.toHaveBeenCalled();
+    deliver('pet:edge-state', { side: null, dragging: false });
+    const urgent = { ...singleAttentionSnapshot(), revision: 2 };
+    changeSnapshot(urgent);
+    expect(renderer.setState).toHaveBeenLastCalledWith('review', expect.any(Number));
+    deliver('pet:activity', menu);
+    expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
+    changeSnapshot({ ...urgent, revision: 3 });
+    expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
+    handle.idleActionEnded(performance.now());
+    expect(renderer.setState).toHaveBeenLastCalledWith('review', expect.any(Number));
+    renderer.playIdleAction.mockClear();
+    changeSettings({ ...prefs, revision: 2, petId: 'chatgpt-dragon-3d' });
+    deliver('pet:activity', menu);
+    deliver('pet:activity', { ...menu, id: 'roam:2', phase: 'start' });
+    expect(renderer.playIdleAction).not.toHaveBeenCalled();
   } finally {
     handle.stop();
     vi.restoreAllMocks();

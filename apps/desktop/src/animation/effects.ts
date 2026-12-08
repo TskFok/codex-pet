@@ -195,21 +195,22 @@ export class PetEffects {
 
   constructor(private readonly workStage = false) {}
 
-  trigger(effect: InteractionEffect, nowMs: number): void {
+  trigger(effect: InteractionEffect, nowMs: number, stageCoordinates = false): void {
     const bounce = effect.bounce ?? 1;
     if (bounce > 0) {
       this.bounce = { startedAt: nowMs, intensity: clamp(bounce, 0.3, 1.6) };
     }
-    this.spawnBurst(effect.x, effect.y, effect.kind, nowMs, effect.count);
+    this.spawnBurst(effect.x, effect.y, effect.kind, nowMs, effect.count, stageCoordinates);
   }
 
-  spawnBurst(x: number, y: number, kind: PetEffectKind, nowMs: number, count?: number): void {
+  spawnBurst(x: number, y: number, kind: PetEffectKind, nowMs: number, count?: number, stageCoordinates = false): void {
     const spec = KIND_SPECS[kind];
     const floating = kind === 'zzz' || kind === 'question' || kind === 'bubble' || kind === 'code' || kind === 'sweat'
       ? FLOATING_SPECS[kind] : undefined;
     const total = clamp(count ?? spec.count, 1, 10);
-    const originX = this.workStage ? clamp(x, 0.06, 0.94) : clamp(x, 0.16, 0.84);
-    const originY = this.workStage ? clamp(y, 0.10, 0.90) : clamp(y, 0.38, 0.9);
+    const wholeStage = this.workStage || stageCoordinates;
+    const originX = wholeStage ? clamp(x, 0.06, 0.94) : clamp(x, 0.16, 0.84);
+    const originY = clamp(y, wholeStage ? 0.10 : 0.38, 0.9);
     for (let i = 0; i < total; i++) {
       const seq = this.sequence++;
       const spread = total === 1 ? 0 : (i / (total - 1)) * 2 - 1;

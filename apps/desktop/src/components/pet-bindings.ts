@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, observeSnapshot } from '../api';
 import { isPetExpressionId } from '../animation/expressions';
+import { isIdleActionAvailable } from '../animation/idle-actions';
 import { isTaskFeedbackState } from '../animation/task-feedback';
 import { builtinPets, defaultPet } from '../assets/builtin-pets';
 import type { AlphaMask } from '../animation/hit-mask';
@@ -212,6 +213,7 @@ export function bindReminder(
   let interactionQueue: InteractionStep[] = [];
   let interactionStep: { state: string; timed: boolean } | undefined;
   let interactionStepTimer: ReturnType<typeof setTimeout> | undefined;
+  let interactiveIdleAction = false;
   let autonomousActivity: { id: string; state?: string; idleAction?: boolean } | undefined;
   let soundedActivityId: string | undefined;
   let lastTaskKey: string | undefined;
@@ -244,7 +246,8 @@ export function bindReminder(
     edgeState = next;
     const now = performance.now();
     pet.renderer.setEdgePeek?.(next, now);
-    if ((entered || startedDrag) && (autonomousActivity || interactionStep)) {
+    if ((entered || startedDrag) && (autonomousActivity || interactionStep || interactiveIdleAction)) {
+      interactiveIdleAction = false;
       clearAutonomousActivity();
       restoreAfterInteraction(now);
     } else if (dragChanged) {
@@ -253,7 +256,7 @@ export function bindReminder(
   }
 
   function mouseAllowed() {
-    return !stopped && !validationState && !edgeState.dragging && !autonomousActivity &&
+    return !stopped && !validationState && !edgeState.dragging && !autonomousActivity && !interactiveIdleAction &&
       !activeAnimation && !mouseTaskBlocked && desiredState === 'idle';
   }
 
@@ -564,12 +567,32 @@ export function bindReminder(
     restoreAfterInteraction(nowMs);
   }
 
+  function playInteractiveIdleAction(action: IdleActionId, nowMs: number, durationMs?: number): boolean {
+    if (
+      edgeState.side || edgeState.dragging || !isIdleActionAvailable(action, selectedPet) ||
+      !pet.renderer.playIdleAction?.(action, nowMs, durationMs)
+    ) return false;
+    clearInteractionAnimation();
+    clearAutonomousActivity();
+    activeAnimation = undefined;
+    interactiveIdleAction = true;
+    pet.renderer.setState('idle', nowMs);
+    syncIdleChoreography(nowMs);
+    return true;
+  }
+
   function applyInteraction(
     outcome: InteractionOutcome | undefined,
     nowMs: number,
     options?: { fromAction?: boolean; fromClick?: boolean; sourceBubbleId?: string },
   ) {
-    if (!outcome || stopped) return;
+    if (!outcome || stopped) return false;
+    const wasAutonomous = Boolean(autonomousActivity);
+    const playedIdleAction = !validationState && outcome.idleAction !== undefined &&
+      playInteractiveIdleAction(outcome.idleAction, nowMs, outcome.idleActionDurationMs);
+    if (playedIdleAction && (wasAutonomous || options?.fromAction)) {
+      void api.interruptPetActivity().catch(() => {});
+    }
     if (!validationState && outcome.sound && (settings?.interactionSound ?? true)) {
       void Promise.resolve(api.playPetSound(outcome.sound)).catch(console.error);
     }
@@ -596,6 +619,7 @@ export function bindReminder(
       if (removed) renderStack(true);
     }
     if (!validationState && outcome.steps && outcome.steps.length > 0) {
+      interactiveIdleAction = false;
       activeAnimation = undefined;
       interactionQueue = [...outcome.steps];
       playNextInteractionStep(nowMs);
@@ -606,6 +630,7 @@ export function bindReminder(
         replaceRecentInteraction: options?.fromClick,
       });
     }
+    return playedIdleAction;
   }
 
   function handlePetClick(event: PetClickEvent) {
@@ -618,6 +643,8 @@ export function bindReminder(
           y >= rect.y && y < rect.y + rect.height)) return;
     }
     const now = performance.now();
+    const wasInteractiveIdle = interactiveIdleAction;
+    interactiveIdleAction = false;
     pet.renderer.interruptIdleAction?.(now);
     if (edgeState.side) {
       if (edgeState.dragging || undocking) return;
@@ -627,13 +654,13 @@ export function bindReminder(
         void api.undockPetEdge().then((moved) => {
           if (!moved || stopped || edgeState.dragging) return;
           const time = performance.now();
-          applyInteraction(interactions.handleEdgeUndock(time, { petName }), time, { fromClick: true });
+          applyInteraction(interactions.handleEdgeUndock(time, { petName, petId: selectedPet }), time, { fromClick: true });
         }).catch(console.error).finally(() => { undocking = false; });
       } else if (!taskPeek) {
         const stage = pet.renderer.triggerEdgePeekCaught
           ? pet.renderer.triggerEdgePeekCaught(now)
           : (pet.renderer.triggerEdgePeekStartle?.(now), 'startle' as const);
-        applyInteraction(interactions.handleEdgeClick(event, now, { petName }, stage), now, { fromClick: true });
+        applyInteraction(interactions.handleEdgeClick(event, now, { petName, petId: selectedPet }, stage), now, { fromClick: true });
         clearEdgeRepositionTimer();
         if (stage === 'startle' && !validationState && !hasUrgentEdgeReminder()) {
           // 捉迷藏彩蛋：被点中惊跳缩回后，偷偷沿着当前屏幕侧边换个高度继续藏
@@ -656,16 +683,17 @@ export function bindReminder(
       clearAutonomousActivity();
       void api.interruptPetActivity().catch(() => {});
     }
-    applyInteraction(
+    const playedIdleAction = applyInteraction(
       interactions.handleClick(event, now, {
         petName,
+        petId: selectedPet,
         snapshot,
         notifySubagents: notifySubagentsEnabled(),
       }),
       now,
       { fromClick: true },
     );
-    if (wasAutonomous && !interactionStep) restoreAfterInteraction(now);
+    if ((wasAutonomous || wasInteractiveIdle) && !interactionStep && !playedIdleAction) restoreAfterInteraction(now);
     if (mouseAllowed()) pet.renderer.handlePointerClick?.({ x: event.x, y: event.y }, now);
   }
 
@@ -694,6 +722,8 @@ export function bindReminder(
       applyEdgeState({ side: nextEdge, dragging: false });
     }
     const now = performance.now();
+    const wasInteractiveIdle = interactiveIdleAction;
+    interactiveIdleAction = false;
     pet.renderer.interruptIdleAction?.(now);
     const wasAutonomous = Boolean(autonomousActivity);
     clearAutonomousActivity();
@@ -701,20 +731,22 @@ export function bindReminder(
     applyInteraction(
       interactions.handleDragEnd(now, {
         petName,
+        petId: selectedPet,
         snapshot,
         notifySubagents: notifySubagentsEnabled(),
       }, event?.edge),
       now,
     );
-    if (wasAutonomous && !interactionStep) restoreAfterInteraction(now);
+    if ((wasAutonomous || wasInteractiveIdle) && !interactionStep) restoreAfterInteraction(now);
   }
 
   function handleAutonomousActivity(event: PetActivityEvent) {
     if (stopped || validationState) return;
     const now = performance.now();
     if (event.phase === 'end') {
-      if (!autonomousActivity || autonomousActivity.id === event.id) {
-        if (autonomousActivity) pet.renderer.interruptIdleAction?.(now);
+      // 用户触发专属动作后，旧活动的结束事件可能稍晚到达。
+      if (autonomousActivity?.id === event.id) {
+        pet.renderer.interruptIdleAction?.(now);
         clearAutonomousActivity();
         if (!interactionStep) {
           if (snapshot) sync();
@@ -726,10 +758,19 @@ export function bindReminder(
       }
       return;
     }
+    if (event.idleAction && !isIdleActionAvailable(event.idleAction, selectedPet)) return;
+    if (event.id.startsWith('menu-action:') && event.idleAction) {
+      if (!playInteractiveIdleAction(event.idleAction, now, event.idleActionDurationMs)) return;
+      if (event.thought) pushActivityBubble(event, now);
+      if (settings?.ambientSound ?? true) {
+        void Promise.resolve(api.playPetSound('ambient_murmur')).catch(console.error);
+      }
+      return;
+    }
     const isMenuExpression = event.id.startsWith('menu-expression:') && event.expression !== undefined;
     if (
       !isMenuExpression &&
-      (edgeState.side || edgeState.dragging || interactionStep || hasUrgentAttention() ||
+      (edgeState.side || edgeState.dragging || interactionStep || interactiveIdleAction || hasUrgentAttention() ||
         activeAnimation || (event.idleAction && desiredState !== 'idle'))
     ) return;
     // 休息间隔中的纯碎碎念或右键触发的纯表情演示不抢占鼠标视线追踪与待机动作编排。
@@ -1260,6 +1301,7 @@ export function bindReminder(
               applyInteraction(
                 interactions.handleAction(action, now, {
                   petName,
+                  petId: selectedPet,
                   snapshot,
                   notifySubagents: notifySubagentsEnabled(),
                 }),
@@ -1533,6 +1575,7 @@ export function bindReminder(
       result.state === 'waiting' ||
       pendingAnimation;
     if (taskChanged && desiredState !== 'idle') {
+      interactiveIdleAction = false;
       pet.renderer.interruptIdleAction?.(now);
       if (urgentTask) clearInteractionAnimation();
       clearAutonomousActivity();
@@ -1542,11 +1585,12 @@ export function bindReminder(
       }
     }
     if (validationState) {
+      interactiveIdleAction = false;
       clearInteractionAnimation();
       clearAutonomousActivity();
       activeAnimation = undefined;
       pet.renderer.setState(validationState, now);
-    } else if (!interactionStep && !autonomousActivity?.state && !autonomousActivity?.idleAction) {
+    } else if (!interactionStep && !interactiveIdleAction && !autonomousActivity?.state && !autonomousActivity?.idleAction) {
       if (animationCompleted) {
         activeAnimation = undefined;
         pet.renderer.setState(result.fallbackState, now);
@@ -1587,6 +1631,7 @@ export function bindReminder(
     sync();
     const petId = value.petId;
     if (selectedPet === petId) return;
+    interactiveIdleAction = false;
     selectedPet = petId;
     const token = ++change;
     try {
@@ -1772,6 +1817,11 @@ export function bindReminder(
       if (settings?.ambientSound ?? true) {
         void Promise.resolve(api.playPetSound('ambient_murmur')).catch(console.error);
       }
+    },
+    idleActionEnded(timestamp: number) {
+      if (stopped || !interactiveIdleAction) return;
+      interactiveIdleAction = false;
+      restoreAfterInteraction(timestamp);
     },
     edgeRecoiled(side: EdgeSide, timestamp: number) {
       if (stopped || validationState || edgeState.dragging || edgeState.side !== side || hasUrgentEdgeReminder()) {

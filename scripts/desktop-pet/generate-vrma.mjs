@@ -59,7 +59,14 @@ const SKELETON = [
   { name: 'rightLittleDistal', parent: 47, pos: [-0.016, 0, 0] },
 ];
 
-const BONE_INDEX = Object.fromEntries(SKELETON.map((bone, index) => [bone.name, index]));
+// 专属动作补入模型原生的上胸骨，肩颈保留原有的静止世界位置。
+const DEEP_UPPER_CHEST_Y = 0.075;
+const DEEP_SKELETON = [
+  ...SKELETON.map((bone) => bone.parent === 2
+    ? { ...bone, parent: SKELETON.length, pos: [bone.pos[0], bone.pos[1] - DEEP_UPPER_CHEST_Y, bone.pos[2]] }
+    : bone),
+  { name: 'upperChest', parent: 2, pos: [0, DEEP_UPPER_CHEST_Y, 0] },
+];
 const DEG = Math.PI / 180;
 
 /** 与 Three.js Euler(x, y, z, 'XYZ') 一致的四元数转换。 */
@@ -93,7 +100,7 @@ function alignQuat(prev, next) {
  * - hipsPos?: [x, y, z]（相对于 restHipsPosition y=1.0 的绝对坐标）
  * - bones: Record<boneName, [rxDeg, ryDeg, rzDeg]>
  */
-function buildVrmaGlb(name, durationSec, steps, sample) {
+function buildVrmaGlb(name, durationSec, steps, sample, skeleton = SKELETON) {
   const times = new Float32Array(steps + 1);
   for (let i = 0; i <= steps; i++) {
     times[i] = (durationSec * i) / steps;
@@ -105,7 +112,8 @@ function buildVrmaGlb(name, durationSec, steps, sample) {
   }
 
   // 每个动画写入完整骨骼（含五指），防止 CrossFade 遗留旧手型或旧姿势
-  const coreBones = SKELETON.map((bone) => bone.name);
+  const coreBones = skeleton.map((bone) => bone.name);
+  const boneIndex = Object.fromEntries(coreBones.map((bone, index) => [bone, index]));
 
   const buffers = [];
   const bufferViews = [];
@@ -170,7 +178,7 @@ function buildVrmaGlb(name, durationSec, steps, sample) {
   samplers.push({ input: timeAccessor, interpolation: 'LINEAR', output: hipsTransAcc });
   channels.push({
     sampler: samplers.length - 1,
-    target: { node: BONE_INDEX.hips, path: 'translation' },
+    target: { node: boneIndex.hips, path: 'translation' },
   });
 
   // 所有人形骨骼 rotation 轨道
@@ -190,20 +198,20 @@ function buildVrmaGlb(name, durationSec, steps, sample) {
     samplers.push({ input: timeAccessor, interpolation: 'LINEAR', output: rotAcc });
     channels.push({
       sampler: samplers.length - 1,
-      target: { node: BONE_INDEX[boneName], path: 'rotation' },
+      target: { node: boneIndex[boneName], path: 'rotation' },
     });
   }
 
   // 构建 glTF 节点树
   const childrenMap = new Map();
-  SKELETON.forEach((bone, idx) => {
+  skeleton.forEach((bone, idx) => {
     if (bone.parent >= 0) {
       if (!childrenMap.has(bone.parent)) childrenMap.set(bone.parent, []);
       childrenMap.get(bone.parent).push(idx);
     }
   });
 
-  const nodes = SKELETON.map((bone, idx) => {
+  const nodes = skeleton.map((bone, idx) => {
     const node = {
       name: bone.name,
       translation: bone.pos,
@@ -214,7 +222,7 @@ function buildVrmaGlb(name, durationSec, steps, sample) {
   });
 
   const humanBones = {};
-  SKELETON.forEach((bone, idx) => {
+  skeleton.forEach((bone, idx) => {
     humanBones[bone.name] = { node: idx };
   });
 
@@ -514,6 +522,254 @@ function pointerGesture(side, press = 0) {
     [`${side}IndexDistal`]: [0, 0, s * (6 + 10 * press)],
   };
 }
+
+const DEEP_STAND = { hipsPos: [0, 1, 0], bones: standBase() };
+
+/** 左侧姿态作为基准，右侧手臂和手腕沿身体中线镜像。 */
+function deepArm(side, upper, lower, wrist, curl = 0.15, spread = 0.4) {
+  const sign = side === 'left' ? 1 : -1;
+  const mirror = ([x, y, z]) => [x, y * sign, z * sign];
+  return {
+    [`${side}UpperArm`]: mirror(upper),
+    [`${side}LowerArm`]: mirror(lower),
+    [`${side}Hand`]: mirror(wrist),
+    ...handCurl(side, curl, spread),
+  };
+}
+
+function deepStandingPose(strength, hipsPos, bones) {
+  return {
+    hipsPos: lerp3(DEEP_STAND.hipsPos, hipsPos, strength),
+    bones: blendPose(DEEP_STAND.bones, standBase(bones), strength),
+  };
+}
+
+/** 在表演的定势之间缓入缓出，整段动作从同一站姿出入。 */
+function deepPoseSequence(poses) {
+  const frames = [[0, DEEP_STAND], ...poses.map(([at, hipsPos, pose]) =>
+    [at, { hipsPos, bones: standBase(pose) }]), [1, DEEP_STAND]];
+  return (u) => {
+    const next = frames.findIndex(([at]) => at > u);
+    if (next === -1) return DEEP_STAND;
+    const [start, a] = frames[next - 1];
+    const [end, b] = frames[next];
+    const mix = smoothstep((u - start) / (end - start));
+    return { hipsPos: lerp3(a.hipsPos, b.hipsPos, mix), bones: blendPose(a.bones, b.bones, mix) };
+  };
+}
+
+function deepDanceSample(u) {
+  const strength = smoothstep(u / 0.12) * smoothstep((1 - u) / 0.14);
+  const beat = sin(u, 4, -0.3);
+  const knee = sin(u, 4, -0.9) ** 2;
+  const leftTap = Math.max(0, beat) ** 2;
+  const rightTap = Math.max(0, -beat) ** 2;
+  const cheer = smoothstep((u - 0.43) / 0.12) * smoothstep((0.81 - u) / 0.13);
+  const wink = smoothstep((u - 0.76) / 0.1);
+  const waveArm = (side, wave) => {
+    const lift = lerp(-20 + 41 * wave, 57 + 7 * knee, cheer);
+    return deepArm(side, [-15, -14 + 12 * wave, lift],
+      [6, -28 - 16 * cheer, 22 + 18 * wave], [-20, 8, 18 * wave], 0.1, 0.8);
+  };
+  return deepStandingPose(strength, [0.037 * beat, 0.998 - 0.024 * knee, 0], {
+    hips: [2, 9 * beat, -6 * beat],
+    spine: [3 + 3 * knee, -4 * beat, 8 * beat],
+    chest: [1, -6 * beat, 2 * beat],
+    upperChest: [-6 * cheer, 0, 3 * beat],
+    head: [-3 - 4 * cheer, 5 * beat, -7 * beat + 12 * wink],
+    ...waveArm('left', beat),
+    ...waveArm('right', lerp(-beat, 0.82, wink)),
+    leftUpperLeg: [-5 - 14 * knee - 10 * leftTap, 7, 6],
+    leftLowerLeg: [8 + 23 * knee + 16 * leftTap, 0, 0],
+    leftFoot: [-3 - 8 * knee + 9 * leftTap, 2, 0],
+    rightUpperLeg: [-5 - 14 * knee - 10 * rightTap, -7, -6],
+    rightLowerLeg: [8 + 23 * knee + 16 * rightTap, 0, 0],
+    rightFoot: [-3 - 8 * knee + 9 * rightTap, -2, 0],
+  });
+}
+
+const deepBubbleCup = {
+  ...deepArm('left', [58, -39, 71], [-10, 63, 93], [-26, -8, 12], 0.32, 0.22),
+  ...deepArm('right', [58, -39, 71], [-10, 63, 93], [-26, -8, 12], 0.32, 0.22),
+  leftShoulder: [0, -3, 1],
+  rightShoulder: [0, 3, -1],
+};
+
+const deepBubbleBlowSample = deepPoseSequence([
+  // 吸气微蹲，手掌从脸颊外侧捧起。
+  [0.18, [0, 0.957, 0.014], {
+    ...deepBubbleCup,
+    spine: [9, 0, 0], chest: [4, 0, 0], head: [7, 0, 0],
+    leftUpperLeg: [-19, 6, 4], rightUpperLeg: [-19, -6, -4],
+    leftLowerLeg: [32, 0, 0], rightLowerLeg: [32, 0, 0],
+    leftFoot: [-11, 0, 0], rightFoot: [-11, 0, 0],
+  }],
+  [0.32, [0, 0.981, 0.021], {
+    ...deepBubbleCup, chest: [9, 0, 0], head: [-7, -2, 3],
+  }],
+  [0.43, [0.006, 0.969, 0.028], {
+    ...deepBubbleCup, chest: [7, 2, 1], head: [-9, 3, -4],
+  }],
+  [0.55, [0.013, 1.002, 0.016], {
+    ...deepArm('left', [46, -49, 43], [3, 34, 91], [-18, 6, 10], 0.22),
+    ...deepArm('right', [40, -45, 39], [0, 30, 82], [-20, 3, 7], 0.22),
+    spine: [0, -7, 0], head: [-17, 6, 6],
+  }],
+  [0.66, [0, 0.962, 0.018], {
+    ...deepArm('left', [-17, -16, -40], [0, -37, 6], [4, 0, 10]),
+    ...deepArm('right', [25, -21, 47], [20, -9, 46], [-12, 0, 5]),
+    head: [-22, -9, 2],
+    leftUpperLeg: [-18, 6, 5], rightUpperLeg: [-17, -5, -4],
+    leftLowerLeg: [29, 0, 0], rightLowerLeg: [26, 0, 0],
+    leftFoot: [-9, 0, 0], rightFoot: [-7, 0, 0],
+  }],
+  // 指尖在泡泡上升的方向轻点，双脚顺势离地。
+  [0.76, [-0.018, 1.103, 0.021], {
+    ...deepArm('left', [-10, -8, -32], [0, -26, 14], [-12, 0, 10], 0.08, 0.63),
+    ...deepArm('right', [25, -27, 71], [30, 23, 21], [-7, 0, 4]),
+    ...pointerGesture('right'),
+    spine: [0, -7, -4], head: [-17, -10, 3],
+    leftUpperLeg: [-10, 6, 8], leftLowerLeg: [22, 0, 0], leftFoot: [12, 0, 0],
+    rightUpperLeg: [-5, -6, -6], rightLowerLeg: [15, 0, 0], rightFoot: [9, 0, 0],
+  }],
+  [0.88, [-0.008, 0.972, 0.007], {
+    ...deepArm('right', [9, -15, 19], [18, -22, 36], [-16, 1, 6], 0.08, 0.68),
+    chest: [6, 0, 0], head: [-7, -3, 9],
+    leftUpperLeg: [-12, 6, 4], rightUpperLeg: [-12, -6, -4],
+    leftLowerLeg: [22, 0, 0], rightLowerLeg: [22, 0, 0],
+  }],
+]);
+
+const deepThinkSupport = deepArm('left', [-94, -32, -137], [21, -42, -10], [-20, 15, 12], 0.27, 0.12);
+const deepThinkChin = {
+  ...deepArm('right', [104, -62, 110], [2, 41, 97], [-15, 12, 20]),
+  ...pointerGesture('right', 0.6),
+};
+const deepThinkWaist = deepArm('left', [-33, -24, -35], [-60, -28, -117], [15, 6, -16], 0.32, 0.18);
+
+const deepThinkEurekaSample = deepPoseSequence([
+  // 先抬前臂再向胸前交叠，为托肘与点下巴留出空间。
+  [0.12, [0.011, 0.983, 0], {
+    ...deepArm('left', [-32, -28, -38], [9, -61, 6], [0, 4, 13]),
+    ...deepArm('right', [34, -45, 40], [4, 11, 84], [-4, 12, 13], 0.24),
+    spine: [4, -4, 2], head: [8, 6, -6],
+  }],
+  [0.24, [0.021, 0.98, 0.005], {
+    ...deepThinkSupport, ...deepThinkChin,
+    hips: [0, 4, -4], spine: [3, -5, 3], head: [12, 7, -12],
+  }],
+  [0.42, [0.016, 0.979, 0.011], {
+    ...deepThinkSupport, ...deepThinkChin,
+    hips: [1, 3, -3], spine: [7, -3, 2], head: [16, 2, -17],
+    ...pointerGesture('right', 0.82),
+  }],
+  [0.50, [0.004, 0.963, 0], {
+    ...deepArm('left', [-27, -26, -33], [0, -45, -3], [3, 2, 8]),
+    ...deepArm('right', [32, -37, 48], [0, 19, 65], [7, 1, 12]),
+    head: [-1, -7, -5],
+    leftUpperLeg: [-18, 5, 4], rightUpperLeg: [-21, -6, -5],
+    leftLowerLeg: [32, 0, 0], rightLowerLeg: [36, 0, 0],
+  }],
+  // 右手食指在跳跃最高处指向灵感，左手向外配重。
+  [0.58, [-0.015, 1.121, 0], {
+    ...deepArm('left', [-12, -11, -21], [4, -29, 10], [0, 4, 13], 0.08, 0.66),
+    ...deepArm('right', [18, -6, 69], [19, 19, 27], [3, 2, -3]),
+    ...pointerGesture('right'),
+    hips: [-3, -7, 5], spine: [0, 1, -4], head: [-15, -12, 4],
+    leftUpperLeg: [-15, 5, 8], leftLowerLeg: [28, 0, 0], leftFoot: [17, 0, 0],
+    rightUpperLeg: [-9, -5, -5], rightLowerLeg: [18, 0, 0], rightFoot: [12, 0, 0],
+  }],
+  [0.70, [-0.009, 0.963, 0], {
+    ...deepThinkWaist,
+    ...deepArm('right', [19, -12, 60], [16, 22, 35], [3, 4, 9]),
+    ...pointerGesture('right', 0.12),
+    chest: [5, -6, -3], head: [-8, -4, 7],
+    leftUpperLeg: [-14, 5, 5], rightUpperLeg: [-14, -5, -5],
+    leftLowerLeg: [24, 0, 0], rightLowerLeg: [24, 0, 0],
+  }],
+  [0.84, [0.021, 1.007, 0], {
+    ...deepThinkWaist,
+    ...deepArm('right', [-17, -19, -34], [0, -41, 6], [2, 0, 14], 0.26),
+    hips: [0, 11, -6], spine: [1, -5, 5], chest: [-4, 1, 0], head: [-6, 7, -11],
+  }],
+]);
+
+const deepCurtsySkirt = {
+  ...deepArm('left', [13, -18, -39], [12, -15, 13], [10, 13, -8], 0.43, 0.12),
+  ...deepArm('right', [13, -18, -39], [12, -15, 13], [10, 13, -8], 0.43, 0.12),
+};
+const deepCurtsySalute = deepArm('right', [41, -15, 55], [14, 55, 56], [-26, 7, 4], 0.1, 0.34);
+
+const deepMaidCurtsySample = deepPoseSequence([
+  [0.16, [0.014, 1, 0], {
+    ...deepCurtsySkirt, hips: [0, -4, -3], head: [-4, 3, 5],
+    rightUpperLeg: [6, -9, -7], rightLowerLeg: [13, 0, 0], rightFoot: [11, 0, 0],
+  }],
+  // 手背沿宽裙摆外沿，重心留在前脚，另一脚点在身后。
+  [0.33, [0.024, 0.924, 0.01], {
+    ...deepCurtsySkirt,
+    hips: [-3, -8, -5], spine: [12, 6, 4], chest: [7, 0, 0], head: [11, -3, 7],
+    leftUpperLeg: [-26, 4, 5], leftLowerLeg: [43, 0, 0], leftFoot: [-15, 0, 0],
+    rightUpperLeg: [4, -8, -8], rightLowerLeg: [48, 0, 0], rightFoot: [-6, 0, 0],
+  }],
+  [0.44, [0.026, 0.929, 0.011], {
+    ...deepCurtsySkirt,
+    hips: [-2, -6, -4], spine: [10, 5, 4], chest: [6, 0, 0], head: [6, -2, 6],
+    leftUpperLeg: [-25, 5, 5], leftLowerLeg: [41, 0, 0], leftFoot: [-14, 0, 0],
+    rightUpperLeg: [2, -8, -7], rightLowerLeg: [46, 0, 0], rightFoot: [-4, 0, 0],
+  }],
+  [0.58, [0.007, 1.012, -0.012], {
+    ...deepArm('left', [4, -6, -38], [10, -19, 15], [3, 6, 4]),
+    ...deepArm('right', [-12, -13, 11], [16, -15, 33], [-12, 8, 5]),
+    hips: [0, 21, 2], spine: [2, 7, -3], chest: [1, 4, 0], head: [-5, -15, -4],
+    leftUpperLeg: [-5, 8, 7], rightUpperLeg: [-10, -13, -4],
+    leftFoot: [10, 10, 0], rightFoot: [4, 9, 0],
+  }],
+  [0.74, [-0.008, 1.004, 0], {
+    ...deepCurtsySalute,
+    hips: [0, 10, 2], spine: [1, -4, -2], head: [-4, -6, 11],
+  }],
+  [0.84, [-0.007, 1.001, 0], {
+    ...deepArm('right', [46, -27, 54], [5, 48, 66], [-19, 4, 10], 0.18, 0.3),
+    spine: [3, -3, 0], head: [0, -7, 13],
+  }],
+]);
+
+function deepTailBoogieSample(u) {
+  const strength = smoothstep(u / 0.14) * smoothstep((1 - u) / 0.16);
+  const current = sin(u, 2.75, -0.65);
+  const counter = sin(u, 2.75, 0.3);
+  const bob = sin(u, 5.5, -0.6);
+  // 双臂交替拨水，随后一同向外舒展，把剪影让给鲸尾。
+  const glide = smoothstep((u - 0.57) / 0.15) * smoothstep((0.91 - u) / 0.13);
+  const paddle = (side, stroke, recover) => deepArm(side,
+    [-24 - 13 * stroke, -21 - 13 * recover, -31 + 25 * stroke + 26 * glide],
+    [12, -37 + 18 * stroke + 12 * glide, 12 + 17 * recover],
+    [10, -9 - 14 * stroke, -12 + 17 * recover], 0.12 + 0.06 * recover, 0.52);
+  return deepStandingPose(strength, [0.045 * current, 0.986 + 0.021 * bob, 0.009 * counter], {
+    hips: [1, 16 * current, -9 * current],
+    spine: [4, -9 * counter, 9 * counter],
+    chest: [2, -9 * counter, 5 * counter],
+    upperChest: [-5 * glide, -3 * current, 3 * current],
+    head: [-3 - 3 * bob, 8 * current, -9 * counter],
+    ...paddle('left', current, counter),
+    ...paddle('right', -current, -counter),
+    leftUpperLeg: [-9 + 7 * bob, 5, 6 - 3 * current],
+    leftLowerLeg: [15 - 11 * bob, 0, 0],
+    leftFoot: [-5 + 4 * bob, 0, -3 * current],
+    rightUpperLeg: [-9 + 7 * bob, -5, -6 - 3 * current],
+    rightLowerLeg: [15 - 11 * bob, 0, 0],
+    rightFoot: [-5 + 4 * bob, 0, -3 * current],
+  });
+}
+
+const DEEP_ANIMATIONS = {
+  'deep-dance': { duration: 4.8, steps: 144, sample: deepDanceSample },
+  'deep-bubble-blow': { duration: 4.2, steps: 126, sample: deepBubbleBlowSample },
+  'deep-think-eureka': { duration: 4.6, steps: 138, sample: deepThinkEurekaSample },
+  'deep-maid-curtsy': { duration: 3.8, steps: 114, sample: deepMaidCurtsySample },
+  'deep-tail-boogie': { duration: 4.0, steps: 120, sample: deepTailBoogieSample },
+};
 
 const ANIMATIONS = {
   idle: {
@@ -1343,12 +1599,13 @@ const EDGE_ANIMATIONS = {
   'edge-caught-right': { duration: 1.1, steps: 22, sample: mirrorSample(edgeCaughtLeftSample) },
 };
 
-const ALL_ANIMATIONS = { ...ANIMATIONS, ...EDGE_ANIMATIONS };
+const ALL_ANIMATIONS = { ...ANIMATIONS, ...EDGE_ANIMATIONS, ...DEEP_ANIMATIONS };
 
 await mkdir(OUT_DIR, { recursive: true });
 let totalBytes = 0;
 for (const [name, spec] of Object.entries(ALL_ANIMATIONS)) {
-  const glb = buildVrmaGlb(name, spec.duration, spec.steps, spec.sample);
+  const skeleton = Object.hasOwn(DEEP_ANIMATIONS, name) ? DEEP_SKELETON : SKELETON;
+  const glb = buildVrmaGlb(name, spec.duration, spec.steps, spec.sample, skeleton);
   await writeFile(join(OUT_DIR, `${name}.vrma`), glb);
   totalBytes += glb.byteLength;
 }

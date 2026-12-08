@@ -73,6 +73,7 @@ export function mountPet(
     onDraw: (timestamp: number, state: string, sample: AnimationSample) => void;
     onAnimationEnd?: (state: string, timestamp: number) => void;
     onIdleActionStart?: (actionId: IdleActionId, timestamp: number) => void;
+    onIdleActionEnd?: (timestamp: number) => void;
     onEdgeRecoil?: (side: EdgeSide, timestamp: number) => void;
   },
 ): { renderer: PetRenderer; ready: Promise<void>; mountDefault: () => Promise<void> } {

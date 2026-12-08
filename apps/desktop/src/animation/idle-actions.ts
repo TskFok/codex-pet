@@ -32,6 +32,7 @@ interface IdleChoreographyOptions {
   enabled: boolean;
   hasLookDirections: boolean;
   availableStates: ReadonlySet<string>;
+  petId?: string;
 }
 
 export interface IdleChoreographyFrame {
@@ -41,25 +42,32 @@ export interface IdleChoreographyFrame {
   yawRad?: number;
   lookX?: number;
   lookY?: number;
+  inertiaX?: number;
+  inertiaY?: number;
   lookDirectionIndex?: number;
   expression?: PetExpressionId;
-  effect?: InteractionEffect;
+  effect?: IdleEffect;
+  additionalEffects?: readonly IdleEffect[];
   activeAction?: IdleActionId;
+  progress?: number;
 }
 
 type ActionPose = Pick<
   IdleChoreographyFrame,
-  'transform' | 'lookDirectionIndex' | 'spriteState' | 'clipId' | 'yawRad' | 'lookX' | 'lookY' | 'expression'
+  'transform' | 'lookDirectionIndex' | 'spriteState' | 'clipId' | 'yawRad' | 'lookX' | 'lookY' | 'expression' |
+  'inertiaX' | 'inertiaY'
 >;
 type ActionContext = Omit<IdleChoreographyOptions, 'enabled'> & { side: number };
 type Keyframe = readonly [progress: number, pose?: Partial<SpriteTransform>];
-type EffectPulse = { at: number; effect: InteractionEffect };
+type IdleEffect = InteractionEffect & { anchor?: 'face' | 'rightHand' };
+type EffectPulse = { at: number; effect: IdleEffect };
 
 interface IdleAction {
   label: string;
   durationMs: number;
   weight: number;
   lookWeight?: number;
+  onlyPets?: readonly string[];
   pose: (t: number, context: ActionContext) => ActionPose;
   pulses: readonly EffectPulse[];
 }
@@ -70,6 +78,7 @@ const MAX_REST_MS = 8200;
 const BASELINE_FADE_MS = 480;
 const RECENT_ACTIONS = 3;
 const REST_FRAME: IdleChoreographyFrame = { transform: IDENTITY_TRANSFORM };
+const DEEP_ONLY = ['deep-3d'] as const;
 
 function smoothstep(t: number): number {
   const u = Math.max(0, Math.min(1, t));
@@ -108,8 +117,8 @@ function direction(index: number): number {
   return (index + 16) % 16;
 }
 
-function pulse(at: number, kind: InteractionEffect['kind'], count = 1, x = 0.5, y = 0.66): EffectPulse {
-  return { at, effect: { kind, count, x, y, bounce: 0 } };
+function pulse(at: number, kind: InteractionEffect['kind'], count = 1, x = 0.5, y = 0.66, anchor?: IdleEffect['anchor']): EffectPulse {
+  return { at, effect: { kind, count, x, y, bounce: 0, ...(anchor && { anchor }) } };
 }
 
 const GLANCE_POSES: readonly Keyframe[] = [
@@ -370,9 +379,106 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     },
     pulses: [pulse(0.25, 'bubble', 2, 0.58), pulse(0.48, 'bubble', 1, 0.42), pulse(0.68, 'bubble', 2, 0.55)],
   },
+  'deep-dance': {
+    label: '深海摇摆舞', durationMs: 4800, weight: 16, onlyPets: DEEP_ONLY,
+    pose: (t) => {
+      const strength = envelope(t, 0.12, 0.16);
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId: 'deep-dance',
+        inertiaX: 0.54 * Math.sin(4 * TAU * t) * strength,
+        inertiaY: 0.12 * Math.sin(8 * TAU * t) * strength,
+        expression: t < 0.48 ? 'happy' : t < 0.84 ? 'excited' : t < 0.96 ? 'wink' : undefined,
+      };
+    },
+    pulses: [
+      pulse(0.12, 'note', 2, 0.36, 0.45),
+      pulse(0.42, 'sparkle', 3, 0.62, 0.42),
+      pulse(0.68, 'note', 2, 0.61, 0.30),
+      pulse(0.86, 'heart', 2, 0.43, 0.35),
+    ],
+  },
+  'deep-bubble-blow': {
+    label: '吹深海泡泡', durationMs: 4200, weight: 15, onlyPets: DEEP_ONLY,
+    pose: (t) => {
+      const follow = smoothstep((t - 0.24) / 0.39) * smoothstep((1 - t) / 0.22);
+      const pop = Math.max(0, (t - 0.7) / 0.3);
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId: 'deep-bubble-blow',
+        lookX: 0.24 * Math.sin(TAU * (t - 0.4)) * follow,
+        lookY: -0.65 * follow,
+        inertiaY: 0.16 * Math.sin(TAU * pop) * envelope(pop, 0.22, 0.42),
+        expression: t < 0.19 ? 'shy' : t < 0.53 ? 'surprised' : t < 0.8 ? 'excited' : t < 0.97 ? 'happy' : undefined,
+      };
+    },
+    pulses: [
+      pulse(0.22, 'bubble', 2, 0.5, 0.38, 'face'),
+      pulse(0.35, 'bubble', 2, 0.5, 0.38, 'face'),
+      pulse(0.49, 'bubble', 3, 0.5, 0.38, 'face'),
+      pulse(0.76, 'sparkle', 3, 0.38, 0.28, 'rightHand'),
+    ],
+  },
+  'deep-think-eureka': {
+    label: '深度思考顿悟', durationMs: 4600, weight: 14, onlyPets: DEEP_ONLY,
+    pose: (t) => {
+      const insight = smoothstep((t - 0.5) / 0.07) * smoothstep((0.73 - t) / 0.13);
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId: 'deep-think-eureka',
+        lookY: 0.24 * envelope(t, 0.18, 0.42) * (1 - smoothstep((t - 0.43) / 0.12)) - 0.34 * insight,
+        inertiaY: 0.23 * insight,
+        expression: t < 0.51 ? 'confused' : t < 0.58 ? 'surprised' : t < 0.76 ? 'excited' : t < 0.96 ? 'smug' : undefined,
+      };
+    },
+    pulses: [
+      pulse(0.18, 'question', 1, 0.62, 0.36),
+      pulse(0.39, 'code', 3, 0.41, 0.34),
+      pulse(0.56, 'sparkle', 3, 0.38, 0.26),
+      pulse(0.56, 'star', 2, 0.61, 0.28),
+    ],
+  },
+  'deep-maid-curtsy': {
+    label: '鲸尾女仆礼', durationMs: 3800, weight: 13, onlyPets: DEEP_ONLY,
+    pose: (t) => ({
+      transform: IDENTITY_TRANSFORM,
+      clipId: 'deep-maid-curtsy',
+      inertiaX: 0.42 * Math.sin(TAU * (t - 0.45)) * envelope(t, 0.25, 0.22),
+      expression: t < 0.59 ? 'happy' : t < 0.79 ? 'wink' : t < 0.97 ? 'shy' : undefined,
+    }),
+    pulses: [pulse(0.30, 'sparkle', 2, 0.62, 0.63), pulse(0.76, 'heart', 2, 0.43, 0.4)],
+  },
+  'deep-tail-boogie': {
+    label: '鲸尾律动摇', durationMs: 4000, weight: 15, onlyPets: DEEP_ONLY,
+    pose: (t) => {
+      const strength = envelope(t, 0.14, 0.2);
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId: 'deep-tail-boogie',
+        inertiaX: 0.7 * Math.sin(2.75 * TAU * t - 0.65) * strength,
+        inertiaY: 0.14 * Math.sin(5.5 * TAU * t - 0.6) * strength,
+        expression: t < 0.39 ? 'smug' : t < 0.75 ? 'excited' : t < 0.97 ? 'happy' : undefined,
+      };
+    },
+    pulses: [pulse(0.18, 'bubble', 2, 0.63, 0.61), pulse(0.48, 'note', 2, 0.37, 0.42), pulse(0.76, 'sparkle', 3, 0.57, 0.6)],
+  },
 };
 
 const ACTION_IDS = Object.keys(IDLE_ACTIONS) as IdleActionId[];
+
+export function isIdleActionAvailable(id: string, petId?: string): id is IdleActionId {
+  if (!Object.prototype.hasOwnProperty.call(IDLE_ACTIONS, id)) return false;
+  const { onlyPets } = IDLE_ACTIONS[id as IdleActionId];
+  return onlyPets === undefined || (petId !== undefined && onlyPets.includes(petId));
+}
+
+export function availableIdleActions(petId?: string): IdleActionId[] {
+  return ACTION_IDS.filter((id) => isIdleActionAvailable(id, petId));
+}
+
+export function petExclusiveIdleActions(petId: string): IdleActionId[] {
+  return ACTION_IDS.filter((id) => IDLE_ACTIONS[id].onlyPets?.includes(petId));
+}
 
 function livingIdle(elapsedMs: number, remainingMs: number): SpriteTransform {
   const strength = smoothstep(elapsedMs / BASELINE_FADE_MS) * smoothstep(remainingMs / BASELINE_FADE_MS);
@@ -404,24 +510,36 @@ export class IdleChoreographer {
       return REST_FRAME;
     }
 
-    if (this.playing && nowMs - this.playing.startedAt >= this.playing.durationMs) this.interrupt(nowMs);
+    if (this.playing && (
+      nowMs - this.playing.startedAt >= this.playing.durationMs ||
+      !isIdleActionAvailable(this.playing.id, options.petId)
+    )) this.interrupt(nowMs);
     if (!this.playing) {
       if (!this.rest) this.startRest(nowMs);
       const rest = this.rest!;
       if (nowMs < rest.endsAt) return { transform: livingIdle(nowMs - rest.startedAt, rest.endsAt - nowMs) };
-      this.triggerAction(this.chooseAction(options.hasLookDirections), nowMs);
+      this.triggerAction(this.chooseAction(options.hasLookDirections, options.petId), nowMs);
     }
 
     const playing = this.playing!;
     const action = IDLE_ACTIONS[playing.id];
     const t = Math.max(0, (nowMs - playing.startedAt) / playing.durationMs);
-    let effect: InteractionEffect | undefined;
-    // 掉帧时只发射刚经过的最后一个脉冲，避免补发积压的粒子。
+    let effect: IdleEffect | undefined;
+    let additionalEffects: IdleEffect[] | undefined;
+    let pulseTime: number | undefined;
+    // 掉帧时只发射最新时点的脉冲，同一时点的粒子一起发射。
     while (playing.nextPulse < action.pulses.length && action.pulses[playing.nextPulse].at <= t) {
       const pulse = action.pulses[playing.nextPulse++];
-      if ((t - pulse.at) * playing.durationMs <= 180) effect = pulse.effect;
+      if ((t - pulse.at) * playing.durationMs > 180) continue;
+      if (pulseTime === pulse.at) {
+        (additionalEffects ??= []).push(pulse.effect);
+      } else {
+        pulseTime = pulse.at;
+        effect = pulse.effect;
+        additionalEffects = undefined;
+      }
     }
-    return { ...action.pose(t, { ...options, side: playing.side }), effect, activeAction: playing.id };
+    return { ...action.pose(t, { ...options, side: playing.side }), effect, additionalEffects, activeAction: playing.id, progress: t };
   }
 
   triggerAction(actionId: IdleActionId, nowMs: number, options?: { durationMs?: number }): void {
@@ -458,8 +576,8 @@ export class IdleChoreographer {
     this.rest = { startedAt: nowMs, endsAt: nowMs + cooldown };
   }
 
-  private chooseAction(hasLookDirections: boolean): IdleActionId {
-    const candidates = ACTION_IDS.filter((id) => !this.recent.includes(id));
+  private chooseAction(hasLookDirections: boolean, petId?: string): IdleActionId {
+    const candidates = availableIdleActions(petId).filter((id) => !this.recent.includes(id));
     const weight = (id: IdleActionId) => {
       const action = IDLE_ACTIONS[id];
       return action.weight * (hasLookDirections ? action.lookWeight ?? 1 : 1);

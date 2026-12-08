@@ -1,9 +1,10 @@
 import { readFile, readdir } from 'node:fs/promises';
 import * as THREE from 'three';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
+import { isVrmClipAvailable, SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
 import { builtinPets, defaultPet } from '../../assets/builtin-pets';
 import type { PetExpressionId, PetManifest } from '../../types';
+import { IDLE_ACTIONS, petExclusiveIdleActions } from '../idle-actions';
 import { sampleMeshProbe, selectForearmProbes, type MeshProbe } from './arm-clearance-mesh';
 import { VrmAnimator } from './vrm-animator';
 import { loadVrmAsset, type LoadedVrmAsset } from './vrm-loader';
@@ -21,8 +22,11 @@ const dragonManifest = builtinPets.get('chatgpt-dragon-3d')!.manifest;
 const neroManifest = builtinPets.get('nero-padoru-3d')!.manifest;
 const deepManifest = builtinPets.get('deep-3d')!.manifest;
 const deepBodyMesh = 'Deep_•_Whale_Maid';
+const sharedClipIds = VRM_CLIP_IDS.filter((id) => isVrmClipAvailable(id));
+const deepActions = petExclusiveIdleActions(deepManifest.id);
+const deepClipIds = VRM_CLIP_IDS.filter((id) => deepActions.some((action) => action === id));
 const transitionTargets: VrmClipId[] = [
-  ...VRM_CLIP_IDS.filter((id) => id !== 'idle').flatMap((id) => [id, 'idle'] as const),
+  ...sharedClipIds.filter((id) => id !== 'idle').flatMap((id) => [id, 'idle'] as const),
   'sit-enter', 'sit-idle', 'sit-doze', 'sleep-curl', 'sit-exit', 'idle',
   'work-enter', 'work-typing', 'work-sprint', 'work-think', 'work-confirm', 'work-exit', 'idle',
   'work-enter', 'work-typing', 'work-exit', 'failed', 'failed-loop', 'failed-recover', 'idle',
@@ -36,7 +40,7 @@ afterAll(() => vi.unstubAllGlobals());
 
 async function loadPet(manifest: PetManifest, measureBaseline = false): Promise<LoadedVrmAsset> {
   const overrides = measureBaseline
-    ? Object.fromEntries(VRM_CLIP_IDS.map((id) => [id, `baseline:${id}`]))
+    ? Object.fromEntries(sharedClipIds.map((id) => [id, `baseline:${id}`]))
     : undefined;
   return loadVrmAsset(manifest, `model:${manifest.id}`, overrides);
 }
@@ -376,13 +380,23 @@ function expectSharedClipsClearArms(
   surface: SkinnedSurface,
   { frameStride = 8, depthTolerance = tolerance } = {},
 ): void {
-  for (const clipId of VRM_CLIP_IDS) {
+  const availableStates = new Set(asset.clips.keys());
+  for (const clipId of VRM_CLIP_IDS.filter((id) => isVrmClipAvailable(id, manifest.id))) {
     const duration = asset.clips.get(clipId)!.duration;
+    const action = deepActions.find((id) => id === clipId);
     resetPose(asset);
     const { scene, animator } = createAnimator(asset, manifest);
     try {
       for (let frame = 0; frame <= Math.ceil(duration / dt); frame++) {
-        animator.update(frame === 0 ? 0 : dt, { clipId, expression: 'happy' });
+        const progress = Math.min(1, frame * dt / duration);
+        const pose = action ? IDLE_ACTIONS[action].pose(progress, {
+          petId: manifest.id, hasLookDirections: true, availableStates, side: 1,
+        }) : undefined;
+        animator.update(frame === 0 ? 0 : dt, {
+          clipId, clipProgress: pose ? progress : undefined,
+          expression: pose?.expression ?? 'happy', inertiaX: pose?.inertiaX, inertiaY: pose?.inertiaY,
+          lookX: pose?.lookX, lookY: pose?.lookY, lookActive: pose?.lookY !== undefined,
+        });
         if (frame % frameStride !== 0) continue;
         for (const [name, point] of surface.sampleArmPoints(asset)) {
           const depth = surface.penetration(point);
@@ -476,7 +490,7 @@ it('加载真实 ChatGPT 娘 VRM，播放共享动作并避让裙摆', async () 
     const bounds = new THREE.Box3().setFromObject(asset.root);
     expect(bounds.min.y).toBeCloseTo(0);
     expect(bounds.max.y).toBeCloseTo(dragonManifest.model.scale);
-    expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
+    expect(asset.clips.size).toBe(sharedClipIds.length);
 
     const surface = new SkinnedSurface(asset, 'ChatGPT_Character', /^skirt_/);
     expectSharedClipsClearArms(asset, dragonManifest, surface);
@@ -610,7 +624,10 @@ it('真实 deepseek 的所有共享动作和交叉淡化逐帧避开裙摆', asy
     const { scene, animator } = createAnimator(asset, manifest);
     try {
       animator.update(0, { clipId: 'idle' });
-      const targets = [...transitionTargets, 'edge-hide-right', 'edge-peek-right', 'edge-recoil-right', 'edge-caught-right', 'idle'] as const;
+      const targets = [
+        ...transitionTargets, ...deepClipIds.flatMap((id) => [id, 'idle'] as const),
+        'edge-hide-right', 'edge-peek-right', 'edge-recoil-right', 'edge-caught-right', 'idle',
+      ] as const;
       for (const target of targets) {
         const transition = `${animator.activeClip} → ${target}`;
         const steps = Math.ceil(SHARED_VRMA_CLIPS[target].fadeSec / dt) + 2;
@@ -664,7 +681,7 @@ it('加载真实圣诞尼禄 VRM，校验表情叠层、眨眼与全部共享动
     const bounds = new THREE.Box3().setFromObject(asset.root);
     expect(bounds.min.y).toBeCloseTo(0);
     expect(bounds.max.y).toBeCloseTo(neroManifest.model.scale);
-    expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
+    expect(asset.clips.size).toBe(sharedClipIds.length);
   } finally {
     asset.dispose();
   }
@@ -673,7 +690,10 @@ it('加载真实圣诞尼禄 VRM，校验表情叠层、眨眼与全部共享动
 it('真实 ChatGPT 娘的所有共享动作在首帧、多个相位及交叉淡化时均避开裙摆', async () => {
   const files = (await readdir(animations)).filter((name) => name.endsWith('.vrma'));
   expect(files.sort()).toEqual(VRM_CLIP_IDS.map((id) => `${id}.vrma`).sort());
-  if (baseline) expect((await readdir(baseline)).filter((name) => name.endsWith('.vrma')).sort()).toEqual(files);
+  if (baseline) {
+    expect((await readdir(baseline)).filter((name) => name.endsWith('.vrma')).sort())
+      .toEqual(sharedClipIds.map((id) => `${id}.vrma`).sort());
+  }
   const manifest = baseline ? { ...defaultPet.manifest, armClearance: undefined } : defaultPet.manifest;
   const asset = await loadPet(manifest, Boolean(baseline));
   const surface = new SkinnedSurface(asset, 'ChatGPT_Character', /^skirt_/);
@@ -681,8 +701,8 @@ it('真实 ChatGPT 娘的所有共享动作在首帧、多个相位及交叉淡�
   const transitions: { clip: VrmClipId; depth: number; phase: string }[] = [];
   const halfPoses = new Map<VrmClipId, number[][]>();
   try {
-    expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
-    for (const clipId of VRM_CLIP_IDS) {
+    expect(asset.clips.size).toBe(sharedClipIds.length);
+    for (const clipId of sharedClipIds) {
       const duration = asset.clips.get(clipId)!.duration;
       expect(duration * 1000).toBeCloseTo(SHARED_VRMA_CLIPS[clipId].durationMs, 2);
       asset.vrm.springBoneManager?.reset();
@@ -768,7 +788,7 @@ it('缺少避裙配置时保持 Mixer 的手臂姿态', async () => {
   const reference = await loadPet(manifest);
   const mixer = new THREE.AnimationMixer(reference.vrm.scene);
   try {
-    for (const id of VRM_CLIP_IDS) {
+    for (const id of sharedClipIds) {
       const action = mixer.clipAction(reference.clips.get(id)!).play();
       const { scene: testScene, animator: testAnimator } = createAnimator(asset, manifest);
       try {
