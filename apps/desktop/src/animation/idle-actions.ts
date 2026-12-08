@@ -488,7 +488,7 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
       transform: IDENTITY_TRANSFORM,
       clipId: 'mio-flute-serenade',
       inertiaX: 0.24 * Math.sin(3 * TAU * t - 0.5) * envelope(t, 0.24, 0.28),
-      expression: t < 0.68 ? 'shy' : t < 0.88 ? 'happy' : t < 0.97 ? 'wink' : undefined,
+      expression: t < 0.71 ? 'shy' : t < 0.94 ? 'happy' : undefined,
     }),
     pulses: [
       pulse(0.25, 'note', 2, 0.55, 0.37, 'face'),
@@ -540,13 +540,13 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
         clipId: 'mio-diary-jot',
         inertiaX: 0.22 * Math.sin(TAU * t) * settle,
         inertiaY: 0.10 * Math.sin(2 * TAU * t) * settle,
-        expression: t < 0.31 ? 'confused' : t < 0.66 ? 'happy' : t < 0.82 ? 'shy' : t < 0.98 ? 'excited' : undefined,
+        expression: t < 0.28 ? 'confused' : t < 0.71 ? 'shy' : t < 0.94 ? 'happy' : undefined,
       };
     },
     pulses: [
       pulse(0.18, 'question'),
       pulse(0.42, 'sparkle', 2, 0.44, 0.55, 'rightHand'),
-      pulse(0.58, 'note', 2, 0.53, 0.42),
+      pulse(0.60, 'note', 2, 0.53, 0.42, 'rightHand'),
       pulse(0.83, 'heart', 2, 0.55, 0.35),
     ],
   },

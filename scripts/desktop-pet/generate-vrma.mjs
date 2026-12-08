@@ -814,17 +814,24 @@ function mioZephyrDanceSample(u) {
   });
 }
 
-// 横笛斜向右外侧。先从身体两侧抬肘，前臂在脸颊前方合成横线。
+// 左腕在唇线下方靠近吹口，右腕略低，前臂滚转让手指沿笛身斜向外侧覆按。
 function mioFluteSerenadeSample(u) {
   if (u === 0 || u === 1) return PERFORMANCE_STAND;
   const lift = smoothstep((u - 0.04) / 0.20) * smoothstep((0.95 - u) / 0.24);
+  const playing = smoothstep((u - 0.18) / 0.07) * smoothstep((0.80 - u) / 0.12);
   const sway = sin(u, 3, -0.5) * lift;
   const farewell = smoothstep((u - 0.65) / 0.16) * smoothstep((1 - u) / 0.12);
   const settle = smoothstep(u / 0.14) * smoothstep((1 - u) / 0.14);
   return standingPose(settle, [-0.012 * lift + 0.008 * sway, 0.997, 0.008 * lift], {
     ...blendPose(standBase(), standBase({
-      ...posedArm('left', [-10, -31, -6], [72, -69, 89], [1, -30, 19], 0.22, 0.28),
-      ...posedArm('right', [-10, -29, -7], [52, -68, 69], [-7, -37, 3], 0.24, 0.28),
+      leftShoulder: [-17.8, -48.7, 24.3],
+      leftUpperArm: [-32.9, 15.5, -48.8],
+      leftLowerArm: lerp3([89.2, -6.5, 90.4], [100.2, -5.9, 85.9], playing),
+      leftHand: lerp3([-0.8, -10.1, -9.5], [0.6, -10.5, -12.1], playing),
+      rightShoulder: [7.7, 49.1, -27.3],
+      rightUpperArm: [-38.7, -6.8, 31],
+      rightLowerArm: lerp3([-104.2, -29.2, 83.2], [-114.5, -54, 63.4], playing),
+      rightHand: lerp3([-25.4, 49.9, 51.7], [-48.4, 37.1, 55.7], playing),
     }), lift),
     hips: [0, -2 * lift, 0.9 * sway],
     spine: [2 + 2 * lift, -2 * lift, -1.4 * sway],
@@ -894,41 +901,49 @@ const mioEarTwitchSample = standingPoseSequence([
   }],
 ]);
 
-const mioDiaryHold = posedArm('left', [-14, -25, -13], [117, -80, 91], [182, 21, -15], 0.13, 0.52);
-const mioDiaryPen = (lift, stroke) => ({
-  ...posedArm('right', [-14, -25, -13 + lift * 0.5], [125, -79 + stroke, 116 - lift], [35, -34, -4 + 2 * stroke], 0.49, 0.14),
-  ...pointerGesture('right', 0.42),
-});
-const mioDiaryJotSample = standingPoseSequence([
-  [0.19, [0.008, 0.998, 0], {
-    ...mioDiaryHold, ...mioDiaryPen(12, -7),
-    spine: [3, 0, 0], upperChest: [1, -7, 0], head: [-4, -17, 9],
+// 左手始终托住同一页，肩向前送，旋前臂把掌心托起。
+const mioDiaryHold = {
+  spine: [5, 0, 1],
+  upperChest: [5, 3, 0],
+  leftShoulder: [-9.7, -40.7, 2.7],
+  leftUpperArm: [-11.5, -17.7, -1.2],
+  leftLowerArm: [5.6, 80.8, -139.2],
+  leftHand: [-10.5, -33.6, -34],
+};
+
+function mioDiaryPen(sweep, lift, wristFlex = 0, nextLine = 0) {
+  return {
+    rightShoulder: [-8.8 - lift * 0.25, 49.7 + sweep, -2 + lift * 0.7],
+    rightUpperArm: [8.8, 0.1, -0.5],
+    rightLowerArm: [-14.5 - 1.4 * lift, 102.4 + nextLine, -12.9],
+    rightHand: [16, -12, 15.5 + wristFlex],
+  };
+}
+
+const mioDiaryBeats = standingPoseSequence([
+  // 构思时右手悬起，头稍歪向本面。
+  [0.18, { ...mioDiaryPen(-3, 9, 1), head: [2, 6, 6] }],
+  // 写第一行，向角色右侧横移，再抬笔换行。
+  [0.29, { ...mioDiaryPen(11, -2), head: [7, 8, 1] }],
+  [0.37, { ...mioDiaryPen(-6, -2, 1), head: [8, 2, -1] }],
+  [0.41, { ...mioDiaryPen(-6, -2, 1), head: [9, 1, -1] }],
+  [0.445, { ...mioDiaryPen(-1, 9, 4), head: [6, 3, 0] }],
+  // 第二行往本子近身一侧错开。
+  [0.475, { ...mioDiaryPen(11, 0, 2, 4), head: [7, 8, 1] }],
+  [0.62, { ...mioDiaryPen(-6.5, -3, 4, 4), head: [10, 0, -1] }],
+  // 停笔端详，左腕翻起书页，右腕下落合本。
+  [0.74, { ...mioDiaryPen(-3, 7, 2), head: [1, 6, 5] }],
+  [0.85, {
+    ...mioDiaryPen(0, -5, 6),
+    leftHand: [-18, -34, -54],
+    neck: [4, 0, 0], head: [8, 2, 1],
   }],
-  [0.33, [0.013, 0.994, 0.008], {
-    ...mioDiaryHold, ...mioDiaryPen(5, -4),
-    spine: [5, 0, 1], upperChest: [5, 3, 0], head: [13, 2, -4],
-  }],
-  [0.42, [0.013, 0.994, 0.008], {
-    ...mioDiaryHold, ...mioDiaryPen(0, 8),
-    spine: [5, 0, 1], upperChest: [6, 3, 0], head: [16, 4, -4],
-  }],
-  [0.50, [0.013, 0.994, 0.008], {
-    ...mioDiaryHold, ...mioDiaryPen(6, -3),
-    spine: [5, 0, 1], upperChest: [5, 3, 0], head: [13, 5, -3],
-  }],
-  [0.59, [0.013, 0.994, 0.008], {
-    ...mioDiaryHold, ...mioDiaryPen(0, 9),
-    spine: [5, 0, 1], upperChest: [6, 3, 0], head: [15, 7, -3],
-  }],
-  [0.73, [0.007, 0.997, 0.002], {
-    ...mioDiaryHold, ...mioDiaryPen(11, 3),
-    upperChest: [3, 3, 0], head: [4, 9, 9],
-  }],
-  [0.85, [0.003, 0.995, 0.002], {
-    ...posedArm('left', [-16, -21, -54], [0, -30, 20], [46, 3, 9], 0.3),
-    ...mioDiaryPen(1, 1), head: [15, 0, 3], neck: [4, 0, 0],
-  }],
-]);
+].map(([u, pose]) => [u, [0.013, 0.994, 0.008], { ...mioDiaryHold, ...pose }]));
+
+function mioDiaryJotSample(u) {
+  // 两端直接取站姿，保留手指轨道的有符号零及逐字节一致性。
+  return u === 0 || u === 1 ? PERFORMANCE_STAND : mioDiaryBeats(u);
+}
 
 const MIO_ANIMATIONS = {
   'mio-zephyr-dance': { duration: 4.8, steps: 144, sample: mioZephyrDanceSample },

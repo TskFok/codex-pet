@@ -15,6 +15,7 @@ import {
 } from '@pixiv/three-vrm-animation';
 import { isVrmClipAvailable, SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
 import type { PetManifest } from '../../types';
+import { MioHandPoses } from './mio-hand-poses';
 
 export interface WorkRigMetrics {
   /** 站立归一化髋部 Y */
@@ -64,6 +65,7 @@ export interface LoadedVrmAsset {
   normalizedHeight: number;
   /** 归一化后的站立关键骨骼度量，用于工位道具零遮挡动态标定 */
   metrics?: WorkRigMetrics;
+  mioHands?: MioHandPoses;
   dispose: () => void;
 }
 
@@ -365,6 +367,7 @@ export async function loadVrmAsset(
   const metrics = measureWorkRigMetrics(vrm, manifest.model.scale);
 
   const clips = await loadClipLibrary(vrm, overrideUrls, manifest.id);
+  const mioHands = manifest.id === 'mio-3d' ? MioHandPoses.attach(vrm) : undefined;
 
   return {
     vrm,
@@ -372,6 +375,7 @@ export async function loadVrmAsset(
     clips,
     normalizedHeight: manifest.model.scale,
     metrics,
+    mioHands,
     dispose: () => {
       disposeObject3D(root);
       VRMUtils.deepDispose(vrm.scene);
