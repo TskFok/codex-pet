@@ -70,22 +70,79 @@ function createStubAsset() {
   return { asset, head, baseQuat };
 }
 
-it('专属动作按编排进度采样骨骼，丢帧与自定义时长后仍能跟上表情和粒子', () => {
+it.each([
+  ['deep-3d', 'deep-dance'],
+  ['mio-3d', 'mio-zephyr-dance'],
+] as const)('%s 的专属动作在丢帧后仍跟随编排进度', (id, clipId) => {
   const scene = new THREE.Scene();
   const { asset, head } = createStubAsset();
   const track = new THREE.VectorKeyframeTrack('Normalized_Head.position', [0, 4.8], [0, 0.7, 0, 0, 0.9, 0]);
-  asset.clips.set('deep-dance', new THREE.AnimationClip('deep-dance', 4.8, [track]));
+  asset.clips.set(clipId, new THREE.AnimationClip(clipId, 4.8, [track]));
   scene.add(asset.root);
-  const animator = new VrmAnimator(asset, manifest, scene);
+  const animator = new VrmAnimator(asset, { ...manifest, id }, scene);
   try {
-    animator.update(1 / 60, { clipId: 'deep-dance', clipProgress: 0 });
+    animator.update(1 / 60, { clipId, clipProgress: 0 });
     expect(head.position.y).toBeCloseTo(0.7);
-    animator.update(0.65, { clipId: 'deep-dance', clipProgress: 0.75 });
+    animator.update(0.65, { clipId, clipProgress: 0.75 });
     expect(head.position.y).toBeCloseTo(0.85);
-    animator.update(1 / 60, { clipId: 'deep-dance', clipProgress: 1 });
+    animator.update(1 / 60, { clipId, clipProgress: 1 });
     expect(head.position.y).toBeCloseTo(0.9);
-    animator.update(1 / 60, { clipId: 'deep-dance', clipProgress: 0 }, true);
+    animator.update(1 / 60, { clipId, clipProgress: 0 }, true);
     expect(head.position.y).toBeCloseTo(0.7);
+  } finally {
+    animator.dispose(scene);
+  }
+});
+
+it('Mio 的专属动作加强猫耳与短发横向惯性，裙摆沿用通用惯性', () => {
+  const { asset } = createStubAsset();
+  const scene = new THREE.Scene();
+  const joints = ['ear_L_01', 'ear_R_01', 'hair_L_01', 'skirt_F_01'].map((name) => ({
+    bone: { name },
+    settings: { gravityDir: new THREE.Vector3(0, -1, 0), gravityPower: 0.01 },
+  }));
+  Object.defineProperty(asset.vrm, 'springBoneManager', { value: { joints } });
+  const animator = new VrmAnimator(asset, { ...manifest, id: 'mio-3d' }, scene);
+  const observed: number[][] = [];
+  vi.mocked(asset.vrm.update).mockImplementation(() => {
+    observed.push(joints.map(({ settings }) => settings.gravityPower * settings.gravityDir.x));
+  });
+  try {
+    animator.update(1 / 60, { clipId: 'mio-ear-twitch', inertiaX: 0.6 });
+    animator.update(1 / 60, { clipId: 'mio-ear-twitch', inertiaX: -0.6 });
+    animator.update(1 / 60, { clipId: 'idle', inertiaX: 0.6 });
+    animator.update(1 / 60, { clipId: 'idle' });
+    [-0.042, -0.042, -0.024].forEach((value, i) => expect(observed[0][i]).toBeCloseTo(value));
+    expect(observed[1]).toEqual(observed[0].map((x) => -x));
+    expect(observed[2]).toEqual(Array(4).fill(observed[0][3]));
+    expect(observed[3]).toEqual([0, 0, 0, 0]);
+    expect(joints.every(({ settings }) => settings.gravityPower === 0.01)).toBe(true);
+  } finally {
+    animator.dispose(scene);
+  }
+});
+
+it('Mio 吹笛中段轻闭双眼，收势前恢复角色表情', () => {
+  const { asset } = createStubAsset();
+  const setValue = vi.fn();
+  const expressionManager = {
+    getExpression: (name: string) => name === 'blink' || name === 'relaxed' ? { isBinary: true } : undefined,
+    setValue,
+  };
+  Object.defineProperty(asset.vrm, 'expressionManager', { value: expressionManager });
+  const scene = new THREE.Scene();
+  const animator = new VrmAnimator(asset, { ...manifest, id: 'mio-3d', expressionMap: { shy: 'relaxed' } }, scene);
+  try {
+    animator.update(1 / 60, { clipId: 'mio-flute-serenade', clipProgress: 0.27, expression: 'shy' });
+    expect(setValue).toHaveBeenCalledWith('relaxed', 1);
+    setValue.mockClear();
+    animator.update(1 / 60, { clipId: 'mio-flute-serenade', clipProgress: 0.43, expression: 'shy' });
+    expect(setValue).toHaveBeenCalledWith('relaxed', 0);
+    expect(setValue).toHaveBeenLastCalledWith('blink', 1);
+    setValue.mockClear();
+    animator.update(1 / 60, { clipId: 'mio-flute-serenade', clipProgress: 0.54, expression: 'shy' });
+    expect(setValue).toHaveBeenCalledWith('relaxed', 1);
+    expect(setValue).toHaveBeenLastCalledWith('blink', 0);
   } finally {
     animator.dispose(scene);
   }

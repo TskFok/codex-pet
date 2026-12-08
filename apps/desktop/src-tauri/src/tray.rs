@@ -45,12 +45,44 @@ const EXPRESSION_PRESETS: &[(&str, &str, &str)] = &[
     ("wink", "眨眼", "被你发现啦 ♪ 算你眼力厉害！"),
 ];
 
-fn idle_action_menu_presets(pet_id: &str) -> &'static [autonomy::DeepIdleAction] {
-    if pet_id == autonomy::DEEPSEEK_PET_ID {
-        autonomy::DEEP_IDLE_ACTIONS
-    } else {
-        &[]
+fn idle_action_menu_presets(pet_id: &str) -> &'static [autonomy::PetIdleAction] {
+    autonomy::exclusive_idle_actions(pet_id)
+}
+
+fn idle_action_menu_preset(pet_id: &str, id: &str) -> Option<&'static autonomy::PetIdleAction> {
+    idle_action_menu_presets(pet_id)
+        .iter()
+        .find(|preset| preset.id == id)
+}
+
+fn expression_thought(pet_id: &str, code: &str) -> Option<&'static str> {
+    if pet_id == autonomy::MIO_PET_ID {
+        return Some(match code {
+            "happy" => "和你并肩的这会儿，想在日记里多留一行。",
+            "excited" => "听，敲下回车的声音！我想用双环给你画两道星光。",
+            "confused" => "嗯？耳朵听见左边有响声，等我偏头再听听。",
+            "angry" => "别再熬了。时间很宝贵，你能好好休息也很重要。",
+            "sad" => "让我吹一小段笛子吧。等最后一个音走远，就会好一点。",
+            "shy" => "别盯着我的耳朵呀……红发卡借我挡一挡。",
+            "sleepy" => "先眯一小会儿。要是做了好梦，醒来就写进日记。",
+            "surprised" => "哇！什么声音？两只耳朵一下都竖起来了。",
+            "dizzy" => "唔，猫耳分不清左右了。等我踩稳再走。",
+            "smug" => "看清了吗？刚才那记疾风闪避，我还收住了半拍。",
+            "wink" => "发卡露馅了？那我眨一下眼，算我们的小秘密。",
+            _ => return None,
+        });
     }
+    EXPRESSION_PRESETS
+        .iter()
+        .find_map(|&(id, _, thought)| (id == code).then_some(thought))
+}
+
+fn current_menu_pet_id() -> String {
+    notification_paths()
+        .ok()
+        .and_then(|paths| Preferences::load(&paths).ok())
+        .map(|prefs| prefs.pet_id)
+        .unwrap_or_default()
 }
 
 #[derive(Debug, PartialEq)]
@@ -105,9 +137,7 @@ impl MenuAction {
                     return Some(Self::TriggerExpression(code));
                 }
                 if let Some(id) = id.strip_prefix(MENU_ACTION_PREFIX)
-                    && let Some(preset) = autonomy::DEEP_IDLE_ACTIONS
-                        .iter()
-                        .find(|preset| preset.id == id)
+                    && let Some(preset) = autonomy::find_exclusive_idle_action(id)
                 {
                     return Some(Self::TriggerIdleAction(preset.id));
                 }
@@ -481,24 +511,14 @@ fn handle_menu_event(app: &tauri::AppHandle, id: &str) {
         .map(|_| ())
         .map_err(|e| e.message),
         MenuAction::TriggerExpression(code) => {
-            if let Some(&(_, _, thought)) =
-                EXPRESSION_PRESETS.iter().find(|&&(id, _, _)| id == code)
-            {
+            if let Some(thought) = expression_thought(&current_menu_pet_id(), code) {
                 autonomy::emit_menu_expression(app, code, thought);
             }
             Ok(())
         }
         MenuAction::TriggerIdleAction(id) => {
             // 菜单打开后可能切换了宠物，点击时再检查一次当前选择。
-            let pet_id = notification_paths()
-                .ok()
-                .and_then(|paths| Preferences::load(&paths).ok())
-                .map(|prefs| prefs.pet_id)
-                .unwrap_or_default();
-            if let Some(preset) = idle_action_menu_presets(&pet_id)
-                .iter()
-                .find(|preset| preset.id == id)
-            {
+            if let Some(preset) = idle_action_menu_preset(&current_menu_pet_id(), id) {
                 autonomy::emit_menu_idle_action(app, id, preset.duration_ms, preset.thoughts[0]);
             }
             Ok(())
@@ -572,6 +592,64 @@ mod tests {
         assert!(idle_action_menu_presets("chatgpt-dragon-3d").is_empty());
         assert!(idle_action_menu_presets("").is_empty());
         assert_eq!(MenuAction::parse("pet-menu:action:hum-sway"), None);
+    }
+
+    #[test]
+    fn mio_idle_action_menu_requires_mio_at_click_time() {
+        let expected = [
+            ("mio-zephyr-dance", "疾风跃动舞", 4_800),
+            ("mio-flute-serenade", "送行之笛", 5_000),
+            ("mio-ring-flourish", "双环演武", 4_400),
+            ("mio-ear-twitch", "猫耳雷达", 4_000),
+            ("mio-diary-jot", "写进日记", 4_600),
+        ];
+        let presets = idle_action_menu_presets(autonomy::MIO_PET_ID);
+        assert_eq!(presets.len(), expected.len());
+        for (preset, (id, label, duration_ms)) in presets.iter().zip(expected) {
+            assert_eq!(
+                (preset.id, preset.label, preset.duration_ms),
+                (id, label, duration_ms)
+            );
+            assert_eq!(
+                MenuAction::parse(&format!("{MENU_ACTION_PREFIX}{id}")),
+                Some(MenuAction::TriggerIdleAction(id))
+            );
+            assert!(idle_action_menu_preset(autonomy::MIO_PET_ID, id).is_some());
+            assert!(idle_action_menu_preset(autonomy::DEEPSEEK_PET_ID, id).is_none());
+            assert!(!preset.thoughts[0].is_empty());
+        }
+        assert!(idle_action_menu_preset(autonomy::MIO_PET_ID, "deep-dance").is_none());
+    }
+
+    #[test]
+    fn mio_expression_menu_uses_eleven_scoped_thoughts() {
+        let mut lines = std::collections::HashSet::new();
+        let cues = [
+            "并肩",
+            "双环",
+            "偏头",
+            "时间",
+            "笛子",
+            "耳朵",
+            "日记",
+            "竖起来",
+            "左右",
+            "疾风闪避",
+            "发卡",
+        ];
+        assert_eq!(EXPRESSION_PRESETS.len(), cues.len());
+        for (&(code, _, generic), cue) in EXPRESSION_PRESETS.iter().zip(cues) {
+            let mio = expression_thought(autonomy::MIO_PET_ID, code).unwrap();
+            assert!(mio.contains(cue), "{code}: {mio}");
+            assert_ne!(mio, generic);
+            assert!(lines.insert(mio));
+            assert_eq!(
+                expression_thought(autonomy::DEEPSEEK_PET_ID, code),
+                Some(generic)
+            );
+            assert_eq!(expression_thought("chatgpt-dragon-3d", code), Some(generic));
+        }
+        assert_eq!(expression_thought(autonomy::MIO_PET_ID, "other"), None);
     }
 
     #[test]

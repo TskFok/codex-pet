@@ -1,18 +1,19 @@
 import { expect, it } from 'vitest';
-import { IDLE_ACTIONS } from '../animation/idle-actions';
+import { IDLE_ACTIONS, petExclusiveIdleActions } from '../animation/idle-actions';
 import type { IdleActionId } from '../types';
 import {
   IDLE_ACTION_MURMURS,
   IdleMurmurController,
   PET_PERSONA_MURMURS,
+  PET_TIME_PERIOD_MURMURS,
   TIME_PERIOD_MURMURS,
   murmurDurationMs,
   timePeriodForHour,
 } from './idle-murmurs';
 
-it('覆盖全部 18 种待机动作并各自提供充足的碎碎念池', () => {
+it('覆盖全部 23 种待机动作并各自提供充足的碎碎念池', () => {
   const actionIds = Object.keys(IDLE_ACTIONS) as IdleActionId[];
-  expect(actionIds).toHaveLength(18);
+  expect(actionIds).toHaveLength(23);
   for (const id of actionIds) {
     const lines = IDLE_ACTION_MURMURS[id];
     expect(lines.length).toBeGreaterThanOrEqual(8);
@@ -59,11 +60,49 @@ it('支持内置宠物专属人设、时段碎碎念与防重复历史', () => {
   expect(seen.size).toBe(IDLE_ACTION_MURMURS.stretch.length);
 });
 
-it.each(['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d', 'deep-3d', 'mio-3d'])('%s 依次抽取五条专属碎碎念', (id) => {
+it.each(['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d', 'deep-3d'])('%s 依次抽取五条专属碎碎念', (id) => {
   const controller = new IdleMurmurController(() => 0);
   const lines = PET_PERSONA_MURMURS[id];
   expect(lines).toHaveLength(5);
   expect(lines.map(() => controller.pickLine('daydream', id))).toEqual(lines);
+});
+
+it('Mio 依次抽取 12 条人设词和 40 条不重复的专属动作词', () => {
+  const persona = new IdleMurmurController(() => 0);
+  const lines = PET_PERSONA_MURMURS['mio-3d'];
+  expect(lines).toHaveLength(12);
+  expect(new Set(lines).size).toBe(12);
+  expect(lines.map(() => persona.pickLine('daydream', 'mio-3d'))).toEqual(lines);
+
+  const actions = new IdleMurmurController(() => 0.5);
+  const seen: string[] = [];
+  for (const id of petExclusiveIdleActions('mio-3d')) {
+    const pool = IDLE_ACTION_MURMURS[id];
+    expect(pool).toHaveLength(8);
+    const draws = pool.map(() => actions.pickLine(id, 'mio-3d'));
+    expect(new Set(draws)).toEqual(new Set(pool));
+    seen.push(...draws);
+  }
+  expect(new Set(seen).size).toBe(40);
+});
+
+it('Mio 的七个时段各使用三条问候，未配置宠物沿用通用词池', () => {
+  const seen: string[] = [];
+  for (const hour of [6, 9, 12, 15, 18, 21, 23]) {
+    const date = new Date(2026, 5, 1, hour);
+    const period = timePeriodForHour(hour);
+    const controller = new IdleMurmurController(() => 0.25);
+    const pool = PET_TIME_PERIOD_MURMURS['mio-3d']![period];
+    expect(pool).toHaveLength(3);
+    const draws = pool.map(() => controller.pickLine('stretch', 'mio-3d', date));
+    expect(new Set(draws)).toEqual(new Set(pool));
+    seen.push(...draws);
+    for (const petId of ['deep-3d', 'chatgpt-dragon-3d', 'custom-pet']) {
+      expect(TIME_PERIOD_MURMURS[period]).toContain(controller.pickLine('stretch', petId, date));
+    }
+    expect(IDLE_ACTION_MURMURS.stretch).toContain(controller.pickLine('stretch', 'mio-3d', date));
+  }
+  expect(new Set(seen).size).toBe(21);
 });
 
 it('未启用 DeepSeek 时首次待机即轻声开口，启用 DeepSeek 或已有气泡时礼貌避让并遵守冷却', () => {

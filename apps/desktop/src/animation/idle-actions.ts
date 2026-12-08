@@ -79,6 +79,7 @@ const BASELINE_FADE_MS = 480;
 const RECENT_ACTIONS = 3;
 const REST_FRAME: IdleChoreographyFrame = { transform: IDENTITY_TRANSFORM };
 const DEEP_ONLY = ['deep-3d'] as const;
+const MIO_ONLY = ['mio-3d'] as const;
 
 function smoothstep(t: number): number {
   const u = Math.max(0, Math.min(1, t));
@@ -461,6 +462,93 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
       };
     },
     pulses: [pulse(0.18, 'bubble', 2, 0.63, 0.61), pulse(0.48, 'note', 2, 0.37, 0.42), pulse(0.76, 'sparkle', 3, 0.57, 0.6)],
+  },
+  'mio-zephyr-dance': {
+    label: '疾风跃动舞', durationMs: 4800, weight: 16, onlyPets: MIO_ONLY,
+    pose: (t) => {
+      const strength = envelope(t, 0.12, 0.16);
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId: 'mio-zephyr-dance',
+        inertiaX: 0.56 * Math.sin(2 * TAU * t - 0.4) * strength,
+        inertiaY: 0.16 * Math.sin(4 * TAU * t - 0.4) * strength,
+        expression: t < 0.49 ? 'happy' : t < 0.81 ? 'excited' : t < 0.97 ? 'wink' : undefined,
+      };
+    },
+    pulses: [
+      pulse(0.15, 'note', 2),
+      pulse(0.41, 'sparkle', 3, 0.65, 0.46),
+      pulse(0.63, 'star', 3, 0.48, 0.36),
+      pulse(0.87, 'heart', 2, 0.42, 0.34),
+    ],
+  },
+  'mio-flute-serenade': {
+    label: '送行之笛', durationMs: 5000, weight: 16, onlyPets: MIO_ONLY,
+    pose: (t) => ({
+      transform: IDENTITY_TRANSFORM,
+      clipId: 'mio-flute-serenade',
+      inertiaX: 0.24 * Math.sin(3 * TAU * t - 0.5) * envelope(t, 0.24, 0.28),
+      expression: t < 0.68 ? 'shy' : t < 0.88 ? 'happy' : t < 0.97 ? 'wink' : undefined,
+    }),
+    pulses: [
+      pulse(0.25, 'note', 2, 0.55, 0.37, 'face'),
+      pulse(0.38, 'sparkle', 2, 0.62, 0.36),
+      pulse(0.57, 'note', 2, 0.55, 0.37, 'face'),
+      pulse(0.77, 'sparkle', 3, 0.58, 0.26),
+    ],
+  },
+  'mio-ring-flourish': {
+    label: '双环演武', durationMs: 4400, weight: 15, onlyPets: MIO_ONLY,
+    pose: (t) => {
+      const dodge = envelope((t - 0.13) / 0.36, 0.35, 0.34);
+      const landing = envelope((t - 0.46) / 0.31, 0.37, 0.42);
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId: 'mio-ring-flourish',
+        inertiaX: -0.66 * dodge + 0.47 * landing,
+        inertiaY: 0.21 * dodge - 0.24 * landing,
+        expression: t < 0.25 ? 'confused' : t < 0.65 ? 'excited' : t < 0.84 ? 'smug' : t < 0.97 ? 'wink' : undefined,
+      };
+    },
+    pulses: [
+      pulse(0.19, 'sparkle', 2, 0.4, 0.55, 'rightHand'),
+      pulse(0.36, 'star', 3, 0.6, 0.51),
+      pulse(0.51, 'sparkle', 3, 0.39, 0.4),
+      pulse(0.79, 'star', 2, 0.6, 0.42),
+    ],
+  },
+  'mio-ear-twitch': {
+    label: '猫耳雷达', durationMs: 4000, weight: 14, onlyPets: MIO_ONLY,
+    pose: (t) => {
+      const flick = (t - 0.42) / 0.36;
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId: 'mio-ear-twitch',
+        inertiaX: 0.43 * Math.sin(2 * TAU * flick) * envelope(flick, 0.23, 0.28)
+          + 0.21 * Math.sin(TAU * t) * envelope(t, 0.18, 0.23),
+        expression: t < 0.17 ? 'surprised' : t < 0.64 ? 'confused' : t < 0.82 ? 'shy' : t < 0.97 ? 'happy' : undefined,
+      };
+    },
+    pulses: [pulse(0.14, 'question'), pulse(0.59, 'sparkle', 2, 0.62, 0.34), pulse(0.84, 'heart', 2, 0.43, 0.39)],
+  },
+  'mio-diary-jot': {
+    label: '写进日记', durationMs: 4600, weight: 14, onlyPets: MIO_ONLY,
+    pose: (t) => {
+      const settle = envelope(t, 0.24, 0.24);
+      return {
+        transform: IDENTITY_TRANSFORM,
+        clipId: 'mio-diary-jot',
+        inertiaX: 0.22 * Math.sin(TAU * t) * settle,
+        inertiaY: 0.10 * Math.sin(2 * TAU * t) * settle,
+        expression: t < 0.31 ? 'confused' : t < 0.66 ? 'happy' : t < 0.82 ? 'shy' : t < 0.98 ? 'excited' : undefined,
+      };
+    },
+    pulses: [
+      pulse(0.18, 'question'),
+      pulse(0.42, 'sparkle', 2, 0.44, 0.55, 'rightHand'),
+      pulse(0.58, 'note', 2, 0.53, 0.42),
+      pulse(0.83, 'heart', 2, 0.55, 0.35),
+    ],
   },
 };
 

@@ -121,10 +121,12 @@ export class VrmAnimator {
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tmpPoseEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   private readonly tmpPoseQuat = new THREE.Quaternion();
+  private readonly mioArmDirection = new THREE.Vector3();
+  private readonly mioSleeveDirection = new THREE.Vector3();
   private readonly appliedLookOffset = new THREE.Quaternion();
   private hasAppliedLookOffset = false;
-  private readonly expressionPoseBase = new Map<VRMHumanBoneName, THREE.Quaternion>();
-  private hasAppliedExpressionPose = false;
+  private readonly poseOverlayBases = new Map<VRMHumanBoneName, THREE.Quaternion>();
+  private readonly appliedPoseOverlays = new Set<VRMHumanBoneName>();
   private bellyLaughBlend = 0;
   private bellyLaughPhase = 0;
   private readonly collarPivotY: number;
@@ -143,11 +145,16 @@ export class VrmAnimator {
     workScene?: WorkScene3D,
   ) {
     this.mixer = new THREE.AnimationMixer(asset.vrm.scene);
-    this.clearArmsAfterSprings = manifest.id === 'deep-3d';
-    if (manifest.id === 'deep-3d' && asset.vrm.springBoneManager) {
-      // 裙摆沿用轻风力度。鲸尾、长发和呆毛的原始重力较小，给这些弹簧更多横向驱动力。
+    this.clearArmsAfterSprings = manifest.id === 'deep-3d' || manifest.id === 'mio-3d';
+    const rhythmGain = manifest.id === 'deep-3d'
+      ? (name: string) => name.startsWith('tail_') ? 14 : /^(hair|ahoge)_/.test(name) ? 8 : 0
+      : manifest.id === 'mio-3d'
+        ? (name: string) => name.startsWith('ear_') ? 7 : name.startsWith('hair_') ? 4 : 0
+        : undefined;
+    if (rhythmGain && asset.vrm.springBoneManager) {
+      // 给耳朵与头发补足横向响应，裙摆仍沿用通用惯性。
       for (const { bone, settings } of asset.vrm.springBoneManager.joints) {
-        const gain = bone.name.startsWith('tail_') ? 14 : /^(hair|ahoge)_/.test(bone.name) ? 8 : 0;
+        const gain = rhythmGain(bone.name);
         if (gain) this.rhythmJoints.push({ settings, power: settings.gravityPower, gain });
       }
     }
@@ -284,10 +291,15 @@ export class VrmAnimator {
     return mapped;
   }
 
-  private updateExpressions(dt: number, expression?: PetExpressionId, targetWeight = 1): void {
+  private updateExpressions(dt: number, command: VrmPoseCommand): void {
     const manager = this.asset.vrm.expressionManager;
     if (!manager) return;
 
+    const { clipId, clipProgress = 0, expressionWeight: targetWeight = 1 } = command;
+    // Mio 的表情贴片会接管眨眼。笛曲中间一拍短暂交给双眼闭合的原生贴片。
+    const fluteBlink = this.manifest.id === 'mio-3d' && clipId === 'mio-flute-serenade'
+      && clipProgress >= 0.37 && clipProgress < 0.52 && Boolean(manager.getExpression(VRMExpressionPresetName.Blink));
+    const expression = fluteBlink ? undefined : command.expression;
     const activeName = this.resolveExpressionName(expression);
     if (activeName) this.managedExpressions.add(activeName);
 
@@ -314,11 +326,12 @@ export class VrmAnimator {
     const activeExprObj = activeName ? manager.getExpression(activeName) : undefined;
     const blocksBlink = activeExprObj?.overrideBlink === 'block';
     const suppressBlink =
+      fluteBlink ||
       blocksBlink ||
       expression === 'happy' ||
       expression === 'wink' ||
       (expression === 'sleepy' && !hasNativeSleepy);
-    let blinkWeight = expression === 'sleepy' && !hasNativeSleepy ? 0.72 : 0;
+    let blinkWeight = fluteBlink ? 1 : expression === 'sleepy' && !hasNativeSleepy ? 0.72 : 0;
 
     if (!suppressBlink) {
       if (this.blinkPhase >= 0) {
@@ -369,16 +382,50 @@ export class VrmAnimator {
     }
   }
 
-  private clearAppliedExpressionPose(): void {
-    if (!this.hasAppliedExpressionPose) return;
+  private clearAppliedPoseOverlays(): void {
+    if (!this.appliedPoseOverlays.size) return;
     const humanoid = this.asset.vrm.humanoid;
     if (humanoid) {
-      for (const [name, base] of this.expressionPoseBase.entries()) {
-        const bone = humanoid.getNormalizedBoneNode(name);
-        if (bone) bone.quaternion.copy(base);
+      for (const name of this.appliedPoseOverlays) {
+        humanoid.getNormalizedBoneNode(name)?.quaternion.copy(this.poseOverlayBases.get(name)!);
       }
     }
-    this.hasAppliedExpressionPose = false;
+    this.appliedPoseOverlays.clear();
+  }
+
+  private savePoseOverlay(name: VRMHumanBoneName, bone: THREE.Object3D): void {
+    if (this.appliedPoseOverlays.has(name)) return;
+    let saved = this.poseOverlayBases.get(name);
+    if (!saved) {
+      saved = new THREE.Quaternion();
+      this.poseOverlayBases.set(name, saved);
+    }
+    saved.copy(bone.quaternion);
+    this.appliedPoseOverlays.add(name);
+  }
+
+  private adjustMioSleeves(): void {
+    const { humanoid } = this.asset.vrm;
+    for (const side of ['left', 'right'] as const) {
+      const name = `${side}UpperArm` as const;
+      const bone = humanoid.getNormalizedBoneNode(name);
+      if (!bone) continue;
+      const sign = side === 'left' ? 1 : -1;
+      const arm = this.mioArmDirection.set(sign, 0, 0).applyQuaternion(bone.quaternion);
+      // 肩袖较厚，沿肩的外侧打开收得过紧的手臂，再检测前臂与裙摆。
+      // 横向展开同时抬离腋下，避免把前伸的上臂转进胸前的衣料。
+      if (arm.y >= 0.38) continue;
+      const y = Math.max(-0.13, arm.y);
+      const horizontal = Math.sqrt(1 - y * y);
+      const minSpread = 0.86 * (1 - THREE.MathUtils.smoothstep(y, 0.10, 0.38));
+      const limit = Math.acos(Math.min(1, minSpread / horizontal));
+      const yaw = THREE.MathUtils.clamp(Math.atan2(arm.z, sign * arm.x), -limit, limit);
+      const sleeve = this.mioSleeveDirection.set(sign * horizontal * Math.cos(yaw), y, horizontal * Math.sin(yaw));
+      if (sleeve.dot(arm) >= 1 - 1e-8) continue;
+      this.savePoseOverlay(name, bone);
+      this.tmpPoseQuat.setFromUnitVectors(arm, sleeve);
+      bone.quaternion.premultiply(this.tmpPoseQuat);
+    }
   }
 
   private updateExpressionPose(dt: number, command: VrmPoseCommand): void {
@@ -411,12 +458,7 @@ export class VrmAnimator {
     for (const name of BELLY_LAUGH_BONES) {
       const bone = humanoid.getNormalizedBoneNode(name);
       if (!bone) continue;
-      let saved = this.expressionPoseBase.get(name);
-      if (!saved) {
-        saved = new THREE.Quaternion();
-        this.expressionPoseBase.set(name, saved);
-      }
-      saved.copy(bone.quaternion);
+      this.savePoseOverlay(name, bone);
     }
 
     const blendBone = (name: VRMHumanBoneName, rxDeg: number, ryDeg: number, rzDeg: number, mode: 'slerp' | 'offset') => {
@@ -440,7 +482,6 @@ export class VrmAnimator {
     blendBone('leftLowerArm', 0, -(44 + 6 * pat), -8, 'slerp');
     blendBone('rightUpperArm', -10, 46, 44 + 4 * pat, 'slerp');
     blendBone('rightLowerArm', 0, 44 + 6 * pat, 8, 'slerp');
-    this.hasAppliedExpressionPose = true;
   }
 
   private clearAppliedLookOffset(): void {
@@ -540,7 +581,7 @@ export class VrmAnimator {
     this.clearAppliedLookOffset();
     this.neroWorkRig?.clearArms();
     this.armClearance?.clear();
-    this.clearAppliedExpressionPose();
+    this.clearAppliedPoseOverlays();
     this.playClip(command.clipId, forceRestart);
     if (this.currentAction && command.clipProgress !== undefined) {
       this.currentAction.time = THREE.MathUtils.clamp(command.clipProgress, 0, 1) * this.currentAction.getClip().duration;
@@ -550,13 +591,17 @@ export class VrmAnimator {
     }
     this.mixer.update(dt);
     this.updateExpressionPose(dt, command);
+    if (this.manifest.id === 'mio-3d' && (command.clipId === 'idle' || command.clipId.startsWith('mio-'))) {
+      this.adjustMioSleeves();
+    }
     if (!this.clearArmsAfterSprings) this.armClearance?.update(dt);
     this.updateRootTransform(command);
     this.neroWorkRig?.update(dt, command.clipId);
     this.updateLookAt(dt, command);
-    this.updateExpressions(dt, command.expression, command.expressionWeight ?? 1);
+    this.updateExpressions(dt, command);
     this.updatePoseCorrectives();
-    this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0, command.clipId.startsWith('deep-'));
+    const rhythmic = command.clipId.startsWith('deep-') || command.clipId.startsWith('mio-');
+    this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0, rhythmic);
     if (this.clearArmsAfterSprings && this.armClearance) {
       // 避让本帧已经摆动的裙摆，再把校正后的肩肘姿态同步到渲染骨骼。
       this.armClearance.update(dt);
@@ -571,7 +616,7 @@ export class VrmAnimator {
     this.helmetFx?.dispose();
     this.neroWorkRig?.dispose();
     this.armClearance?.dispose();
-    this.clearAppliedExpressionPose();
+    this.clearAppliedPoseOverlays();
     this.bellyLaughBlend = 0;
     this.bellyLaughPhase = 0;
     this.mixer.stopAllAction();

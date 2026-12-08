@@ -72,7 +72,6 @@ const DIZZY_COOLDOWN_MS = 2600;
 const DRAG_REACT_COOLDOWN_MS = 8000;
 const QUIP_DURATION_MS = 2800;
 const PANEL_DURATION_MS = 8500;
-const DEEP_ACTIONS = petExclusiveIdleActions('deep-3d');
 
 const STAGE_LEFT = (PET_WINDOW_WIDTH - PET_STAGE_WIDTH) / 2 / PET_WINDOW_WIDTH;
 const STAGE_WIDTH = PET_STAGE_WIDTH / PET_WINDOW_WIDTH;
@@ -154,6 +153,96 @@ const EDGE_RECOIL_LINES = [
   '哇！光标雷达扫过来了，紧急下潜！',
   '嗖——你什么都没看见，这里只有一缕海风！',
 ];
+
+const INTERACTION_LINES = {
+  head: HEAD_LINES,
+  'body-left': BODY_LEFT_LINES,
+  'body-right': BODY_RIGHT_LINES,
+  feet: FEET_LINES,
+  center: BODY_CENTER_LINES,
+  feed: FEED_LINES,
+  triple: ['收到超强应援！活力瞬间拉满 ✨'],
+  dizzy: DIZZY_LINES,
+  'dizzy-recover': ['还在转圈圈呢，稍等我缓一下~'],
+  drag: DRAG_LINES,
+  'edge-drop': EDGE_DROP_LINES,
+  'edge-click': EDGE_CLICK_LINES,
+  'edge-surrender': EDGE_SURRENDER_LINES,
+  'edge-recoil': EDGE_RECOIL_LINES,
+  'edge-undock': ['嘿咻！小鲸鱼浮出水面，重新归队报道 ✨'],
+};
+
+type InteractionLine = keyof typeof INTERACTION_LINES;
+const PET_INTERACTION_LINES: Partial<Record<string, Partial<Record<InteractionLine, readonly string[]>>>> = {
+  'mio-3d': {
+    head: [
+      '耳朵很灵的……想摸的话，记得先叫我一声。',
+      '红发卡没歪吧？你笑得这么开心，我有点不放心。',
+      '嗯，耳朵抖了一下。那是因为你摸得太突然啦。',
+    ],
+    'body-left': [
+      '向右滑半步。疾风士的空当没那么好抓哦！',
+      '左侧有动静，右侧就有退路。看清了吗？',
+      '你从左边来？那我的短靴就往右走啦。',
+    ],
+    'body-right': [
+      '左闪成功！刚才那声风响是我的脚步哦。',
+      '右边有动静。嘿，我已经在你左边啦。',
+      '想抓右侧的空当？再快上半拍说不定就行。',
+    ],
+    feet: [
+      '隔着短靴也痒！刚才那一跳你就当没看见吧。',
+      '哇，脚心是弱点！疾风士也只能跳开啦。',
+      '靴子还没踩稳呢，先让我落地呀。',
+    ],
+    center: [
+      '我在。你写你的，这一段咱们并肩守着。',
+      '轻轻拍就好。要一起停下来喝口水吗？',
+      '收到，我帮你听着动静。肩膀放松点。',
+    ],
+    feed: [
+      '饭团还温着。分你一半，补给要一起吃才香。',
+      '这碗热汤让我想起营地。谢谢，先捧一会儿暖手。',
+      '茶点我收下啦。等这段跑完，我们一起歇两口。',
+    ],
+    triple: [
+      '三声都收到了，羁绊满格！这段路我陪你冲过去。',
+      '连着三个拍子？好，双环跟上，我们一起收尾！',
+    ],
+    dizzy: [
+      '呜，猫耳都跟着打转了……让我踩实地面。',
+      '等一下，桌面怎么在绕着我的双环转？',
+    ],
+    'dizzy-recover': [
+      '耳朵还没找准方向呢。陪我缓一口气吧。',
+      '等那些小星星停一停，我就能站稳了。',
+    ],
+    drag: [
+      '短靴先着地。好了，这边看过去视野真开阔。',
+      '占到一块新高地啦。我就在这儿陪你。',
+    ],
+    'edge-drop': [
+      '我从屏幕边绕过去。耳朵要是露了尖，你就当没看见。',
+      '把银发往里拢一点……好，你现在找不到我了。',
+    ],
+    'edge-click': [
+      '被抓到啦！是不是红发卡先露出来了？',
+      '哎呀，刚把猫耳收好，银发就露了馅。',
+    ],
+    'edge-surrender': [
+      '好，这回是你赢了。双击一下，我就跳出来陪你。',
+      '猫耳先探出来认输。来，接我回桌面吧。',
+    ],
+    'edge-recoil': [
+      '光标来了！贴着边框侧滑一步，没看见我吧？',
+      '耳朵听见你靠近了，先把红发卡也藏起来。',
+    ],
+    'edge-undock': [
+      '短靴落地，归队。接下来还并肩走吧？',
+      '呼，猫耳终于可以伸直啦。我回来了。',
+    ],
+  },
+};
 
 const EDGE_RECOIL_BUBBLE_COOLDOWN_MS = 12_000;
 
@@ -253,8 +342,8 @@ export class PetInteractionController {
   private bubbleSeq = 0;
   private lineCounters = new Map<string, number>();
   private showcaseIndex = 0;
-  private deepShowcaseIndex = 0;
-  private deepPlayIndex = 0;
+  private readonly exclusiveShowcaseIndices = new Map<string, number>();
+  private readonly exclusivePlayIndices = new Map<string, number>();
   private headAlternator = 0;
   private centerAlternator = 0;
 
@@ -281,7 +370,7 @@ export class PetInteractionController {
         sound: 'feed',
         bubble: this.makeBubble(
           `${context.petName} · 收到投喂`,
-          this.pickLine('feed', FEED_LINES),
+          this.interactionLine(context.petId, 'feed'),
           [],
           nowMs + 3200,
         ),
@@ -291,11 +380,12 @@ export class PetInteractionController {
     // 2. Shift + 单击：动作与表情轮播展示
     if (event.shiftKey) {
       this.recordInteraction(1, 0);
-      const deep = context.petId === 'deep-3d';
-      const index = deep
-        ? this.deepShowcaseIndex++ % (DEEP_ACTIONS.length + SHOWCASE_SEQUENCE.length)
+      const petId = context.petId ?? '';
+      const exclusive = petExclusiveIdleActions(petId);
+      const index = exclusive.length > 0
+        ? this.nextExclusiveIndex(this.exclusiveShowcaseIndices, petId, exclusive.length + SHOWCASE_SEQUENCE.length)
         : this.showcaseIndex++ % SHOWCASE_SEQUENCE.length;
-      const idleAction = deep ? DEEP_ACTIONS[index] : undefined;
+      const idleAction = exclusive[index];
       if (idleAction) {
         const { label, durationMs } = IDLE_ACTIONS[idleAction];
         return {
@@ -310,7 +400,7 @@ export class PetInteractionController {
           ),
         };
       }
-      const item = SHOWCASE_SEQUENCE[deep ? index - DEEP_ACTIONS.length : index];
+      const item = SHOWCASE_SEQUENCE[index - exclusive.length];
       return {
         ...(item.state ? { steps: [{ state: item.state, durationMs: item.durationMs }] } : {}),
         ...(item.expression ? { expression: item.expression, expressionDurationMs: item.durationMs ?? 2400 } : {}),
@@ -334,7 +424,7 @@ export class PetInteractionController {
         sound: 'dizzy_recover',
         bubble: this.makeBubble(
           `${context.petName} · 缓一缓`,
-          '还在转圈圈呢，稍等我缓一下~',
+          this.interactionLine(context.petId, 'dizzy-recover'),
           [],
           nowMs + 2000,
         ),
@@ -357,7 +447,7 @@ export class PetInteractionController {
         sound: 'dizzy',
         bubble: this.makeBubble(
           `${context.petName} · 转晕啦`,
-          this.pickLine('dizzy', DIZZY_LINES),
+          this.interactionLine(context.petId, 'dizzy'),
           [],
           nowMs + 3400,
         ),
@@ -384,7 +474,7 @@ export class PetInteractionController {
         sound: 'triple_combo',
         bubble: this.makeBubble(
           `${context.petName} · 三连击！`,
-          '收到超强应援！活力瞬间拉满 ✨',
+          this.interactionLine(context.petId, 'triple'),
           [],
           nowMs + 3200,
         ),
@@ -423,7 +513,7 @@ export class PetInteractionController {
         sound: 'pet_head',
         bubble: this.makeBubble(
           `${context.petName} · 摸摸头`,
-          this.pickLine('head', HEAD_LINES),
+          this.interactionLine(context.petId, 'head'),
           [],
           nowMs + QUIP_DURATION_MS,
         ),
@@ -439,7 +529,7 @@ export class PetInteractionController {
         sound: 'dodge',
         bubble: this.makeBubble(
           `${context.petName} · 躲闪`,
-          this.pickLine('left', BODY_LEFT_LINES),
+          this.interactionLine(context.petId, 'body-left'),
           [],
           nowMs + QUIP_DURATION_MS,
         ),
@@ -455,7 +545,7 @@ export class PetInteractionController {
         sound: 'dodge',
         bubble: this.makeBubble(
           `${context.petName} · 躲闪`,
-          this.pickLine('right', BODY_RIGHT_LINES),
+          this.interactionLine(context.petId, 'body-right'),
           [],
           nowMs + QUIP_DURATION_MS,
         ),
@@ -471,7 +561,7 @@ export class PetInteractionController {
         sound: 'tickle_feet',
         bubble: this.makeBubble(
           `${context.petName} · 好痒呀`,
-          this.pickLine('feet', FEET_LINES),
+          this.interactionLine(context.petId, 'feet'),
           [],
           nowMs + QUIP_DURATION_MS,
         ),
@@ -488,7 +578,7 @@ export class PetInteractionController {
       sound: 'poke_body',
       bubble: this.makeBubble(
         `${context.petName} · 轻拍回应`,
-        this.pickLine('center', BODY_CENTER_LINES),
+        this.interactionLine(context.petId, 'center'),
         [],
         nowMs + QUIP_DURATION_MS,
       ),
@@ -507,12 +597,14 @@ export class PetInteractionController {
         expressionDurationMs: 2800,
         effect: { x: 0.5, y: 0.68, kind: 'snack', bounce: 1.15, count: 6 },
         sound: 'feed',
-        bubble: this.makePanelBubble(context.petName, this.pickLine('feed', FEED_LINES), nowMs),
+        bubble: this.makePanelBubble(context.petName, this.interactionLine(context.petId, 'feed'), nowMs),
       };
     }
     this.recordInteraction(2, 0);
-    if (context.petId === 'deep-3d') {
-      const idleAction = DEEP_ACTIONS[this.deepPlayIndex++ % DEEP_ACTIONS.length];
+    const petId = context.petId ?? '';
+    const exclusive = petExclusiveIdleActions(petId);
+    if (exclusive.length > 0) {
+      const idleAction = exclusive[this.nextExclusiveIndex(this.exclusivePlayIndices, petId, exclusive.length)];
       return {
         idleAction,
         idleActionDurationMs: IDLE_ACTIONS[idleAction].durationMs,
@@ -549,7 +641,7 @@ export class PetInteractionController {
         sound: 'double_click',
         bubble: this.makeBubble(
           `${context.petName} · 捉迷藏认输`,
-          this.pickLine('edge-surrender', EDGE_SURRENDER_LINES),
+          this.interactionLine(context.petId, 'edge-surrender'),
           [],
           nowMs + 3600,
         ),
@@ -562,7 +654,7 @@ export class PetInteractionController {
       sound: 'poke_body',
       bubble: this.makeBubble(
         `${context.petName} · 被抓包啦`,
-        this.pickLine('edge-click', EDGE_CLICK_LINES),
+        this.interactionLine(context.petId, 'edge-click'),
         [],
         nowMs + 3200,
       ),
@@ -582,7 +674,7 @@ export class PetInteractionController {
       effect: { x: side === 'left' ? 0.14 : 0.86, y: 0.68, kind: 'sweat', bounce: 0, count: 1 },
       bubble: this.makeBubble(
         context.petName,
-        this.pickLine('edge-recoil', EDGE_RECOIL_LINES),
+        this.interactionLine(context.petId, 'edge-recoil'),
         [],
         nowMs + 2400,
       ),
@@ -596,7 +688,7 @@ export class PetInteractionController {
       expressionDurationMs: 2000,
       effect: { x: 0.5, y: 0.72, kind: 'heart', bounce: 0, count: 4 },
       sound: 'double_click',
-      bubble: this.makeBubble(context.petName, '嘿咻！小鲸鱼浮出水面，重新归队报道 ✨', [], nowMs + QUIP_DURATION_MS),
+      bubble: this.makeBubble(context.petName, this.interactionLine(context.petId, 'edge-undock'), [], nowMs + QUIP_DURATION_MS),
     };
   }
 
@@ -607,7 +699,7 @@ export class PetInteractionController {
         expressionDurationMs: 2000,
         effect: { x: edge === 'left' ? 0.08 : 0.92, y: 0.72, kind: 'sparkle', bounce: 0, count: 3 },
         sound: 'drag_drop',
-        bubble: this.makeBubble(context.petName, this.pickLine('edge-drop', EDGE_DROP_LINES), [], nowMs + QUIP_DURATION_MS),
+        bubble: this.makeBubble(context.petName, this.interactionLine(context.petId, 'edge-drop'), [], nowMs + QUIP_DURATION_MS),
       };
     }
     if (nowMs - this.lastDragReactAtMs < DRAG_REACT_COOLDOWN_MS) return undefined;
@@ -620,7 +712,7 @@ export class PetInteractionController {
       sound: 'drag_drop',
       bubble: this.makeBubble(
         `${context.petName} · 安顿好啦`,
-        this.pickLine('drag', DRAG_LINES),
+        this.interactionLine(context.petId, 'drag'),
         [],
         nowMs + 2400,
       ),
@@ -634,6 +726,17 @@ export class PetInteractionController {
       feeds: this.stats.feeds + feedDelta,
     };
     saveStats(this.stats);
+  }
+
+  private nextExclusiveIndex(indices: Map<string, number>, petId: string, length: number): number {
+    const index = indices.get(petId) ?? 0;
+    indices.set(petId, (index + 1) % length);
+    return index;
+  }
+
+  private interactionLine(petId: string | undefined, bucket: InteractionLine): string {
+    const lines = petId ? PET_INTERACTION_LINES[petId]?.[bucket] : undefined;
+    return lines ? this.pickLine(`${petId}:${bucket}`, lines) : this.pickLine(bucket, INTERACTION_LINES[bucket]);
   }
 
   private pickLine(bucket: string, lines: readonly string[]): string {

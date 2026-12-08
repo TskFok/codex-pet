@@ -20,6 +20,11 @@ import failedUrl from './failed.vrma?url';
 import idleUrl from './idle.vrma?url';
 import interruptedUrl from './interrupted.vrma?url';
 import jumpingUrl from './jumping.vrma?url';
+import mioZephyrDanceUrl from './mio-zephyr-dance.vrma?url';
+import mioFluteSerenadeUrl from './mio-flute-serenade.vrma?url';
+import mioRingFlourishUrl from './mio-ring-flourish.vrma?url';
+import mioEarTwitchUrl from './mio-ear-twitch.vrma?url';
+import mioDiaryJotUrl from './mio-diary-jot.vrma?url';
 import reviewUrl from './review.vrma?url';
 import runningLeftUrl from './running-left.vrma?url';
 import runningRightUrl from './running-right.vrma?url';
@@ -79,7 +84,12 @@ export type VrmClipId =
   | 'deep-bubble-blow'
   | 'deep-think-eureka'
   | 'deep-maid-curtsy'
-  | 'deep-tail-boogie';
+  | 'deep-tail-boogie'
+  | 'mio-zephyr-dance'
+  | 'mio-flute-serenade'
+  | 'mio-ring-flourish'
+  | 'mio-ear-twitch'
+  | 'mio-diary-jot';
 
 export interface VrmClipSpec {
   url: string;
@@ -130,6 +140,11 @@ export const SHARED_VRMA_CLIPS: Readonly<Record<VrmClipId, VrmClipSpec>> = {
   'deep-think-eureka': { url: deepThinkEurekaUrl, loop: false, fadeSec: 0.22, durationMs: 4600 },
   'deep-maid-curtsy': { url: deepMaidCurtsyUrl, loop: false, fadeSec: 0.24, durationMs: 3800 },
   'deep-tail-boogie': { url: deepTailBoogieUrl, loop: false, fadeSec: 0.22, durationMs: 4000 },
+  'mio-zephyr-dance': { url: mioZephyrDanceUrl, loop: false, fadeSec: 0.22, durationMs: 4800 },
+  'mio-flute-serenade': { url: mioFluteSerenadeUrl, loop: false, fadeSec: 0.22, durationMs: 5000 },
+  'mio-ring-flourish': { url: mioRingFlourishUrl, loop: false, fadeSec: 0.22, durationMs: 4400 },
+  'mio-ear-twitch': { url: mioEarTwitchUrl, loop: false, fadeSec: 0.22, durationMs: 4000 },
+  'mio-diary-jot': { url: mioDiaryJotUrl, loop: false, fadeSec: 0.22, durationMs: 4600 },
 };
 
 export const VRM_CLIP_IDS = Object.keys(SHARED_VRMA_CLIPS) as VrmClipId[];
@@ -139,5 +154,7 @@ export function isVrmClipId(value: string): value is VrmClipId {
 }
 
 export function isVrmClipAvailable(value: string, petId?: string): value is VrmClipId {
-  return isVrmClipId(value) && (!value.startsWith('deep-') || petId === 'deep-3d');
+  return isVrmClipId(value)
+    && (!value.startsWith('deep-') || petId === 'deep-3d')
+    && (!value.startsWith('mio-') || petId === 'mio-3d');
 }

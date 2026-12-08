@@ -27,6 +27,7 @@ use tokio::sync::watch;
 
 pub const DEEPSEEK_CHAT_COMPLETIONS_URL: &str = "https://api.deepseek.com/chat/completions";
 pub(crate) const DEEPSEEK_PET_ID: &str = "deep-3d";
+pub(crate) const MIO_PET_ID: &str = "mio-3d";
 
 const MIN_PAUSE_MS: u64 = 10_000;
 const MAX_PAUSE_MS: u64 = 35_000;
@@ -106,9 +107,14 @@ pub enum ActivityAction {
     DeepThinkEureka,
     DeepMaidCurtsy,
     DeepTailBoogie,
+    MioZephyrDance,
+    MioFluteSerenade,
+    MioRingFlourish,
+    MioEarTwitch,
+    MioDiaryJot,
 }
 
-pub(crate) struct DeepIdleAction {
+pub(crate) struct PetIdleAction {
     action: ActivityAction,
     api_name: &'static str,
     pub(crate) id: &'static str,
@@ -118,8 +124,8 @@ pub(crate) struct DeepIdleAction {
 }
 
 // 菜单与自由活动共用动作时长和开场台词，避免同一个动作在不同入口被截断。
-pub(crate) const DEEP_IDLE_ACTIONS: &[DeepIdleAction] = &[
-    DeepIdleAction {
+pub(crate) const DEEP_IDLE_ACTIONS: &[PetIdleAction] = &[
+    PetIdleAction {
         action: ActivityAction::DeepDance,
         api_name: "deep_dance",
         id: "deep-dance",
@@ -131,7 +137,7 @@ pub(crate) const DEEP_IDLE_ACTIONS: &[DeepIdleAction] = &[
             "脚尖一点，裙摆转个弯，鲸尾刚好赶上副歌！",
         ],
     },
-    DeepIdleAction {
+    PetIdleAction {
         action: ActivityAction::DeepBubbleBlow,
         api_name: "deep_bubble_blow",
         id: "deep-bubble-blow",
@@ -143,7 +149,7 @@ pub(crate) const DEEP_IDLE_ACTIONS: &[DeepIdleAction] = &[
             "给这个泡泡装上一点灵感，看它先飘到哪里！",
         ],
     },
-    DeepIdleAction {
+    PetIdleAction {
         action: ActivityAction::DeepThinkEureka,
         api_name: "deep_think_eureka",
         id: "deep-think-eureka",
@@ -155,7 +161,7 @@ pub(crate) const DEEP_IDLE_ACTIONS: &[DeepIdleAction] = &[
             "叮！原来只要把刚才那两步换个顺序就通了！",
         ],
     },
-    DeepIdleAction {
+    PetIdleAction {
         action: ActivityAction::DeepMaidCurtsy,
         api_name: "deep_maid_curtsy",
         id: "deep-maid-curtsy",
@@ -167,7 +173,7 @@ pub(crate) const DEEP_IDLE_ACTIONS: &[DeepIdleAction] = &[
             "礼行完啦，刚刚那个眨眼是今天的特别款！",
         ],
     },
-    DeepIdleAction {
+    PetIdleAction {
         action: ActivityAction::DeepTailBoogie,
         api_name: "deep_tail_boogie",
         id: "deep-tail-boogie",
@@ -181,11 +187,88 @@ pub(crate) const DEEP_IDLE_ACTIONS: &[DeepIdleAction] = &[
     },
 ];
 
+pub(crate) const MIO_IDLE_ACTIONS: &[PetIdleAction] = &[
+    PetIdleAction {
+        action: ActivityAction::MioZephyrDance,
+        api_name: "mio_zephyr_dance",
+        id: "mio-zephyr-dance",
+        label: "疾风跃动舞",
+        duration_ms: 4_800,
+        thoughts: [
+            "脚尖跟上了吗？来，陪我踩完这四拍。",
+            "这一下跳高点，红发卡可得夹牢啦。",
+            "刚才那半拍留给你。一起落地吧！",
+        ],
+    },
+    PetIdleAction {
+        action: ActivityAction::MioFluteSerenade,
+        api_name: "mio_flute_serenade",
+        id: "mio-flute-serenade",
+        label: "送行之笛",
+        duration_ms: 5_000,
+        thoughts: [
+            "我吹一小段。等尾音落下，一起看光点升起来。",
+            "今天卡住的 Bug，就趁这阵笛声送走吧。",
+            "最后几个音很轻，凑近一点也行。",
+        ],
+    },
+    PetIdleAction {
+        action: ActivityAction::MioRingFlourish,
+        api_name: "mio_ring_flourish",
+        id: "mio-ring-flourish",
+        label: "双环演武",
+        duration_ms: 4_400,
+        thoughts: [
+            "先压低重心，再从侧面闪过去。跟得上吗？",
+            "双环在桌边划了个弧，刚好连杯沿也没碰到。",
+            "双脚踩稳，手腕一收。嗯，这回干净利落。",
+        ],
+    },
+    PetIdleAction {
+        action: ActivityAction::MioEarTwitch,
+        api_name: "mio_ear_twitch",
+        id: "mio-ear-twitch",
+        label: "猫耳雷达",
+        duration_ms: 4_000,
+        thoughts: [
+            "嘘，耳朵听见桌子右边响了一下。",
+            "原来是回车键。我听见了两声，还以为是谁靠近。",
+            "虚惊一场。刚才耳朵抖那么快？咳，你看错啦。",
+        ],
+    },
+    PetIdleAction {
+        action: ActivityAction::MioDiaryJot,
+        api_name: "mio_diary_jot",
+        id: "mio-diary-jot",
+        label: "写进日记",
+        duration_ms: 4_600,
+        thoughts: [
+            "等我写两笔。今天和你并肩的这会儿，值得记住。",
+            "这一页快满了，挤一行给刚刚通过的测试吧。",
+            "合上日记以前再看一眼。嗯，明天接着走。",
+        ],
+    },
+];
+
+pub(crate) fn exclusive_idle_actions(pet_id: &str) -> &'static [PetIdleAction] {
+    match pet_id {
+        DEEPSEEK_PET_ID => DEEP_IDLE_ACTIONS,
+        MIO_PET_ID => MIO_IDLE_ACTIONS,
+        _ => &[],
+    }
+}
+
+fn all_exclusive_idle_actions() -> impl Iterator<Item = &'static PetIdleAction> {
+    DEEP_IDLE_ACTIONS.iter().chain(MIO_IDLE_ACTIONS)
+}
+
+pub(crate) fn find_exclusive_idle_action(id: &str) -> Option<&'static PetIdleAction> {
+    all_exclusive_idle_actions().find(|preset| preset.id == id)
+}
+
 impl ActivityAction {
-    fn deep_preset(self) -> Option<&'static DeepIdleAction> {
-        DEEP_IDLE_ACTIONS
-            .iter()
-            .find(|preset| preset.action == self)
+    fn exclusive_preset(self) -> Option<&'static PetIdleAction> {
+        all_exclusive_idle_actions().find(|preset| preset.action == self)
     }
 
     pub fn label_zh(self) -> &'static str {
@@ -203,7 +286,7 @@ impl ActivityAction {
             Self::SitRest => "坐下晃脚",
             Self::SitDoze => "坐着打盹",
             Self::Nap => "蜷缩打盹",
-            _ => self.deep_preset().expect("专属动作应有预设").label,
+            _ => self.exclusive_preset().expect("专属动作应有预设").label,
         }
     }
 
@@ -222,7 +305,7 @@ impl ActivityAction {
             Self::SitRest => "sit_rest",
             Self::SitDoze => "sit_doze",
             Self::Nap => "nap",
-            _ => self.deep_preset().expect("专属动作应有预设").api_name,
+            _ => self.exclusive_preset().expect("专属动作应有预设").api_name,
         }
     }
 
@@ -238,7 +321,7 @@ impl ActivityAction {
             Self::SitDoze => Some("sit-doze"),
             Self::Nap => Some("nap"),
             Self::Walk | Self::Patrol | Self::Hop | Self::Wave => None,
-            _ => self.deep_preset().map(|preset| preset.id),
+            _ => self.exclusive_preset().map(|preset| preset.id),
         }
     }
 }
@@ -621,14 +704,24 @@ pub fn build_user_prompt(input: &ActivityPromptInput) -> String {
         history,
         thoughts_line
     );
-    if input.pet_id == DEEPSEEK_PET_ID {
-        let actions = DEEP_IDLE_ACTIONS
+    let persona = match input.pet_id.as_str() {
+        DEEPSEEK_PET_ID => Some("当前宠物是蓝发鲸尾女仆"),
+        MIO_PET_ID => Some(concat!(
+            "当前宠物是《异度神剑3》的弥央（Mio）：银白短发别着两枚红发卡，古拉族猫耳听见异响就会抖，被夸会害羞嘴硬。",
+            "她是安格努斯的送行者，也是一位敏捷的疾风士，吹长笛送走光点，挥双环轻盈闪避。",
+            "她深知时间有限，会写日记留住值得珍惜的当下。她温柔坚定，能飒爽地并肩赶路，也会小声提醒你喝水、眨眼、早点睡。",
+            "用她的第一人称说短句，把笛声、日记、猫耳、红发卡和双环自然放进桌面日常，例如把卡住的 Bug 化成光点送走"
+        )),
+        _ => None,
+    };
+    if let Some(persona) = persona {
+        let actions = exclusive_idle_actions(&input.pet_id)
             .iter()
             .map(|preset| format!("{}（{}）", preset.api_name, preset.label))
             .collect::<Vec<_>>()
             .join("、");
         prompt.push_str(&format!(
-            "\n当前宠物是蓝发鲸尾女仆，可以穿插专属原地动作：{actions}。这些动作有固定时长、自带表情和粒子，请省略 durationMs、expression、effect，并写贴合动作与角色的中文碎碎念。"
+            "\n{persona}，可以穿插专属原地动作：{actions}。这些动作有固定时长、自带表情和粒子，请省略 durationMs、expression、effect，并写贴合动作与角色的中文碎碎念。"
         ));
     }
     prompt
@@ -769,11 +862,16 @@ fn parse_activity_plan_for_pet(
         Some("nap" | "sleep") => ActivityAction::Nap,
         Some("hum" | "sing" | "dance") => ActivityAction::Hum,
         Some("spin" | "twirl" | "turn") => ActivityAction::Spin,
-        Some(name) => match DEEP_IDLE_ACTIONS
-            .iter()
+        Some(name) => match all_exclusive_idle_actions()
             .find(|preset| [preset.api_name, preset.id, preset.label].contains(&name))
         {
-            Some(preset) if pet_id == DEEPSEEK_PET_ID => preset.action,
+            Some(preset)
+                if exclusive_idle_actions(pet_id)
+                    .iter()
+                    .any(|allowed| allowed.id == preset.id) =>
+            {
+                preset.action
+            }
             Some(_) => ActivityAction::Hum,
             None => ActivityAction::Walk,
         },
@@ -796,8 +894,8 @@ fn parse_activity_plan_for_pet(
         ActivityAction::Hum => 3_400,
         _ => 2_800,
     };
-    let deep_preset = action.deep_preset();
-    let (duration_ms, expression, effect) = if let Some(preset) = deep_preset {
+    let exclusive_preset = action.exclusive_preset();
+    let (duration_ms, expression, effect) = if let Some(preset) = exclusive_preset {
         // 专属动作固定时长，表情和粒子随 VRMA 进度编排。
         (preset.duration_ms, None, None)
     } else {
@@ -933,7 +1031,12 @@ fn action_fallback_thoughts(action: ActivityAction) -> &'static [&'static str] {
             "暖呼呼的，趴一会儿恢复满格元气…",
             "呼——小睡片刻，随时待命！",
         ],
-        _ => &action.deep_preset().expect("专属动作应有预设").thoughts,
+        _ => {
+            &action
+                .exclusive_preset()
+                .expect("专属动作应有预设")
+                .thoughts
+        }
     }
 }
 
@@ -1655,7 +1758,10 @@ async fn execute_plan(
                 _ => (
                     "idle",
                     None,
-                    action.deep_preset().expect("专属动作应有预设").duration_ms,
+                    action
+                        .exclusive_preset()
+                        .expect("专属动作应有预设")
+                        .duration_ms,
                 ),
             };
             let idle_action = action.idle_action();
@@ -2145,6 +2251,80 @@ mod tests {
     }
 
     #[test]
+    fn mio_idle_actions_use_fixed_choreography_and_pet_scoped_aliases() {
+        let expected = [
+            (
+                ActivityAction::MioZephyrDance,
+                "mio_zephyr_dance",
+                "mio-zephyr-dance",
+                "疾风跃动舞",
+                4_800,
+            ),
+            (
+                ActivityAction::MioFluteSerenade,
+                "mio_flute_serenade",
+                "mio-flute-serenade",
+                "送行之笛",
+                5_000,
+            ),
+            (
+                ActivityAction::MioRingFlourish,
+                "mio_ring_flourish",
+                "mio-ring-flourish",
+                "双环演武",
+                4_400,
+            ),
+            (
+                ActivityAction::MioEarTwitch,
+                "mio_ear_twitch",
+                "mio-ear-twitch",
+                "猫耳雷达",
+                4_000,
+            ),
+            (
+                ActivityAction::MioDiaryJot,
+                "mio_diary_jot",
+                "mio-diary-jot",
+                "写进日记",
+                4_600,
+            ),
+        ];
+        assert_eq!(exclusive_idle_actions(MIO_PET_ID).len(), expected.len());
+        for (action, api_name, id, label, duration_ms) in expected {
+            assert_eq!(action.api_name(), api_name);
+            assert_eq!(action.idle_action(), Some(id));
+            assert_eq!(action.label_zh(), label);
+            assert_eq!(
+                find_exclusive_idle_action(id).unwrap().duration_ms,
+                duration_ms
+            );
+            for alias in [api_name, id, label] {
+                let raw = serde_json::json!({
+                    "action": alias, "durationMs": 1_500, "expression": "sad", "effect": "zzz",
+                })
+                .to_string();
+                let mut plan = parse_activity_plan_for_pet(&raw, 0.5, 0.5, MIO_PET_ID).unwrap();
+                assert_eq!(plan.action, action);
+                assert_eq!(plan.duration_ms, duration_ms);
+                assert_eq!(plan.expression, None);
+                assert_eq!(plan.effect, None);
+                enrich_plan_thoughts(&mut plan, &[], 0);
+                assert!(plan.thought.as_ref().is_some_and(|line| !line.is_empty()));
+                for other in [DEEPSEEK_PET_ID, "chatgpt-dragon-3d", ""] {
+                    let fallback = parse_activity_plan_for_pet(&raw, 0.5, 0.5, other).unwrap();
+                    assert_eq!(fallback.action, ActivityAction::Hum);
+                    assert_eq!(fallback.action.idle_action(), Some("hum-sway"));
+                }
+            }
+        }
+        for preset in DEEP_IDLE_ACTIONS {
+            let raw = serde_json::json!({ "action": preset.api_name }).to_string();
+            let plan = parse_activity_plan_for_pet(&raw, 0.5, 0.5, MIO_PET_ID).unwrap();
+            assert_eq!(plan.action, ActivityAction::Hum);
+        }
+    }
+
+    #[test]
     fn parses_standard_and_reasoner_outputs_with_strict_clamping() {
         let standard = r#"{"action":"walk","targetX":1.4,"targetY":-0.2,"durationMs":9000,"pauseMs":2000,"expression":"EXCITED","effect":"HEART","thought":"去右边晒晒太阳呀~"}"#;
         let plan = parse_activity_plan(standard, 0.5, 0.5).unwrap();
@@ -2329,6 +2509,47 @@ mod tests {
             assert!(!prompt.contains(preset.api_name));
             assert!(deep_prompt.contains(preset.api_name));
             assert!(deep_prompt.contains(preset.label));
+        }
+    }
+
+    #[test]
+    fn mio_prompt_includes_persona_and_only_mio_exclusive_actions() {
+        let mut input = ActivityPromptInput {
+            pet_id: MIO_PET_ID.into(),
+            pet_name: "Mio".into(),
+            work_area_width: 1440,
+            work_area_height: 900,
+            current_norm_x: 0.5,
+            current_norm_y: 0.5,
+            activity_range: ActivityRange::default(),
+            active_minutes: 0,
+            recent_actions: Vec::new(),
+            recent_thoughts: Vec::new(),
+        };
+        let mio_prompt = build_user_prompt(&input);
+        for detail in [
+            "《异度神剑3》",
+            "弥央（Mio）",
+            "猫耳",
+            "红发卡",
+            "送行者",
+            "长笛",
+            "双环",
+            "疾风士",
+            "日记",
+            "Bug",
+            "并肩",
+        ] {
+            assert!(mio_prompt.contains(detail), "缺少 Mio 人设细节：{detail}");
+        }
+        input.pet_id = DEEPSEEK_PET_ID.into();
+        let deep_prompt = build_user_prompt(&input);
+        for preset in MIO_IDLE_ACTIONS {
+            assert!(mio_prompt.contains(&format!("{}（{}）", preset.api_name, preset.label)));
+            assert!(!deep_prompt.contains(preset.api_name));
+        }
+        for preset in DEEP_IDLE_ACTIONS {
+            assert!(!mio_prompt.contains(preset.api_name));
         }
     }
 

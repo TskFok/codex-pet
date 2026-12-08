@@ -613,8 +613,8 @@ it('真实 deepseek 的所有共享动作和交叉淡化逐帧避开裙摆', asy
   const manifest = deepManifest;
   const asset = await loadPet(manifest);
   try {
-    expect(asset.clips.size).toBe(VRM_CLIP_IDS.length);
-    for (const clipId of VRM_CLIP_IDS) {
+    expect(asset.clips.size).toBe(deepClipIds.length + sharedClipIds.length);
+    for (const clipId of [...sharedClipIds, ...deepClipIds]) {
       expect(asset.clips.get(clipId)!.duration * 1000).toBeCloseTo(SHARED_VRMA_CLIPS[clipId].durationMs, 2);
     }
     const surface = new SkinnedSurface(asset, deepBodyMesh, /^skirt_/, 0.15, true);

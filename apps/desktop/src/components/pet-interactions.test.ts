@@ -122,6 +122,62 @@ it('deep-3d 的演示与玩耍各自轮播专属动作，其他宠物维持原�
   expect(controller.handleAction('pet_play', 30_000, dragon).idleAction).toBeUndefined();
 });
 
+it('Mio 与 DeepSeek 的 Shift 演示和玩耍进度分别保留', () => {
+  const controller = new PetInteractionController({ affinity: 0, interactions: 0, feeds: 0 });
+  const mio = { petName: 'Mio', petId: 'mio-3d' };
+  const deep = { petName: 'deepseek', petId: 'deep-3d' };
+  const click = { x: 0.5, y: 0.7, shiftKey: true };
+  const ids = petExclusiveIdleActions(mio.petId);
+  expect(ids).toHaveLength(5);
+  for (const [index, id] of ids.entries()) {
+    expect(controller.handleClick(click, index, mio)).toMatchObject({
+      idleAction: id, idleActionDurationMs: IDLE_ACTIONS[id].durationMs, sound: 'showcase',
+    });
+    if (index === 0) {
+      expect(controller.handleClick(click, index, deep).idleAction).toBe('deep-dance');
+      expect(controller.handleAction('pet_play', index, deep).idleAction).toBe('deep-dance');
+    }
+    expect(controller.handleAction('pet_play', index, mio)).toMatchObject({
+      idleAction: id, idleActionDurationMs: IDLE_ACTIONS[id].durationMs, sound: 'play',
+    });
+  }
+  expect(controller.handleClick(click, 5, mio).steps?.[0].state).toBe('jumping');
+  expect(controller.handleAction('pet_play', 5, mio).idleAction).toBe(ids[0]);
+  expect(controller.handleClick(click, 5, deep).idleAction).toBe('deep-bubble-blow');
+  expect(controller.handleAction('pet_play', 5, deep).idleAction).toBe('deep-bubble-blow');
+});
+
+it('Mio 的各部位、连击、投喂、落地和贴边都使用专属台词', () => {
+  const controller = new PetInteractionController({ affinity: 0, interactions: 0, feeds: 0 });
+  const mio = { petName: 'Mio', petId: 'mio-3d' };
+  for (const [index, [x, y, line]] of ([
+    [0.5, 0.68, '耳朵很灵'],
+    [0.25, 0.8, '向右滑半步'],
+    [0.75, 0.8, '左闪成功'],
+    [0.5, 0.94, '短靴也痒'],
+    [0.5, 0.8, '并肩守着'],
+  ] as const).entries()) {
+    expect(controller.handleClick({ x, y }, index * 4000, mio).bubble?.detail).toContain(line);
+  }
+  const click = { x: 0.5, y: 0.7 };
+  expect(controller.handleClick({ ...click, altKey: true }, 20_000, mio).bubble?.detail).toContain('饭团');
+  expect(controller.handleAction('pet_feed', 20_100, mio).bubble?.detail).toContain('热汤');
+  expect(controller.handleClick({ ...click, clickCount: 3 }, 24_000, mio).bubble?.detail).toContain('羁绊满格');
+  for (let i = 1; i <= 4; i++) controller.handleClick(click, 24_000 + i * 200, mio);
+  expect(controller.handleClick(click, 25_000, mio).bubble?.detail).toContain('猫耳都跟着打转');
+  expect(controller.handleClick(click, 25_200, mio).bubble?.detail).toContain('耳朵还没找准方向');
+
+  expect(controller.handleDragEnd(30_000, mio)?.bubble?.detail).toContain('短靴先着地');
+  expect(controller.handleDragEnd(31_000, mio, 'left')?.bubble?.detail).toContain('耳朵要是露了尖');
+  expect(controller.handleEdgeClick(click, 32_000, mio).bubble?.detail).toContain('红发卡先露');
+  expect(controller.handleEdgeClick(click, 33_000, mio, 'surrender').bubble?.detail).toContain('跳出来陪你');
+  expect(controller.handleEdgeRecoil('left', 34_000, mio)?.bubble?.detail).toContain('侧滑一步');
+  expect(controller.handleEdgeUndock(35_000, mio).bubble?.detail).toContain('短靴落地');
+  const deep = { petName: 'deepseek', petId: 'deep-3d' };
+  expect(controller.handleEdgeUndock(36_000, deep).bubble?.detail).toContain('小鲸鱼');
+  expect(controller.handleClick({ ...click, altKey: true }, 36_000, deep).bubble?.detail).toContain('点心');
+});
+
 it('支持 Alt 快捷投喂、Shift 动作轮播、面板按钮动作及拖拽放置反馈', () => {
   const controller = new PetInteractionController({ affinity: 0, interactions: 0, feeds: 0 });
   const ctx = { petName: '夏乌拉' };

@@ -7,6 +7,7 @@ import {
   IdleChoreographer,
   availableIdleActions,
   isIdentityTransform,
+  isIdleActionAvailable,
   petExclusiveIdleActions,
   type SpriteTransform,
 } from './idle-actions';
@@ -41,8 +42,35 @@ const deepCases = [
   ['deep-tail-boogie', ['smug', 'excited', 'happy'], ['bubble', 'note', 'sparkle']],
 ] as const;
 
-it.each(deepCases)('%s 完整编排表情和粒子，惯性平滑归零', (id, expressions, effects) => {
+const mioOptions = { ...options, petId: 'mio-3d' };
+const mioCases = [
+  ['mio-zephyr-dance', ['happy', 'excited', 'wink'], ['note', 'sparkle', 'star', 'heart']],
+  ['mio-flute-serenade', ['shy', 'happy', 'wink'], ['note', 'sparkle', 'note', 'sparkle']],
+  ['mio-ring-flourish', ['confused', 'excited', 'smug', 'wink'], ['sparkle', 'star', 'sparkle', 'star']],
+  ['mio-ear-twitch', ['surprised', 'confused', 'shy', 'happy'], ['question', 'sparkle', 'heart']],
+  ['mio-diary-jot', ['confused', 'happy', 'shy', 'excited'], ['question', 'sparkle', 'note', 'heart']],
+] as const;
+
+it.each([
+  ['mio-zephyr-dance', '疾风跃动舞', 4800, 16, []],
+  ['mio-flute-serenade', '送行之笛', 5000, 16, ['face', 'face']],
+  ['mio-ring-flourish', '双环演武', 4400, 15, ['rightHand']],
+  ['mio-ear-twitch', '猫耳雷达', 4000, 14, []],
+  ['mio-diary-jot', '写进日记', 4600, 14, ['rightHand']],
+] as const)('%s 使用固定菜单规格、粒子锚点与首尾惯性', (id, label, durationMs, weight, anchors) => {
+  const spec = IDLE_ACTIONS[id];
+  expect(spec).toMatchObject({ label, durationMs, weight, onlyPets: ['mio-3d'] });
+  expect(spec.pulses.flatMap(({ effect }) => effect.anchor ? [effect.anchor] : [])).toEqual(anchors);
+  const context = { ...mioOptions, side: 1 };
+  for (const t of [0, 1]) {
+    const { inertiaX = 0, inertiaY = 0 } = spec.pose(t, context);
+    expect(Math.abs(inertiaX) + Math.abs(inertiaY)).toBe(0);
+  }
+});
+
+it.each([...deepCases, ...mioCases])('%s 完整编排表情和粒子，惯性平滑归零', (id, expressions, effects) => {
   const choreographer = new IdleChoreographer(() => 0);
+  const petOptions = id.startsWith('mio-') ? mioOptions : deepOptions;
   const { durationMs } = IDLE_ACTIONS[id];
   expect(SHARED_VRMA_CLIPS[id].durationMs).toBe(durationMs);
   choreographer.triggerAction(id, 0);
@@ -52,7 +80,7 @@ it.each(deepCases)('%s 完整编排表情和粒子，惯性平滑归零', (id, e
   let previousY = 0;
   let minLookY = 0;
   for (let elapsed = 0; elapsed < durationMs; elapsed += 10) {
-    const frame = choreographer.update(elapsed, deepOptions);
+    const frame = choreographer.update(elapsed, petOptions);
     expect(frame.activeAction).toBe(id);
     expect(frame.clipId).toBe(id);
     expectBounds(frame.transform);
@@ -68,14 +96,14 @@ it.each(deepCases)('%s 完整编排表情和粒子，惯性平滑归零', (id, e
       const pulses = [frame.effect, ...(frame.additionalEffects ?? [])];
       expect(pulses.every((effect) => effect.bounce === 0)).toBe(true);
       seenEffects.push(...pulses.map(({ kind }) => kind));
-      expect(choreographer.update(elapsed, deepOptions).effect).toBeUndefined();
+      expect(choreographer.update(elapsed, petOptions).effect).toBeUndefined();
     }
   }
   expect([...seenExpressions]).toEqual(expressions);
   expect(seenEffects).toEqual(effects);
   expect(Math.abs(previousX) + Math.abs(previousY)).toBeLessThan(0.001);
   if (id === 'deep-bubble-blow') expect(minLookY).toBeLessThanOrEqual(-0.64);
-  expect(choreographer.update(durationMs, deepOptions)).toEqual({ transform: IDENTITY_TRANSFORM });
+  expect(choreographer.update(durationMs, petOptions)).toEqual({ transform: IDENTITY_TRANSFORM });
 });
 
 it('只有 deep-3d 能抽到全部五个专属动作，其他宠物保留通用池顺序与分布', () => {
@@ -103,14 +131,28 @@ it('只有 deep-3d 能抽到全部五个专属动作，其他宠物保留通用�
     .toBeGreaterThan(70);
 });
 
-it('播放中途切换宠物时结束专属动作', () => {
+it('Mio 和 DeepSeek 各自使用五段专属动作，切换宠物时中断原动作', () => {
+  const general = availableIdleActions();
+  const mio = mioCases.map(([id]) => id);
+  expect(petExclusiveIdleActions('mio-3d')).toEqual(mio);
+  expect(availableIdleActions('mio-3d')).toEqual([...general, ...mio]);
+  for (const [id] of mioCases) {
+    for (const petId of [undefined, 'deep-3d', 'chatgpt-dragon-3d']) {
+      expect(isIdleActionAvailable(id, petId)).toBe(false);
+    }
+    const choreographer = new IdleChoreographer(() => 0);
+    choreographer.triggerAction(id, 0);
+    expect(choreographer.update(500, mioOptions).activeAction).toBe(id);
+    expect(choreographer.update(600, deepOptions).activeAction).toBeUndefined();
+  }
+  for (const [id] of deepCases) expect(isIdleActionAvailable(id, 'mio-3d')).toBe(false);
   const choreographer = new IdleChoreographer(() => 0);
   choreographer.triggerAction('deep-dance', 0);
   expect(choreographer.update(500, deepOptions).activeAction).toBe('deep-dance');
   expect(choreographer.update(600, options).activeAction).toBeUndefined();
 });
 
-it.each(deepCases.map(([id]) => id))('%s 的 VRMA 包含 50 根骨骼且首尾逐轨衔接站姿', async (id) => {
+async function readVrmaEndpointTracks(id: typeof deepCases[number][0] | typeof mioCases[number][0]) {
   const buffer = await readFile(new URL(`../assets/animations/${id}.vrma`, import.meta.url));
   const jsonEnd = 20 + buffer.readUInt32LE(12);
   const binaryStart = jsonEnd + 8;
@@ -122,16 +164,24 @@ it.each(deepCases.map(([id]) => id))('%s 的 VRMA 包含 50 根骨骼且首尾�
   };
   const { humanBones } = gltf.extensions.VRMC_vrm_animation.humanoid;
   expect(Object.keys(humanBones)).toHaveLength(50);
+  expect(humanBones.upperChest).toBeDefined();
   expect(Object.keys(humanBones).filter((name) => /Thumb|Index|Middle|Ring|Little/.test(name))).toHaveLength(30);
   const { samplers } = gltf.animations[0];
   expect(samplers).toHaveLength(51);
-  for (const { output } of samplers) {
+  return samplers.map(({ output }) => {
     const { bufferView, count, type } = gltf.accessors[output];
     const start = binaryStart + gltf.bufferViews[bufferView].byteOffset;
     const stride = type === 'VEC4' ? 16 : 12;
     const end = start + stride * (count - 1);
-    expect(buffer.subarray(start, start + stride).equals(buffer.subarray(end, end + stride))).toBe(true);
-  }
+    const standing = buffer.subarray(start, start + stride);
+    expect(standing.equals(buffer.subarray(end, end + stride))).toBe(true);
+    return standing;
+  });
+}
+
+it.each([...deepCases, ...mioCases].map(([id]) => id))('%s 的 VRMA 包含 50 根骨骼且首尾逐轨衔接同一站姿', async (id) => {
+  const standing = await readVrmaEndpointTracks(id);
+  if (id.startsWith('mio-')) expect(standing).toEqual(await readVrmaEndpointTracks('deep-dance'));
 });
 
 function expectBounds(t: SpriteTransform) {
