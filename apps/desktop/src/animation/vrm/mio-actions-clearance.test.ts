@@ -38,6 +38,7 @@ const pairNames = pairs.map(([a, b]) => `${a}:${b}`);
 
 let asset: LoadedVrmAsset;
 let surface: SkinIntersections<Region>;
+let handMesh: THREE.SkinnedMesh;
 
 beforeAll(async () => {
   mockVrmAssetFetch();
@@ -48,6 +49,11 @@ beforeAll(async () => {
     expect(clip, `${id} 必须成功加载，否则 Animator 会回退至 idle`).toBeDefined();
     expect(clip!.duration, id).toBeCloseTo(SHARED_VRMA_CLIPS[id].durationMs / 1000);
   }
+  handMesh = asset.vrm.scene.getObjectsByProperty('isSkinnedMesh', true).find(
+    (mesh): mesh is THREE.SkinnedMesh => mesh instanceof THREE.SkinnedMesh
+      && mesh.morphTargetDictionary?.['Mio.fluteGrip'] !== undefined,
+  )!;
+  expect(handMesh).toBeDefined();
   surface = new SkinIntersections(asset, regions, pairs, regionOf);
 }, 30_000);
 
@@ -55,6 +61,17 @@ afterAll(() => {
   asset?.dispose();
   vi.unstubAllGlobals();
 });
+
+function handPose(side: 'left' | 'right') {
+  const hand = asset.vrm.humanoid.getNormalizedBoneNode(`${side}Hand`)!;
+  const wrist = hand.getWorldPosition(new THREE.Vector3());
+  const palm = new THREE.Vector3(0, -1, 0).applyQuaternion(hand.getWorldQuaternion(new THREE.Quaternion()));
+  return { wrist, palm };
+}
+
+function gripWeight(name: 'Mio.fluteGrip' | 'Mio.diaryGrip'): number {
+  return handMesh.morphTargetInfluences![handMesh.morphTargetDictionary![name]];
+}
 
 function measure(action: typeof actions[number] | undefined) {
   const fps = 60;
@@ -69,6 +86,7 @@ function measure(action: typeof actions[number] | undefined) {
 
   const crossingFrames = new Uint32Array(pairs.length);
   const firstCrossing = Array<string>(pairs.length).fill('');
+  const gestures = new Map<number, { left: ReturnType<typeof handPose>; right: ReturnType<typeof handPose> }>();
   const sample = (at: string) => surface.sample().forEach((value, i) => {
     if (value) {
       if (crossingFrames[i] === 0) firstCrossing[i] = `${at} @ ${value}`;
@@ -81,6 +99,9 @@ function measure(action: typeof actions[number] | undefined) {
     if (action) {
       const spec = IDLE_ACTIONS[action];
       const frames = Math.ceil(spec.durationMs / (dt * 1000));
+      const gestureTimes = action === 'mio-flute-serenade' ? [0.35, 0.50]
+        : action === 'mio-diary-jot' ? [0.18, 0.30, 0.41, 0.455, 0.49, 0.62] : [];
+      const gestureFrames = new Map(gestureTimes.map((progress) => [Math.round(progress * frames), progress]));
       const context = { petId: manifest.id, hasLookDirections: true, availableStates: new Set(asset.clips.keys()), side: 1 };
       let expression: ReturnType<typeof spec.pose>['expression'];
       let expressionFrames = 0;
@@ -102,6 +123,13 @@ function measure(action: typeof actions[number] | undefined) {
         });
         const phase = frame * dt < SHARED_VRMA_CLIPS[action].fadeSec ? '淡入' : '动作';
         sample(`${fps} FPS ${phase} u=${progress.toFixed(3)}`);
+        const gestureTime = gestureFrames.get(frame);
+        if (gestureTime !== undefined) {
+          gestures.set(gestureTime, { left: handPose('left'), right: handPose('right') });
+          const flute = action === 'mio-flute-serenade';
+          expect(gripWeight(flute ? 'Mio.fluteGrip' : 'Mio.diaryGrip')).toBeGreaterThan(0.8);
+          expect(gripWeight(flute ? 'Mio.diaryGrip' : 'Mio.fluteGrip')).toBe(0);
+        }
       }
     }
 
@@ -110,7 +138,9 @@ function measure(action: typeof actions[number] | undefined) {
       animator.update(dt, { clipId: 'idle' });
       sample(`${fps} FPS ${action ? '淡出' : 'idle'} 第 ${frame + 1} 帧`);
     }
-    return { crossingFrames, firstCrossing };
+    expect(gripWeight('Mio.fluteGrip')).toBe(0);
+    expect(gripWeight('Mio.diaryGrip')).toBe(0);
+    return { crossingFrames, firstCrossing, gestures };
   } finally {
     animator.dispose(scene);
     scene.remove(asset.root);
@@ -118,8 +148,33 @@ function measure(action: typeof actions[number] | undefined) {
 }
 
 it.each(['idle', ...actions] as const)('真实 Mio 蒙皮 %s 在 60 Hz 下保持各部位间隙', (clipId) => {
-  const { crossingFrames, firstCrossing } = measure(clipId === 'idle' ? undefined : clipId);
+  const { crossingFrames, firstCrossing, gestures } = measure(clipId === 'idle' ? undefined : clipId);
   const overlaps = Object.fromEntries(pairNames.flatMap((name, i) =>
     crossingFrames[i] ? [[name, `${crossingFrames[i]} 帧相交，首次在 ${firstCrossing[i]}`]] : []));
   expect(overlaps).toEqual({});
+  if (clipId === 'mio-flute-serenade') {
+    for (const { left, right } of gestures.values()) {
+      const wristSpan = left.wrist.x - right.wrist.x;
+      expect(wristSpan).toBeGreaterThan(0.09);
+      expect(wristSpan).toBeLessThan(0.15);
+      const tilt = THREE.MathUtils.radToDeg(Math.atan2(left.wrist.y - right.wrist.y, wristSpan));
+      expect(tilt).toBeGreaterThan(8);
+      expect(tilt).toBeLessThan(16);
+      expect(left.wrist.y).toBeGreaterThan(0.57);
+      expect(left.palm.z).toBeGreaterThan(0.6);
+      expect(right.palm.z).toBeLessThan(-0.75);
+    }
+  }
+  if (clipId === 'mio-diary-jot') {
+    for (const { left, right } of gestures.values()) {
+      expect(left.palm.y).toBeGreaterThan(0.85);
+      expect(right.wrist.y - left.wrist.y).toBeGreaterThan(0.05);
+    }
+    const pen = (u: number) => gestures.get(u)!.right.wrist;
+    expect(pen(0.18).y).toBeGreaterThan(pen(0.30).y + 0.008);
+    expect(pen(0.30).x - pen(0.41).x).toBeGreaterThan(0.03);
+    expect(pen(0.455).y).toBeGreaterThan(pen(0.41).y + 0.008);
+    expect(pen(0.49).x - pen(0.62).x).toBeGreaterThan(0.03);
+    expect(pen(0.30).z - pen(0.49).z).toBeGreaterThan(0.003);
+  }
 }, 30_000);

@@ -412,13 +412,16 @@ export class VrmAnimator {
       if (!bone) continue;
       const sign = side === 'left' ? 1 : -1;
       const arm = this.mioArmDirection.set(sign, 0, 0).applyQuaternion(bone.quaternion);
-      // 肩袖较厚，沿肩的外侧打开收得过紧的手臂，再检测前臂与裙摆。
-      // 横向展开同时抬离腋下，避免把前伸的上臂转进胸前的衣料。
-      if (arm.y >= 0.38) continue;
-      const y = Math.max(-0.13, arm.y);
+      // 厚肩袖在体侧需要撑开。上臂向前离开躯干后，平滑还原动画的肘位。
+      const shoulder = humanoid.getNormalizedBoneNode(`${side}Shoulder`);
+      const forward = shoulder ? this.mioSleeveDirection.copy(arm).applyQuaternion(shoulder.quaternion).z : arm.z;
+      const support = 1 - THREE.MathUtils.smoothstep(forward, 0.56, 0.82);
+      if (arm.y >= 0.38 || support === 0) continue;
+      const y = THREE.MathUtils.lerp(arm.y, Math.max(-0.13, arm.y), support);
       const horizontal = Math.sqrt(1 - y * y);
       const minSpread = 0.86 * (1 - THREE.MathUtils.smoothstep(y, 0.10, 0.38));
-      const limit = Math.acos(Math.min(1, minSpread / horizontal));
+      const sideLimit = Math.acos(Math.min(1, minSpread / horizontal));
+      const limit = THREE.MathUtils.lerp(Math.PI, sideLimit, support);
       const yaw = THREE.MathUtils.clamp(Math.atan2(arm.z, sign * arm.x), -limit, limit);
       const sleeve = this.mioSleeveDirection.set(sign * horizontal * Math.cos(yaw), y, horizontal * Math.sin(yaw));
       if (sleeve.dot(arm) >= 1 - 1e-8) continue;
@@ -599,6 +602,7 @@ export class VrmAnimator {
     this.neroWorkRig?.update(dt, command.clipId);
     this.updateLookAt(dt, command);
     this.updateExpressions(dt, command);
+    this.asset.mioHands?.update(this.actions.get('mio-flute-serenade'), this.actions.get('mio-diary-jot'));
     this.updatePoseCorrectives();
     const rhythmic = command.clipId.startsWith('deep-') || command.clipId.startsWith('mio-');
     this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0, rhythmic);
@@ -620,6 +624,7 @@ export class VrmAnimator {
     this.bellyLaughBlend = 0;
     this.bellyLaughPhase = 0;
     this.mixer.stopAllAction();
+    this.asset.mioHands?.update();
     scene.remove(this.lookTarget);
   }
 }

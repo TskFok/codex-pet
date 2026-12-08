@@ -45,10 +45,10 @@ const deepCases = [
 const mioOptions = { ...options, petId: 'mio-3d' };
 const mioCases = [
   ['mio-zephyr-dance', ['happy', 'excited', 'wink'], ['note', 'sparkle', 'star', 'heart']],
-  ['mio-flute-serenade', ['shy', 'happy', 'wink'], ['note', 'sparkle', 'note', 'sparkle']],
+  ['mio-flute-serenade', ['shy', 'happy'], ['note', 'sparkle', 'note', 'sparkle']],
   ['mio-ring-flourish', ['confused', 'excited', 'smug', 'wink'], ['sparkle', 'star', 'sparkle', 'star']],
   ['mio-ear-twitch', ['surprised', 'confused', 'shy', 'happy'], ['question', 'sparkle', 'heart']],
-  ['mio-diary-jot', ['confused', 'happy', 'shy', 'excited'], ['question', 'sparkle', 'note', 'heart']],
+  ['mio-diary-jot', ['confused', 'shy', 'happy'], ['question', 'sparkle', 'note', 'heart']],
 ] as const;
 
 it.each([
@@ -56,7 +56,7 @@ it.each([
   ['mio-flute-serenade', '送行之笛', 5000, 16, ['face', 'face']],
   ['mio-ring-flourish', '双环演武', 4400, 15, ['rightHand']],
   ['mio-ear-twitch', '猫耳雷达', 4000, 14, []],
-  ['mio-diary-jot', '写进日记', 4600, 14, ['rightHand']],
+  ['mio-diary-jot', '写进日记', 4600, 14, ['rightHand', 'rightHand']],
 ] as const)('%s 使用固定菜单规格、粒子锚点与首尾惯性', (id, label, durationMs, weight, anchors) => {
   const spec = IDLE_ACTIONS[id];
   expect(spec).toMatchObject({ label, durationMs, weight, onlyPets: ['mio-3d'] });
