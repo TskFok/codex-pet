@@ -1,13 +1,17 @@
+import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 import {
   composeTransforms,
   IDENTITY_TRANSFORM,
   IDLE_ACTIONS,
   IdleChoreographer,
+  availableIdleActions,
   isIdentityTransform,
+  petExclusiveIdleActions,
   type SpriteTransform,
 } from './idle-actions';
 import type { IdleActionId } from '../types';
+import { SHARED_VRMA_CLIPS } from '../assets/animations';
 
 const options = {
   enabled: true,
@@ -27,6 +31,108 @@ const cases = [
   ['spin-peek', 'jumping', ['star'], [0.5]],
   ['daydream', 'waiting', ['bubble', 'bubble', 'bubble'], [0.25, 0.48, 0.68]],
 ] as const;
+
+const deepOptions = { ...options, petId: 'deep-3d' };
+const deepCases = [
+  ['deep-dance', ['happy', 'excited', 'wink'], ['note', 'sparkle', 'note', 'heart']],
+  ['deep-bubble-blow', ['shy', 'surprised', 'excited', 'happy'], ['bubble', 'bubble', 'bubble', 'sparkle']],
+  ['deep-think-eureka', ['confused', 'surprised', 'excited', 'smug'], ['question', 'code', 'sparkle', 'star']],
+  ['deep-maid-curtsy', ['happy', 'wink', 'shy'], ['sparkle', 'heart']],
+  ['deep-tail-boogie', ['smug', 'excited', 'happy'], ['bubble', 'note', 'sparkle']],
+] as const;
+
+it.each(deepCases)('%s 完整编排表情和粒子，惯性平滑归零', (id, expressions, effects) => {
+  const choreographer = new IdleChoreographer(() => 0);
+  const { durationMs } = IDLE_ACTIONS[id];
+  expect(SHARED_VRMA_CLIPS[id].durationMs).toBe(durationMs);
+  choreographer.triggerAction(id, 0);
+  const seenExpressions = new Set<string>();
+  const seenEffects: string[] = [];
+  let previousX = 0;
+  let previousY = 0;
+  let minLookY = 0;
+  for (let elapsed = 0; elapsed < durationMs; elapsed += 10) {
+    const frame = choreographer.update(elapsed, deepOptions);
+    expect(frame.activeAction).toBe(id);
+    expect(frame.clipId).toBe(id);
+    expectBounds(frame.transform);
+    if (frame.expression) seenExpressions.add(frame.expression);
+    const x = frame.inertiaX ?? 0;
+    const y = frame.inertiaY ?? 0;
+    expect(Math.max(Math.abs(x), Math.abs(y))).toBeLessThanOrEqual(0.8);
+    expect(Math.max(Math.abs(x - previousX), Math.abs(y - previousY))).toBeLessThan(0.055);
+    previousX = x;
+    previousY = y;
+    minLookY = Math.min(minLookY, frame.lookY ?? 0);
+    if (frame.effect) {
+      const pulses = [frame.effect, ...(frame.additionalEffects ?? [])];
+      expect(pulses.every((effect) => effect.bounce === 0)).toBe(true);
+      seenEffects.push(...pulses.map(({ kind }) => kind));
+      expect(choreographer.update(elapsed, deepOptions).effect).toBeUndefined();
+    }
+  }
+  expect([...seenExpressions]).toEqual(expressions);
+  expect(seenEffects).toEqual(effects);
+  expect(Math.abs(previousX) + Math.abs(previousY)).toBeLessThan(0.001);
+  if (id === 'deep-bubble-blow') expect(minLookY).toBeLessThanOrEqual(-0.64);
+  expect(choreographer.update(durationMs, deepOptions)).toEqual({ transform: IDENTITY_TRANSFORM });
+});
+
+it('只有 deep-3d 能抽到全部五个专属动作，其他宠物保留通用池顺序与分布', () => {
+  const general = availableIdleActions();
+  const exclusive = deepCases.map(([id]) => id);
+  expect(general).toHaveLength(13);
+  expect(availableIdleActions('chatgpt-dragon-3d')).toEqual(general);
+  expect(petExclusiveIdleActions('chatgpt-dragon-3d')).toEqual([]);
+  expect(petExclusiveIdleActions('deep-3d')).toEqual(exclusive);
+  expect(availableIdleActions('deep-3d')).toEqual([...general, ...exclusive]);
+
+  const draws = Array.from({ length: 200 }, (_, i) => i / 200);
+  const select = (petId?: string) => draws.map((draw) => {
+    const values = [0, draw, 0];
+    const choreographer = new IdleChoreographer(() => values.shift() ?? 0);
+    choreographer.update(0, { ...options, petId });
+    return choreographer.update(3800, { ...options, petId }).activeAction;
+  });
+  const genericSelections = select();
+  expect(select('chatgpt-dragon-3d')).toEqual(genericSelections);
+  expect([...new Set(genericSelections)]).toEqual(general);
+  const deepSelections = select('deep-3d');
+  expect([...new Set(deepSelections)]).toEqual([...general, ...exclusive]);
+  expect(deepSelections.filter((id) => id !== undefined && exclusive.includes(id as typeof exclusive[number])).length)
+    .toBeGreaterThan(70);
+});
+
+it('播放中途切换宠物时结束专属动作', () => {
+  const choreographer = new IdleChoreographer(() => 0);
+  choreographer.triggerAction('deep-dance', 0);
+  expect(choreographer.update(500, deepOptions).activeAction).toBe('deep-dance');
+  expect(choreographer.update(600, options).activeAction).toBeUndefined();
+});
+
+it.each(deepCases.map(([id]) => id))('%s 的 VRMA 包含 50 根骨骼且首尾逐轨衔接站姿', async (id) => {
+  const buffer = await readFile(new URL(`../assets/animations/${id}.vrma`, import.meta.url));
+  const jsonEnd = 20 + buffer.readUInt32LE(12);
+  const binaryStart = jsonEnd + 8;
+  const gltf = JSON.parse(buffer.toString('utf8', 20, jsonEnd)) as {
+    extensions: { VRMC_vrm_animation: { humanoid: { humanBones: Record<string, { node: number }> } } };
+    animations: { samplers: { output: number }[] }[];
+    accessors: { bufferView: number; count: number; type: 'VEC3' | 'VEC4' }[];
+    bufferViews: { byteOffset: number }[];
+  };
+  const { humanBones } = gltf.extensions.VRMC_vrm_animation.humanoid;
+  expect(Object.keys(humanBones)).toHaveLength(50);
+  expect(Object.keys(humanBones).filter((name) => /Thumb|Index|Middle|Ring|Little/.test(name))).toHaveLength(30);
+  const { samplers } = gltf.animations[0];
+  expect(samplers).toHaveLength(51);
+  for (const { output } of samplers) {
+    const { bufferView, count, type } = gltf.accessors[output];
+    const start = binaryStart + gltf.bufferViews[bufferView].byteOffset;
+    const stride = type === 'VEC4' ? 16 : 12;
+    const end = start + stride * (count - 1);
+    expect(buffer.subarray(start, start + stride).equals(buffer.subarray(end, end + stride))).toBe(true);
+  }
+});
 
 function expectBounds(t: SpriteTransform) {
   for (const [value, min, max] of [

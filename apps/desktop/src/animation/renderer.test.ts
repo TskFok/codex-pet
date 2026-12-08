@@ -128,6 +128,31 @@ it('挂载 3D 清单并支持全套坐姿、工位、拖拽与边缘探头动作
   renderer.dispose();
 });
 
+it('只有 deep-3d 能显式播放专属 VRMA，动作结束后自动回到待机', async () => {
+  const { frames, canvas } = setupRaf();
+  const onDraw = vi.fn();
+  const onIdleActionEnd = vi.fn();
+  const renderer = new PetRenderer({ onDraw, onIdleActionEnd });
+  await renderer.mount(canvas, manifest, 'model.vrm');
+  renderer.setVisible(true, 0);
+  frames.shift()!(50);
+  expect(renderer.playIdleAction('deep-dance', 100)).toBe(false);
+  expect(renderer.hasAnimation('deep-dance')).toBe(false);
+  frames.length = 0;
+  await renderer.mount(canvas, { ...manifest, id: 'deep-3d' }, 'deep.vrm');
+  renderer.setIdleChoreographyEnabled(true, 100);
+  expect(renderer.playIdleAction('deep-dance', 100)).toBe(true);
+  frames.shift()!(150);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('deep-dance');
+  frames.shift()!(4880);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('deep-dance');
+  frames.shift()!(4930);
+  expect(onDraw.mock.lastCall?.[2].clipId).toBe('idle');
+  expect(renderer.getActiveIdleAction()).toBeUndefined();
+  expect(onIdleActionEnd).toHaveBeenCalledExactlyOnceWith(4930);
+  renderer.dispose();
+});
+
 it('一次性动作播完触发 onAnimationEnd，隐藏时停止循环', async () => {
   const { frames, canvas } = setupRaf();
   const onAnimationEnd = vi.fn();

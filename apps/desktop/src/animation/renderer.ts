@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { isVrmClipId, SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../assets/animations';
+import { isVrmClipAvailable, SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../assets/animations';
 import type { PetHitZone } from '../components/pet-interactions';
 import { FrameCadence } from '../diagnostics/frame-cadence';
 import type {
@@ -34,6 +34,8 @@ import {
   IDENTITY_TRANSFORM,
   IDLE_ACTIONS,
   IdleChoreographer,
+  isIdleActionAvailable,
+  type IdleChoreographyFrame,
   type SpriteTransform,
 } from './idle-actions';
 import { MouseReaction } from './mouse-reaction';
@@ -69,6 +71,7 @@ interface RendererOptions {
   onDraw?: (timestamp: number, state: string, sample: AnimationSample) => void;
   onAnimationEnd?: (state: string, timestamp: number) => void;
   onIdleActionStart?: (actionId: IdleActionId, timestamp: number) => void;
+  onIdleActionEnd?: (timestamp: number) => void;
   onEdgeRecoil?: (side: EdgeSide, timestamp: number) => void;
   loadAsset?: (
     manifest: PetManifest,
@@ -235,7 +238,7 @@ export class PetRenderer {
     const fxCanvas = fxEl && 'getContext' in fxEl ? (fxEl as HTMLCanvasElement) : undefined;
     const fxContext = fxCanvas?.getContext('2d') ?? undefined;
 
-    if (!this.hasAnimation(this.state)) {
+    if (!isVrmClipAvailable(this.state, manifest.id)) {
       this.state = 'idle';
     }
     this.animationStartedAt = performance.now();
@@ -424,7 +427,7 @@ export class PetRenderer {
   }
 
   hasAnimation(state: string): boolean {
-    return isVrmClipId(state);
+    return isVrmClipAvailable(state, this.mounted?.manifest.id);
   }
 
   hitZoneAt(x: number, y: number): PetHitZone | undefined {
@@ -570,12 +573,19 @@ export class PetRenderer {
   playIdleAction(actionId: IdleActionId, nowMs = performance.now(), durationMs?: number): boolean {
     if (
       this.options.staticFrame || !this.visible || !this.mounted ||
+      !isIdleActionAvailable(actionId, this.mounted.manifest.id) ||
       this.edgePeek.isActive(nowMs) || this.dragLift.isActive(nowMs)
     ) return false;
     this.resetPointer();
     this.idleEffects.clear();
     this.explicitIdleAction = true;
     this.idleChoreographer.triggerAction(actionId, nowMs, { durationMs });
+    if (IDLE_ACTIONS[actionId].onlyPets) {
+      this.expressions.clear();
+      this.resetWorkAction();
+      this.resetTaskFeedback();
+      this.forceClipRestart = true;
+    }
     this.forceMaskRefresh = true;
     return true;
   }
@@ -638,6 +648,7 @@ export class PetRenderer {
     if (this.visible === visible) return;
     this.visible = visible;
     if (!visible) {
+      const wasExplicit = this.explicitIdleAction;
       this.cancelFrame();
       this.effects.clear();
       this.resetWorkAction();
@@ -651,6 +662,7 @@ export class PetRenderer {
       this.dragLift.reset();
       this.expressions.clear();
       this.clearFxLayer();
+      if (wasExplicit) this.options.onIdleActionEnd?.(nowMs);
       return;
     }
     this.animationStartedAt = nowMs;
@@ -805,7 +817,7 @@ export class PetRenderer {
   }
 
   private resolveStateClip(state: string): VrmClipId {
-    return isVrmClipId(state) ? state : 'idle';
+    return isVrmClipAvailable(state, this.mounted?.manifest.id) ? state : 'idle';
   }
 
   private resolveWorkClip(work: WorkFrame): VrmClipId {
@@ -943,6 +955,8 @@ export class PetRenderer {
     let lookActive = false;
     let scaleX = 1;
     let scaleY = 1;
+    let choreography: IdleChoreographyFrame | undefined;
+    let explicitIdleActionEnded = false;
 
     if (edge) {
       targetClip = this.resolveEdgeClip(edge);
@@ -1120,13 +1134,15 @@ export class PetRenderer {
       !mouse?.active &&
       (this.explicitIdleAction || (state === 'idle' && this.idleChoreographyEnabled))
     ) {
-      const choreography = this.idleChoreographer.update(timestamp, {
+      choreography = this.idleChoreographer.update(timestamp, {
         enabled: true,
         hasLookDirections: true,
         availableStates: ALL_AVAILABLE_STATES,
+        petId: mount.manifest.id,
       });
       const wasExplicit = this.explicitIdleAction;
       this.explicitIdleAction &&= choreography.activeAction !== undefined;
+      explicitIdleActionEnded = wasExplicit && !this.explicitIdleAction;
       const autoAction = !wasExplicit && !this.explicitIdleAction ? choreography.activeAction : undefined;
       if (autoAction && autoAction !== this.lastAutoIdleAction) {
         this.lastAutoIdleAction = autoAction;
@@ -1148,7 +1164,6 @@ export class PetRenderer {
       if (choreography.activeAction === 'pacing') {
         position.x += choreography.transform.offsetX * 1.4;
       }
-      if (choreography.effect) this.idleEffects.trigger(choreography.effect, timestamp);
       if (choreography.expression && !explicitExpression) {
         if (choreography.expression !== this.idleExpressionId) {
           this.idleExpressionId = choreography.expression;
@@ -1184,6 +1199,8 @@ export class PetRenderer {
 
     const command: VrmPoseCommand = {
       clipId: targetClip,
+      clipProgress: choreography?.activeAction && IDLE_ACTIONS[choreography.activeAction].onlyPets
+        ? choreography.progress : undefined,
       expression: activeExpression?.id,
       expressionWeight: activeExpression?.alpha ?? 1,
       lookActive,
@@ -1192,8 +1209,8 @@ export class PetRenderer {
       position,
       rotation,
       collarPivotAngle,
-      inertiaX: edge ? this.edgeInertiaX : this.dragInertiaX,
-      inertiaY: this.dragInertiaY,
+      inertiaX: edge ? this.edgeInertiaX : this.dragInertiaX + (choreography?.inertiaX ?? 0),
+      inertiaY: this.dragInertiaY + (choreography?.inertiaY ?? 0),
       scaleX,
       scaleY,
     };
@@ -1248,6 +1265,15 @@ export class PetRenderer {
       this.options.onPose(mask, stageRect);
     }
 
+    if (choreography?.effect) {
+      for (const effect of [choreography.effect, ...(choreography.additionalEffects ?? [])]) {
+        const anchors = mount.anchors;
+        const origin = effect.anchor === 'face' && anchors
+          ? { x: anchors.headX, y: anchors.headY - 0.025 }
+          : effect.anchor === 'rightHand' ? anchors?.rightHand : undefined;
+        this.idleEffects.trigger(origin ? { ...effect, ...origin } : effect, timestamp, command.clipProgress !== undefined);
+      }
+    }
     this.drawFxOverlay(mount, timestamp, stageRect, activeExpression, drag, edge, staticFrame);
 
     const sample: AnimationSample = {
@@ -1256,6 +1282,7 @@ export class PetRenderer {
       finished: finishedOnce,
     };
     this.options.onDraw?.(performance.now(), state, sample);
+    if (explicitIdleActionEnded && this.mounted === mount) this.options.onIdleActionEnd?.(timestamp);
     if (finishedOnce && !this.animationEnded && this.state === state &&
       this.animationStartedAt === startedAt && this.visible && this.mounted === mount) {
       this.animationEnded = true;

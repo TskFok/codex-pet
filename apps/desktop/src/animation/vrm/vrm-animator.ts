@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VRMExpressionPresetName, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
+import { VRMExpressionPresetName, type VRM, type VRMHumanBoneName, type VRMSpringBoneJoint } from '@pixiv/three-vrm';
 import { SHARED_VRMA_CLIPS, type VrmClipId } from '../../assets/animations';
 import type { PetExpressionId, PetManifest, PoseCorrectiveConfig } from '../../types';
 import { ArmClearance } from './arm-clearance';
@@ -78,6 +78,8 @@ export interface VrmPoseCommand {
   expression?: PetExpressionId;
   /** 表情叠加强度 [0, 1] */
   expressionWeight?: number;
+  /** 由编排器同步的一次性动作进度，保持骨骼、表情和粒子同拍 */
+  clipProgress?: number;
   /** 连续视线瞄准点（归一化 [-1, 1]，向右/向下为正） */
   lookX?: number;
   lookY?: number;
@@ -108,6 +110,7 @@ export class VrmAnimator {
   private readonly helmetFx?: HelmetFxController;
   private readonly neroWorkRig?: NeroWorkRig;
   private readonly actions = new Map<VrmClipId, THREE.AnimationAction>();
+  private readonly rhythmJoints: { settings: VRMSpringBoneJoint['settings']; power: number; gain: number }[] = [];
   private readonly expressionWeights = new Map<string, number>();
   private readonly managedExpressions = new Set<string>(EXPRESSION_PRESETS);
   private readonly correctives: CompiledCorrectiveRule[] = [];
@@ -141,6 +144,13 @@ export class VrmAnimator {
   ) {
     this.mixer = new THREE.AnimationMixer(asset.vrm.scene);
     this.clearArmsAfterSprings = manifest.id === 'deep-3d';
+    if (manifest.id === 'deep-3d' && asset.vrm.springBoneManager) {
+      // 裙摆沿用轻风力度。鲸尾、长发和呆毛的原始重力较小，给这些弹簧更多横向驱动力。
+      for (const { bone, settings } of asset.vrm.springBoneManager.joints) {
+        const gain = bone.name.startsWith('tail_') ? 14 : /^(hair|ahoge)_/.test(bone.name) ? 8 : 0;
+        if (gain) this.rhythmJoints.push({ settings, power: settings.gravityPower, gain });
+      }
+    }
     if (manifest.armClearance) {
       this.armClearance = new ArmClearance(asset.vrm, manifest.armClearance, this.clearArmsAfterSprings);
     }
@@ -500,7 +510,7 @@ export class VrmAnimator {
     root.updateWorldMatrix(true, false);
   }
 
-  private updateSpringBones(dt: number, inertiaX = 0, inertiaY = 0): void {
+  private updateSpringBones(dt: number, inertiaX = 0, inertiaY = 0, rhythmic = false): void {
     const springManager = this.asset.vrm.springBoneManager;
     if (springManager && (Math.abs(inertiaX) > 1e-3 || Math.abs(inertiaY) > 1e-3)) {
       for (const joint of springManager.joints) {
@@ -512,7 +522,17 @@ export class VrmAnimator {
         joint.settings.gravityDir.set(0, -1, 0);
       }
     }
+    if (rhythmic) {
+      for (const { settings, power, gain } of this.rhythmJoints) {
+        const direction = settings.gravityDir.set(-inertiaX * gain, -1 + inertiaY * 2, 0);
+        settings.gravityPower = power * direction.length();
+        direction.normalize();
+      }
+    }
     this.asset.vrm.update(dt);
+    if (rhythmic) {
+      for (const { settings, power } of this.rhythmJoints) settings.gravityPower = power;
+    }
   }
 
   update(dtSec: number, command: VrmPoseCommand, forceRestart = false): void {
@@ -522,6 +542,12 @@ export class VrmAnimator {
     this.armClearance?.clear();
     this.clearAppliedExpressionPose();
     this.playClip(command.clipId, forceRestart);
+    if (this.currentAction && command.clipProgress !== undefined) {
+      this.currentAction.time = THREE.MathUtils.clamp(command.clipProgress, 0, 1) * this.currentAction.getClip().duration;
+      this.currentAction.paused = true;
+    } else if (this.currentAction?.paused && !this.clipFinished) {
+      this.currentAction.paused = false;
+    }
     this.mixer.update(dt);
     this.updateExpressionPose(dt, command);
     if (!this.clearArmsAfterSprings) this.armClearance?.update(dt);
@@ -530,7 +556,7 @@ export class VrmAnimator {
     this.updateLookAt(dt, command);
     this.updateExpressions(dt, command.expression, command.expressionWeight ?? 1);
     this.updatePoseCorrectives();
-    this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0);
+    this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0, command.clipId.startsWith('deep-'));
     if (this.clearArmsAfterSprings && this.armClearance) {
       // 避让本帧已经摆动的裙摆，再把校正后的肩肘姿态同步到渲染骨骼。
       this.armClearance.update(dt);

@@ -1,5 +1,10 @@
 import askCallUrl from './ask-call.vrma?url';
 import askNudgeUrl from './ask-nudge.vrma?url';
+import deepBubbleBlowUrl from './deep-bubble-blow.vrma?url';
+import deepDanceUrl from './deep-dance.vrma?url';
+import deepMaidCurtsyUrl from './deep-maid-curtsy.vrma?url';
+import deepTailBoogieUrl from './deep-tail-boogie.vrma?url';
+import deepThinkEurekaUrl from './deep-think-eureka.vrma?url';
 import dragDangleUrl from './drag-dangle.vrma?url';
 import edgeCaughtLeftUrl from './edge-caught-left.vrma?url';
 import edgeCaughtRightUrl from './edge-caught-right.vrma?url';
@@ -69,7 +74,12 @@ export type VrmClipId =
   | 'edge-recoil-left'
   | 'edge-recoil-right'
   | 'edge-caught-left'
-  | 'edge-caught-right';
+  | 'edge-caught-right'
+  | 'deep-dance'
+  | 'deep-bubble-blow'
+  | 'deep-think-eureka'
+  | 'deep-maid-curtsy'
+  | 'deep-tail-boogie';
 
 export interface VrmClipSpec {
   url: string;
@@ -115,10 +125,19 @@ export const SHARED_VRMA_CLIPS: Readonly<Record<VrmClipId, VrmClipSpec>> = {
   'edge-recoil-right': { url: edgeRecoilRightUrl, loop: false, fadeSec: 0.08, durationMs: 380 },
   'edge-caught-left': { url: edgeCaughtLeftUrl, loop: false, fadeSec: 0.14, durationMs: 1100 },
   'edge-caught-right': { url: edgeCaughtRightUrl, loop: false, fadeSec: 0.14, durationMs: 1100 },
+  'deep-dance': { url: deepDanceUrl, loop: false, fadeSec: 0.22, durationMs: 4800 },
+  'deep-bubble-blow': { url: deepBubbleBlowUrl, loop: false, fadeSec: 0.22, durationMs: 4200 },
+  'deep-think-eureka': { url: deepThinkEurekaUrl, loop: false, fadeSec: 0.22, durationMs: 4600 },
+  'deep-maid-curtsy': { url: deepMaidCurtsyUrl, loop: false, fadeSec: 0.24, durationMs: 3800 },
+  'deep-tail-boogie': { url: deepTailBoogieUrl, loop: false, fadeSec: 0.22, durationMs: 4000 },
 };
 
 export const VRM_CLIP_IDS = Object.keys(SHARED_VRMA_CLIPS) as VrmClipId[];
 
 export function isVrmClipId(value: string): value is VrmClipId {
   return Object.prototype.hasOwnProperty.call(SHARED_VRMA_CLIPS, value);
+}
+
+export function isVrmClipAvailable(value: string, petId?: string): value is VrmClipId {
+  return isVrmClipId(value) && (!value.startsWith('deep-') || petId === 'deep-3d');
 }

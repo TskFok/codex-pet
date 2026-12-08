@@ -13,7 +13,7 @@ import {
   VRMAnimationLoaderPlugin,
   VRMLookAtQuaternionProxy,
 } from '@pixiv/three-vrm-animation';
-import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
+import { isVrmClipAvailable, SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
 import type { PetManifest } from '../../types';
 
 export interface WorkRigMetrics {
@@ -109,10 +109,11 @@ export function loadVrmAnimation(url: string): Promise<VRMAnimation> {
 export async function loadClipLibrary(
   vrm: VRM,
   overrideUrls?: Record<string, string>,
+  petId?: string,
 ): Promise<Map<VrmClipId, THREE.AnimationClip>> {
   const clips = new Map<VrmClipId, THREE.AnimationClip>();
   await Promise.all(
-    VRM_CLIP_IDS.map(async (id) => {
+    VRM_CLIP_IDS.filter((id) => isVrmClipAvailable(id, petId)).map(async (id) => {
       const url = overrideUrls?.[id] ?? SHARED_VRMA_CLIPS[id].url;
       try {
         const vrmAnim = await loadVrmAnimation(url);
@@ -363,7 +364,7 @@ export async function loadVrmAsset(
 
   const metrics = measureWorkRigMetrics(vrm, manifest.model.scale);
 
-  const clips = await loadClipLibrary(vrm, overrideUrls);
+  const clips = await loadClipLibrary(vrm, overrideUrls, manifest.id);
 
   return {
     vrm,

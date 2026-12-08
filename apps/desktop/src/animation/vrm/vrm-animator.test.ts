@@ -70,6 +70,27 @@ function createStubAsset() {
   return { asset, head, baseQuat };
 }
 
+it('专属动作按编排进度采样骨骼，丢帧与自定义时长后仍能跟上表情和粒子', () => {
+  const scene = new THREE.Scene();
+  const { asset, head } = createStubAsset();
+  const track = new THREE.VectorKeyframeTrack('Normalized_Head.position', [0, 4.8], [0, 0.7, 0, 0, 0.9, 0]);
+  asset.clips.set('deep-dance', new THREE.AnimationClip('deep-dance', 4.8, [track]));
+  scene.add(asset.root);
+  const animator = new VrmAnimator(asset, manifest, scene);
+  try {
+    animator.update(1 / 60, { clipId: 'deep-dance', clipProgress: 0 });
+    expect(head.position.y).toBeCloseTo(0.7);
+    animator.update(0.65, { clipId: 'deep-dance', clipProgress: 0.75 });
+    expect(head.position.y).toBeCloseTo(0.85);
+    animator.update(1 / 60, { clipId: 'deep-dance', clipProgress: 1 });
+    expect(head.position.y).toBeCloseTo(0.9);
+    animator.update(1 / 60, { clipId: 'deep-dance', clipProgress: 0 }, true);
+    expect(head.position.y).toBeCloseTo(0.7);
+  } finally {
+    animator.dispose(scene);
+  }
+});
+
 it('关键帧静止与 LoopOnce 钳位期间叠加视线追踪不会导致头部无限累加旋转', () => {
   const scene = new THREE.Scene();
   const { asset, head, baseQuat } = createStubAsset();

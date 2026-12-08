@@ -29,6 +29,7 @@ const MENU_AUTONOMY_OFF_ID: &str = "pet-menu:autonomy:off";
 const MENU_SCALE_PREFIX: &str = "pet-menu:scale:";
 const MENU_PET_PREFIX: &str = "pet-menu:pet:";
 const MENU_EXPRESSION_PREFIX: &str = "pet-menu:expression:";
+const MENU_ACTION_PREFIX: &str = "pet-menu:action:";
 
 const EXPRESSION_PRESETS: &[(&str, &str, &str)] = &[
     ("happy", "开心", "嘿嘿，今天心情超好呀~"),
@@ -44,6 +45,14 @@ const EXPRESSION_PRESETS: &[(&str, &str, &str)] = &[
     ("wink", "眨眼", "被你发现啦 ♪ 算你眼力厉害！"),
 ];
 
+fn idle_action_menu_presets(pet_id: &str) -> &'static [autonomy::DeepIdleAction] {
+    if pet_id == autonomy::DEEPSEEK_PET_ID {
+        autonomy::DEEP_IDLE_ACTIONS
+    } else {
+        &[]
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum MenuAction {
     TogglePet,
@@ -57,6 +66,7 @@ enum MenuAction {
     SetScale(f64),
     SelectPet(String),
     TriggerExpression(&'static str),
+    TriggerIdleAction(&'static str),
     Quit,
 }
 
@@ -93,6 +103,13 @@ impl MenuAction {
                         .find(|&&(code, _, _)| code == expr)
                 {
                     return Some(Self::TriggerExpression(code));
+                }
+                if let Some(id) = id.strip_prefix(MENU_ACTION_PREFIX)
+                    && let Some(preset) = autonomy::DEEP_IDLE_ACTIONS
+                        .iter()
+                        .find(|preset| preset.id == id)
+                {
+                    return Some(Self::TriggerIdleAction(preset.id));
                 }
                 None
             }
@@ -263,6 +280,29 @@ fn build_pet_context_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::W
         .collect();
     let expression_submenu = Submenu::with_items(app, "表情互动", true, &expression_refs)?;
 
+    let presets = idle_action_menu_presets(&prefs.pet_id);
+    let action_submenu = if presets.is_empty() {
+        None
+    } else {
+        let items: Vec<MenuItem<tauri::Wry>> = presets
+            .iter()
+            .map(|preset| {
+                MenuItem::with_id(
+                    app,
+                    format!("{MENU_ACTION_PREFIX}{}", preset.id),
+                    preset.label,
+                    true,
+                    None::<&str>,
+                )
+            })
+            .collect::<tauri::Result<_>>()?;
+        let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = items
+            .iter()
+            .map(|item| item as &dyn IsMenuItem<tauri::Wry>)
+            .collect();
+        Some(Submenu::with_items(app, "专属动作", true, &refs)?)
+    };
+
     let scale_items: Vec<CheckMenuItem<tauri::Wry>> = SCALE_PRESETS
         .iter()
         .map(|&(percent, scale)| {
@@ -323,24 +363,27 @@ fn build_pet_context_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::W
     let hide = MenuItem::with_id(app, MENU_HIDE_ID, "隐藏桌宠", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT_ID, "退出", true, None::<&str>)?;
 
-    Menu::with_items(
-        app,
-        &[
-            &notifications,
-            &settings,
-            &separator_top,
-            &pet_submenu,
-            &expression_submenu,
-            &scale_submenu,
-            &interaction_sound,
-            &sound,
-            &notify_subagents,
-            &autonomy,
-            &separator_bottom,
-            &hide,
-            &quit,
-        ],
-    )
+    let mut items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![
+        &notifications,
+        &settings,
+        &separator_top,
+        &pet_submenu,
+        &expression_submenu,
+    ];
+    if let Some(submenu) = &action_submenu {
+        items.push(submenu);
+    }
+    items.extend_from_slice(&[
+        &scale_submenu,
+        &interaction_sound,
+        &sound,
+        &notify_subagents,
+        &autonomy,
+        &separator_bottom,
+        &hide,
+        &quit,
+    ]);
+    Menu::with_items(app, &items)
 }
 
 static CONTEXT_MENU_OPEN: AtomicBool = AtomicBool::new(false);
@@ -445,6 +488,21 @@ fn handle_menu_event(app: &tauri::AppHandle, id: &str) {
             }
             Ok(())
         }
+        MenuAction::TriggerIdleAction(id) => {
+            // 菜单打开后可能切换了宠物，点击时再检查一次当前选择。
+            let pet_id = notification_paths()
+                .ok()
+                .and_then(|paths| Preferences::load(&paths).ok())
+                .map(|prefs| prefs.pet_id)
+                .unwrap_or_default();
+            if let Some(preset) = idle_action_menu_presets(&pet_id)
+                .iter()
+                .find(|preset| preset.id == id)
+            {
+                autonomy::emit_menu_idle_action(app, id, preset.duration_ms, preset.thoughts[0]);
+            }
+            Ok(())
+        }
         MenuAction::Quit => {
             app.exit(0);
             Ok(())
@@ -488,6 +546,33 @@ pub(crate) fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_idle_action_menu_is_scoped_to_deepseek() {
+        let presets = idle_action_menu_presets("deep-3d");
+        let expected = [
+            ("deep-dance", "深海摇摆舞", 4_800),
+            ("deep-bubble-blow", "吹深海泡泡", 4_200),
+            ("deep-think-eureka", "深度思考顿悟", 4_600),
+            ("deep-maid-curtsy", "鲸尾女仆礼", 3_800),
+            ("deep-tail-boogie", "鲸尾律动摇", 4_000),
+        ];
+        assert_eq!(presets.len(), expected.len());
+        for (preset, (id, label, duration_ms)) in presets.iter().zip(expected) {
+            assert_eq!(
+                (preset.id, preset.label, preset.duration_ms),
+                (id, label, duration_ms)
+            );
+            assert!(!preset.thoughts[0].is_empty());
+            assert_eq!(
+                MenuAction::parse(&format!("pet-menu:action:{id}")),
+                Some(MenuAction::TriggerIdleAction(id))
+            );
+        }
+        assert!(idle_action_menu_presets("chatgpt-dragon-3d").is_empty());
+        assert!(idle_action_menu_presets("").is_empty());
+        assert_eq!(MenuAction::parse("pet-menu:action:hum-sway"), None);
+    }
 
     #[test]
     fn menu_action_parses_tray_and_context_menu_ids() {

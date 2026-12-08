@@ -15,6 +15,7 @@ export interface ProjectedSkeletonAnchors {
   feetY: number;
   leftX: number;
   rightX: number;
+  rightHand?: { x: number; y: number };
 }
 
 /**
@@ -212,6 +213,7 @@ export class HitMask3D {
       feetY,
       leftX: head.x - halfSpan,
       rightX: head.x + halfSpan,
+      rightHand: projectNode(humanoid.getNormalizedBoneNode('rightHand')),
     };
   }
 

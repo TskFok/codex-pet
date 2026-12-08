@@ -1,6 +1,8 @@
 import type { InteractionEffect } from '../animation/effects';
 import { EXPRESSION_IDS, EXPRESSION_LABELS, EXPRESSION_QUIPS } from '../animation/expressions';
-import type { EdgeSide, PetExpressionId, PetSnapshot, PetSoundCue } from '../types';
+import { IDLE_ACTIONS, petExclusiveIdleActions } from '../animation/idle-actions';
+import type { EdgeSide, IdleActionId, PetExpressionId, PetSnapshot, PetSoundCue } from '../types';
+import { IDLE_ACTION_MURMURS } from './idle-murmurs';
 import { PET_STAGE_HEIGHT, PET_STAGE_WIDTH, PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH } from './pet';
 import { isSubagentSession } from './reminder';
 
@@ -31,6 +33,8 @@ export interface InteractionBubble {
 
 export interface InteractionOutcome {
   steps?: InteractionStep[];
+  idleAction?: IdleActionId;
+  idleActionDurationMs?: number;
   expression?: PetExpressionId;
   expressionDurationMs?: number;
   effect?: InteractionEffect;
@@ -48,6 +52,7 @@ export interface PetInteractionStats {
 
 export interface InteractionContext {
   petName: string;
+  petId?: string;
   snapshot?: PetSnapshot;
   notifySubagents?: boolean;
 }
@@ -67,6 +72,7 @@ const DIZZY_COOLDOWN_MS = 2600;
 const DRAG_REACT_COOLDOWN_MS = 8000;
 const QUIP_DURATION_MS = 2800;
 const PANEL_DURATION_MS = 8500;
+const DEEP_ACTIONS = petExclusiveIdleActions('deep-3d');
 
 const STAGE_LEFT = (PET_WINDOW_WIDTH - PET_STAGE_WIDTH) / 2 / PET_WINDOW_WIDTH;
 const STAGE_WIDTH = PET_STAGE_WIDTH / PET_WINDOW_WIDTH;
@@ -247,6 +253,8 @@ export class PetInteractionController {
   private bubbleSeq = 0;
   private lineCounters = new Map<string, number>();
   private showcaseIndex = 0;
+  private deepShowcaseIndex = 0;
+  private deepPlayIndex = 0;
   private headAlternator = 0;
   private centerAlternator = 0;
 
@@ -283,8 +291,26 @@ export class PetInteractionController {
     // 2. Shift + 单击：动作与表情轮播展示
     if (event.shiftKey) {
       this.recordInteraction(1, 0);
-      const item = SHOWCASE_SEQUENCE[this.showcaseIndex % SHOWCASE_SEQUENCE.length];
-      this.showcaseIndex += 1;
+      const deep = context.petId === 'deep-3d';
+      const index = deep
+        ? this.deepShowcaseIndex++ % (DEEP_ACTIONS.length + SHOWCASE_SEQUENCE.length)
+        : this.showcaseIndex++ % SHOWCASE_SEQUENCE.length;
+      const idleAction = deep ? DEEP_ACTIONS[index] : undefined;
+      if (idleAction) {
+        const { label, durationMs } = IDLE_ACTIONS[idleAction];
+        return {
+          idleAction,
+          idleActionDurationMs: durationMs,
+          sound: 'showcase',
+          bubble: this.makeBubble(
+            `${context.petName} · ${label}`,
+            this.pickLine(idleAction, IDLE_ACTION_MURMURS[idleAction]),
+            [],
+            nowMs + durationMs,
+          ),
+        };
+      }
+      const item = SHOWCASE_SEQUENCE[deep ? index - DEEP_ACTIONS.length : index];
       return {
         ...(item.state ? { steps: [{ state: item.state, durationMs: item.durationMs }] } : {}),
         ...(item.expression ? { expression: item.expression, expressionDurationMs: item.durationMs ?? 2400 } : {}),
@@ -485,6 +511,15 @@ export class PetInteractionController {
       };
     }
     this.recordInteraction(2, 0);
+    if (context.petId === 'deep-3d') {
+      const idleAction = DEEP_ACTIONS[this.deepPlayIndex++ % DEEP_ACTIONS.length];
+      return {
+        idleAction,
+        idleActionDurationMs: IDLE_ACTIONS[idleAction].durationMs,
+        sound: 'play',
+        bubble: this.makePanelBubble(context.petName, this.pickLine(idleAction, IDLE_ACTION_MURMURS[idleAction]), nowMs),
+      };
+    }
     return {
       steps: [
         { state: 'running-right', durationMs: 700 },
@@ -601,7 +636,7 @@ export class PetInteractionController {
     saveStats(this.stats);
   }
 
-  private pickLine(bucket: string, lines: string[]): string {
+  private pickLine(bucket: string, lines: readonly string[]): string {
     const index = this.lineCounters.get(bucket) ?? 0;
     this.lineCounters.set(bucket, index + 1);
     return lines[index % lines.length];

@@ -10,14 +10,17 @@ import {
   timePeriodForHour,
 } from './idle-murmurs';
 
-it('覆盖全部 13 种待机动作并各自提供充足的碎碎念池', () => {
+it('覆盖全部 18 种待机动作并各自提供充足的碎碎念池', () => {
   const actionIds = Object.keys(IDLE_ACTIONS) as IdleActionId[];
-  expect(actionIds).toHaveLength(13);
+  expect(actionIds).toHaveLength(18);
   for (const id of actionIds) {
     const lines = IDLE_ACTION_MURMURS[id];
     expect(lines.length).toBeGreaterThanOrEqual(8);
     expect(new Set(lines).size).toBe(lines.length);
   }
+  const deepLines = actionIds.filter((id) => IDLE_ACTIONS[id].onlyPets?.includes('deep-3d'))
+    .flatMap((id) => IDLE_ACTION_MURMURS[id]);
+  expect(new Set(deepLines).size).toBe(deepLines.length);
 });
 
 it('按本地小时准确划分时段，并根据句长缩放气泡停留时间', () => {
