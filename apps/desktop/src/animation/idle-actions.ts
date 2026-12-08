@@ -434,7 +434,7 @@ export const IDLE_ACTIONS: Readonly<Record<IdleActionId, IdleAction>> = {
     pulses: [
       pulse(0.18, 'question', 1, 0.62, 0.36),
       pulse(0.39, 'code', 3, 0.41, 0.34),
-      pulse(0.56, 'sparkle', 3, 0.38, 0.26),
+      pulse(0.56, 'sparkle', 3, 0.38, 0.26, 'rightHand'),
       pulse(0.56, 'star', 2, 0.61, 0.28),
     ],
   },
