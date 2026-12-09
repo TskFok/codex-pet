@@ -7,7 +7,8 @@ use crate::{
     placement::{EdgePeekState, PlacementState, WindowPlacement},
     platform,
     settings::{
-        BUILTIN_PET_IDS, BUILTIN_PETS, Preferences, Settings, SettingsPatch, is_builtin_pet,
+        BUILTIN_PET_IDS, BUILTIN_PETS, DEFAULT_PET, Preferences, Settings, SettingsPatch,
+        is_builtin_pet,
     },
 };
 use pet_core::{
@@ -391,6 +392,15 @@ fn commit_settings(
 pub struct PetChoice {
     pub(crate) id: String,
     pub(crate) name: String,
+    pub(crate) builtin: bool,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletePetResult {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) settings: Option<Settings>,
 }
 #[tauri::command]
 pub async fn choose_pet_directory() -> Result<Option<PathBuf>> {
@@ -417,6 +427,43 @@ pub async fn import_pet_package(path: PathBuf) -> Result<PetManifest> {
             &paths.pets,
             BUILTIN_PET_IDS,
         )?)
+    })
+    .await
+    .map_err(|e| CommandError::new("pet_package", e))?
+}
+fn delete_pet_in_library(
+    host: &impl SettingsHost,
+    paths: &AppPaths,
+    id: &str,
+) -> Result<DeletePetResult> {
+    paths.prepare_root()?;
+    let manifest = pet_package::inspect_deletable_pet(&paths.pets, id, BUILTIN_PET_IDS)?;
+    let current = Preferences::load(paths)?;
+    let updated_settings = if current.pet_id == manifest.id {
+        Some(commit_settings(
+            host,
+            paths,
+            SettingsPatch {
+                pet_id: Some(DEFAULT_PET.into()),
+                ..Default::default()
+            },
+        )?)
+    } else {
+        None
+    };
+    pet_package::delete_pet_from_library(&paths.pets, &manifest.id, BUILTIN_PET_IDS)?;
+    Ok(DeletePetResult {
+        id: manifest.id,
+        name: manifest.name,
+        settings: updated_settings,
+    })
+}
+#[tauri::command]
+pub async fn delete_pet_package(app: tauri::AppHandle, id: String) -> Result<DeletePetResult> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<SettingsLock>();
+        let _guard = gate.0.lock().unwrap();
+        delete_pet_in_library(&app, &notification_paths()?, &id)
     })
     .await
     .map_err(|e| CommandError::new("pet_package", e))?
@@ -450,6 +497,7 @@ pub(crate) fn builtin_pet_choices() -> Vec<PetChoice> {
         .map(|&(id, name)| PetChoice {
             id: id.into(),
             name: name.into(),
+            builtin: true,
         })
         .collect()
 }
@@ -470,6 +518,7 @@ pub(crate) fn list_pet_choices(paths: &AppPaths) -> Result<Vec<PetChoice>> {
             choices.push(PetChoice {
                 id: manifest.id,
                 name: manifest.name,
+                builtin: false,
             });
         }
     }
@@ -758,5 +807,119 @@ mod settings_commit_tests {
         assert_eq!(host.events.borrow()[0].preferences, result.preferences);
         assert_eq!(result.preferences.fps, 60);
         assert!(result.preferences.autostart);
+    }
+
+    fn minimal_vrm_bytes(name: &str) -> Vec<u8> {
+        let mut json_bytes = serde_json::to_vec(&serde_json::json!({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": ["VRMC_vrm"],
+            "extensions": {
+                "VRMC_vrm": {
+                    "specVersion": "1.0",
+                    "meta": { "name": name }
+                }
+            }
+        }))
+        .unwrap();
+        while !json_bytes.len().is_multiple_of(4) {
+            json_bytes.push(b' ');
+        }
+        let total_len = 12 + 8 + json_bytes.len();
+        let mut out = Vec::with_capacity(total_len);
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(total_len as u32).to_le_bytes());
+        out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+        out.extend_from_slice(&json_bytes);
+        out
+    }
+
+    #[test]
+    fn delete_imported_pet_removes_package_and_falls_back_to_default_when_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let paths = AppPaths::under(&root.join("app"));
+        let host = Host::default();
+
+        let vrm_a = root.join("alpha.vrm");
+        let vrm_b = root.join("beta.vrm");
+        std::fs::write(&vrm_a, minimal_vrm_bytes("阿尔法")).unwrap();
+        std::fs::write(&vrm_b, minimal_vrm_bytes("贝塔")).unwrap();
+
+        let imported_a =
+            pet_package::import_pet_to_library_with_reserved(&vrm_a, &paths.pets, BUILTIN_PET_IDS)
+                .unwrap();
+        let imported_b =
+            pet_package::import_pet_to_library_with_reserved(&vrm_b, &paths.pets, BUILTIN_PET_IDS)
+                .unwrap();
+
+        let choices = list_pet_choices(&paths).unwrap();
+        assert!(choices.iter().take(BUILTIN_PETS.len()).all(|c| c.builtin));
+        let imported_choices: Vec<_> = choices
+            .iter()
+            .filter(|c| !c.builtin)
+            .map(|c| (c.id.as_str(), c.name.as_str()))
+            .collect();
+        assert_eq!(
+            imported_choices,
+            vec![("beta", "贝塔"), ("alpha", "阿尔法")]
+        );
+
+        // 选中 alpha，删除未选中的 beta：不应修改当前设置，也不触发设置广播
+        commit_settings(
+            &host,
+            &paths,
+            SettingsPatch {
+                pet_id: Some(imported_a.id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(host.events.borrow().len(), 1);
+
+        let deleted_b = delete_pet_in_library(&host, &paths, &imported_b.id).unwrap();
+        assert_eq!(deleted_b.id, "beta");
+        assert_eq!(deleted_b.name, "贝塔");
+        assert!(deleted_b.settings.is_none());
+        assert!(!paths.pets.join("beta").exists());
+        assert_eq!(Preferences::load(&paths).unwrap().pet_id, "alpha");
+        assert_eq!(host.events.borrow().len(), 1);
+
+        // 删除当前正在使用的 alpha：自动切回默认内置宠物并广播设置更新
+        let deleted_a = delete_pet_in_library(&host, &paths, &imported_a.id).unwrap();
+        assert_eq!(deleted_a.id, "alpha");
+        assert_eq!(deleted_a.name, "阿尔法");
+        let updated = deleted_a.settings.expect("删除当前宠物应返回回退后的设置");
+        assert_eq!(updated.preferences.pet_id, DEFAULT_PET);
+        assert_eq!(Preferences::load(&paths).unwrap().pet_id, DEFAULT_PET);
+        assert!(!paths.pets.join("alpha").exists());
+        assert_eq!(host.events.borrow().len(), 2);
+        assert_eq!(
+            host.events.borrow().last().unwrap().preferences.pet_id,
+            DEFAULT_PET
+        );
+
+        // 内置宠物与不存在的宠物均应拒绝删除
+        assert!(matches!(
+            delete_pet_in_library(&host, &paths, DEFAULT_PET),
+            Err(CommandError {
+                code: "pet_package",
+                ..
+            })
+        ));
+        assert!(matches!(
+            delete_pet_in_library(&host, &paths, "alpha"),
+            Err(CommandError {
+                code: "pet_package",
+                ..
+            })
+        ));
+        assert!(
+            list_pet_choices(&paths)
+                .unwrap()
+                .iter()
+                .all(|choice| choice.builtin)
+        );
     }
 }

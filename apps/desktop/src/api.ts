@@ -4,6 +4,7 @@ import type {
   DeepSeekActivityStatus,
   DeepSeekModel,
   DeepSeekTestResult,
+  DeletePetResult,
   EdgePeekState,
   InstallReport,
   IntegrationStatus,
@@ -86,6 +87,7 @@ export const api = {
   pets: (): Promise<PetChoice[]> => invoke('list_pets'),
   chooseDirectory: (): Promise<string | null> => invoke('choose_pet_directory'),
   importPet: (path: string): Promise<PetManifest> => invoke('import_pet_package', { path }),
+  deletePet: (id: string): Promise<DeletePetResult> => invoke('delete_pet_package', { id }),
   asset: (id: string): Promise<PetAsset> => invoke('get_pet_asset', { id }),
   integrations: (): Promise<IntegrationStatus[]> => invoke('integration_status'),
   integrate: (source: Source, action: 'install' | 'remove'): Promise<InstallReport> =>

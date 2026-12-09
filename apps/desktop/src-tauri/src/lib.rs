@@ -464,6 +464,7 @@ pub fn run() {
             commands::trigger_pet_activity,
             commands::interrupt_pet_activity,
             commands::import_pet_package,
+            commands::delete_pet_package,
             commands::choose_pet_directory,
             commands::list_pets,
             commands::get_pet_asset,

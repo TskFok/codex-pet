@@ -1,8 +1,9 @@
 use pet_core::{
     AppPaths,
     pet_package::{
-        PetError, describe_pet, import_pet, import_pet_to_library_with_reserved, load_pet,
-        load_pet_file, load_pet_with_model,
+        PetError, delete_pet_from_library, describe_pet, import_pet,
+        import_pet_to_library_with_reserved, inspect_deletable_pet, load_pet, load_pet_file,
+        load_pet_with_model,
     },
 };
 use serde_json::{Value, json};
@@ -460,4 +461,97 @@ fn validates_real_dark_angel_package_with_helmet_fx() {
         import_pet(&source, &paths.pets.join(&manifest.id)).unwrap(),
         manifest
     );
+}
+
+#[test]
+fn deletes_imported_pet_from_library_and_allows_reimport() {
+    let (_temp, root) = sandbox();
+    let vrm_path = root.join("Custom Hero.vrm");
+    let library = root.join("pets");
+    let reserved = ["chatgpt-dragon-3d", "mio-3d"];
+    fs::write(&vrm_path, valid_vrm1_bytes("自定义英雄")).unwrap();
+
+    let imported = import_pet_to_library_with_reserved(&vrm_path, &library, &reserved).unwrap();
+    assert_eq!(imported.id, "custom-hero");
+    assert!(library.join("custom-hero").is_dir());
+
+    let inspected = inspect_deletable_pet(&library, "custom-hero", &reserved).unwrap();
+    assert_eq!(inspected, imported);
+
+    let deleted = delete_pet_from_library(&library, "custom-hero", &reserved).unwrap();
+    assert_eq!(deleted, imported);
+    assert!(!library.join("custom-hero").exists());
+
+    // 删除后再次删除应返回 NotFound
+    assert!(matches!(
+        delete_pet_from_library(&library, "custom-hero", &reserved),
+        Err(PetError::NotFound(_))
+    ));
+
+    // 删除后可重新导入同名模型
+    let reimported = import_pet_to_library_with_reserved(&vrm_path, &library, &reserved).unwrap();
+    assert_eq!(reimported, imported);
+    assert!(library.join("custom-hero").is_dir());
+}
+
+#[test]
+fn library_delete_rejects_builtin_invalid_missing_and_symlink_targets() {
+    let (_temp, root) = sandbox();
+    let library = root.join("pets");
+    let reserved = ["chatgpt-dragon-3d", "mio-3d"];
+
+    // 图库尚不存在时返回 NotFound
+    assert!(matches!(
+        delete_pet_from_library(&library, "missing-pet", &reserved),
+        Err(PetError::NotFound(_))
+    ));
+
+    // 拒绝内置宠物（大小写不敏感）
+    for id in ["chatgpt-dragon-3d", "ChatGPT-Dragon-3D", "MIO-3D"] {
+        assert!(matches!(
+            delete_pet_from_library(&library, id, &reserved),
+            Err(PetError::InvalidManifest("内置桌宠不能删除"))
+        ));
+    }
+
+    // 拒绝非法与路径穿越标识
+    for bad in ["", "../escape", "a/b", "a\\b", "CON", "bad."] {
+        assert!(matches!(
+            delete_pet_from_library(&library, bad, &reserved),
+            Err(PetError::InvalidManifest("无效的宠物标识"))
+        ));
+    }
+
+    fs::create_dir_all(&library).unwrap();
+
+    // 拒绝非目录普通文件
+    fs::write(library.join("plain-file"), b"not a dir").unwrap();
+    assert!(matches!(
+        delete_pet_from_library(&library, "plain-file", &reserved),
+        Err(PetError::UnsafePath(_))
+    ));
+    assert!(library.join("plain-file").is_file());
+
+    // 拒绝清单 ID 与目录名不一致的目录
+    let mismatched = library.join("folder-name");
+    write_manifest(&mismatched, &vrm_manifest("other-id", "不一致", "model.vrm"));
+    assert!(matches!(
+        delete_pet_from_library(&library, "folder-name", &reserved),
+        Err(PetError::InvalidManifest("宠物包目录和注册标识不匹配"))
+    ));
+    assert!(mismatched.is_dir());
+
+    // Unix 下拒绝符号链接目录且绝不删除外部目标目录
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let external = root.join("external-target");
+        write_manifest(&external, &vrm_manifest("linked-pet", "外链", "model.vrm"));
+        symlink(&external, library.join("linked-pet")).unwrap();
+        assert!(matches!(
+            delete_pet_from_library(&library, "linked-pet", &reserved),
+            Err(PetError::UnsafePath(_))
+        ));
+        assert!(external.join("pet.json").is_file());
+    }
 }

@@ -7,6 +7,7 @@ import type {
   DeepSeekActivityStatus,
   DeepSeekModel,
   IntegrationStatus,
+  PetChoice,
   PetSoundCue,
   Settings,
   SettingsPatch,
@@ -405,6 +406,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     bubbleAutoClose = el('select'),
     deepseekModel = el('select'),
     activityRangePreset = el('select');
+  pet.name = 'petId';
   soundPack.name = 'soundPack';
   bubbleAutoClose.name = 'bubbleAutoCloseSeconds';
   deepseekModel.name = 'deepseekModel';
@@ -603,6 +605,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
   activityStatus.dataset.state = 'idle';
 
   let current: Settings | undefined;
+  let petChoices: PetChoice[] = [];
   let latestStatuses: IntegrationStatus[] = [];
   let saving = false,
     stopped = false;
@@ -750,6 +753,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     login.checked = value.autostart;
     for (const s of SOURCES) muted[s].checked = value.mutedSources.includes(s);
     form.disabled = saving;
+    renderImportedPets();
     syncDeepSeekControls();
     syncSidebarBadges();
   }
@@ -930,10 +934,82 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
   const autonomyActions = el('div', '', 'actions card-footer-actions');
   autonomyActions.append(saveKeyButton, testKeyButton, triggerActivityButton, clearKeyButton);
 
+  const importedPetsBlock = el('div', '', 'imported-pets-block');
+  importedPetsBlock.dataset.role = 'imported-pets';
+  importedPetsBlock.hidden = true;
+  const importedPetsHeader = el('div', '', 'imported-pets-header');
+  const importedPetsTitle = el('span', '已导入模型', 'imported-pets-title');
+  const importedPetsHint = el('span', '内置模型不可删除', 'imported-pets-hint');
+  importedPetsHeader.append(importedPetsTitle, importedPetsHint);
+  const importedPetsList = el('ul', '', 'imported-pets-list');
+  importedPetsBlock.append(importedPetsHeader, importedPetsList);
+
+  function deleteImportedPet(choice: PetChoice) {
+    void work(async () => {
+      const isCurrent = current?.petId === choice.id;
+      const description = isCurrent
+        ? `将永久删除已导入的模型「${choice.name}」并切换回默认宠物，删除后需重新导入才能再次使用。`
+        : `将永久删除已导入的模型「${choice.name}」，删除后需重新导入才能再次使用。`;
+      if (!(await confirmChange(root, description, '确认删除'))) return;
+      const deleted = await api.deletePet(choice.id);
+      await listPets();
+      if (deleted.settings) {
+        render(deleted.settings);
+        showReport(`已删除模型「${deleted.name}」，已切换回默认宠物`);
+      } else {
+        showReport(`已删除模型「${deleted.name}」`);
+      }
+    });
+  }
+
+  function renderImportedPets() {
+    const imported = petChoices.filter((choice) => choice.builtin === false);
+    importedPetsBlock.hidden = imported.length === 0;
+    if (imported.length === 0) {
+      importedPetsList.replaceChildren();
+      return;
+    }
+    importedPetsTitle.textContent = `已导入模型（${imported.length}）`;
+    importedPetsList.replaceChildren(
+      ...imported.map((choice) => {
+        const item = el('li', '', 'imported-pet-item');
+        item.dataset.petId = choice.id;
+
+        const meta = el('div', '', 'imported-pet-meta');
+        const titleLine = el('div', '', 'imported-pet-title-line');
+        titleLine.append(el('span', choice.name, 'imported-pet-name'));
+        if (current?.petId === choice.id) {
+          titleLine.append(el('span', '当前使用', 'badge imported-pet-active'));
+        }
+        meta.append(titleLine);
+        if (choice.id !== choice.name) {
+          meta.append(el('span', choice.id, 'imported-pet-id'));
+        }
+
+        const deleteBtn = button(
+          '删除',
+          () => deleteImportedPet(choice),
+          'btn-danger btn-compact',
+        );
+        deleteBtn.dataset.deletePet = choice.id;
+        deleteBtn.setAttribute('aria-label', `删除模型 ${choice.name}`);
+
+        const actions = el('div', '', 'imported-pet-actions');
+        actions.append(deleteBtn);
+
+        item.append(meta, actions);
+        return item;
+      }),
+    );
+  }
+
   async function listPets() {
     const choices = await api.pets();
+    if (stopped) return;
+    petChoices = choices;
     pet.replaceChildren(...choices.map((p) => option(p.id, p.name)));
     if (current) setSelectValue(pet, current.petId);
+    renderImportedPets();
   }
 
   const importButton = button(
@@ -983,6 +1059,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     settingCard(
       '桌宠外观',
       settingRow('当前宠物', petControl, '选择桌面显示的宠物形象，或导入本地宠物包'),
+      importedPetsBlock,
       settingRow('动画帧率', fps, '更高帧率更顺滑，30 FPS 更省电'),
       settingRow('显示大小', scale, '调整桌宠在桌面上的缩放比例'),
     ),

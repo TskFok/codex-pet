@@ -17,6 +17,7 @@
     "allow-list-pets",
     "allow-choose-pet-directory",
     "allow-import-pet-package",
+    "allow-delete-pet-package",
     "allow-integration-status",
     "allow-apply-integration"
   ]
