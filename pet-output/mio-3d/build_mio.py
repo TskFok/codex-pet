@@ -6,6 +6,7 @@ cached 76k-triangle Blender scene created by reduce_mesh during iteration.
 """
 import bpy
 import bmesh
+import heapq
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,62 @@ LEG = ('UpperLeg','LowerLeg','Foot','Toes')
 SKIRT = ('F','FL','L','BL','B','BR','R','FR')
 HAIR = ('FL','SL','BL','BR','SR','FR')
 EAR = ('L','R')
+
+# Unit-height (1.0m) finger bone joint offsets relative to {side}Hand head in Blender coords:
+# (reach = relX * sign, relY = -front/+back, relZ = -palm/+dorsal).
+FINGER_CHAINS = {
+    'Thumb': (
+        ('ThumbMetacarpal', 'ThumbProximal', 'ThumbDistal'),
+        (
+            (0.0110, -0.0200, -0.0105),
+            (0.0260, -0.0320, -0.0120),
+            (0.0385, -0.0375, -0.0130),
+            (0.0490, -0.0405, -0.0135),
+        ),
+    ),
+    'Index': (
+        ('IndexProximal', 'IndexIntermediate', 'IndexDistal'),
+        (
+            (0.0430, -0.0220, +0.0045),
+            (0.0580, -0.0232, +0.0062),
+            (0.0700, -0.0240, +0.0068),
+            (0.0800, -0.0243, +0.0072),
+        ),
+    ),
+    'Middle': (
+        ('MiddleProximal', 'MiddleIntermediate', 'MiddleDistal'),
+        (
+            (0.0450, -0.0055, +0.0048),
+            (0.0640, -0.0048, +0.0058),
+            (0.0790, -0.0045, +0.0068),
+            (0.0910, -0.0044, +0.0080),
+        ),
+    ),
+    'Ring': (
+        ('RingProximal', 'RingIntermediate', 'RingDistal'),
+        (
+            (0.0450, +0.0140, +0.0038),
+            (0.0640, +0.0144, +0.0046),
+            (0.0780, +0.0148, +0.0058),
+            (0.0900, +0.0148, +0.0072),
+        ),
+    ),
+    'Little': (
+        ('LittleProximal', 'LittleIntermediate', 'LittleDistal'),
+        (
+            (0.0430, +0.0330, +0.0008),
+            (0.0560, +0.0338, +0.0005),
+            (0.0660, +0.0340, +0.0008),
+            (0.0750, +0.0342, +0.0016),
+        ),
+    ),
+}
+FINGER_NAMES = tuple(
+    side + suffix
+    for side in ('left', 'right')
+    for suffixes, _ in FINGER_CHAINS.values()
+    for suffix in suffixes
+)
 
 
 def normalize_mesh(mesh):
@@ -107,11 +164,215 @@ def create_rig(p):
         if name.endswith('_tip'):
             bone.use_deform = False
     bpy.ops.object.mode_set(mode='OBJECT')
+    finger_bones = add_finger_bones(arm)
+    human = (*human, *finger_bones)
     for title, names in [('Humanoid', human), *[(f.title(),[n for k,c in secondary.items() if k.startswith(f+'_') for n in c]) for f in ('ear','hair','skirt')]]:
         coll = arm.data.collections.new(title)
         for n in names:
             coll.assign(arm.data.bones[n])
     return arm, human, secondary
+
+
+def _finger_world_point(wrist, sign, offset):
+    return Vector((wrist[0] + sign * offset[0], wrist[1] + offset[1], wrist[2] + offset[2]))
+
+
+def add_finger_bones(arm):
+    wrist_pos = {
+        'left': np.array(arm.data.bones['leftHand'].head_local[:], dtype=np.float64),
+        'right': np.array(arm.data.bones['rightHand'].head_local[:], dtype=np.float64),
+    }
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = arm
+    arm.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    created = []
+    for side, sign in (('left', 1), ('right', -1)):
+        wrist = wrist_pos[side]
+        hand_eb = arm.data.edit_bones[side + 'Hand']
+        for suffixes, pts in FINGER_CHAINS.values():
+            parent_eb = hand_eb
+            for idx, suffix in enumerate(suffixes):
+                bname = side + suffix
+                if bname in arm.data.edit_bones:
+                    arm.data.edit_bones.remove(arm.data.edit_bones[bname])
+                eb = arm.data.edit_bones.new(bname)
+                eb.head = _finger_world_point(wrist, sign, pts[idx])
+                eb.tail = _finger_world_point(wrist, sign, pts[idx + 1])
+                eb.parent = parent_eb
+                eb.use_connect = (idx > 0)
+                eb.use_deform = True
+                eb.align_roll(Vector((0, 0, 1)))
+                parent_eb = eb
+                created.append(bname)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    human_coll = arm.data.collections.get('Humanoid')
+    if human_coll:
+        for bname in created:
+            human_coll.assign(arm.data.bones[bname])
+    return tuple(created)
+
+
+def skin_fingers(mesh, arm):
+    """Split each side's Hand weights into palm + 15 articulated finger bones using geodesic partitioning."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh.data)
+    bm.verts.ensure_lookup_table()
+    coords = np.array([v.co[:] for v in bm.verts], dtype=np.float64)
+    adj = [[] for _ in range(len(bm.verts))]
+    for e in bm.edges:
+        u, v = e.verts[0].index, e.verts[1].index
+        d = float(np.linalg.norm(coords[u] - coords[v]))
+        adj[u].append((v, d))
+        adj[v].append((u, d))
+    bm.free()
+
+    for bname in FINGER_NAMES:
+        if bname not in mesh.vertex_groups:
+            mesh.vertex_groups.new(name=bname)
+
+    finger_keys = tuple(FINGER_CHAINS.keys())
+    for side, sign in (('left', 1), ('right', -1)):
+        wrist = np.array(arm.data.bones[side + 'Hand'].head_local[:], dtype=np.float64)
+        local_names = [side + 'Hand'] + [
+            side + suf for suffixes, _ in FINGER_CHAINS.values() for suf in suffixes
+        ]
+        vgs = [mesh.vertex_groups[n] for n in local_names]
+        local_gis = {vg.index for vg in vgs}
+
+        # Collect total existing hand+finger weight per vertex so repeated runs are idempotent.
+        hand_verts = {}
+        for v in mesh.data.vertices:
+            total = sum(g.weight for g in v.groups if g.group in local_gis)
+            if total > 1e-6:
+                hand_verts[v.index] = total
+        hv_set = set(hand_verts.keys())
+
+        finger_pts = {
+            fname: [np.array(_finger_world_point(wrist, sign, pt)[:], dtype=np.float64) for pt in pts]
+            for fname, (_, pts) in FINGER_CHAINS.items()
+        }
+
+        # Seed the 5 finger shafts plus a dorsal/central palm guard to prevent thumb bleed onto the back of the hand.
+        seeds = []
+        for vi in hv_set:
+            rel = coords[vi] - wrist
+            r = rel[0] * sign
+            y, z = rel[1], rel[2]
+            if r > 0.030 and y < -0.033 and z < -0.005:
+                seeds.append((0.0, vi, 1))
+                continue
+            if r > 0.052 and z > -0.010:
+                if -0.032 <= y <= -0.017:
+                    seeds.append((0.0, vi, 2))
+                    continue
+                if -0.011 <= y <= +0.002:
+                    seeds.append((0.0, vi, 3))
+                    continue
+                if +0.009 <= y <= +0.021:
+                    seeds.append((0.0, vi, 4))
+                    continue
+                if +0.027 <= y <= +0.042:
+                    seeds.append((0.0, vi, 5))
+                    continue
+            if r < 0.034 and (z > 0.004 or y > -0.010):
+                seeds.append((0.0, vi, 6))
+
+        dist_map = {}
+        label_map = {}
+        pq = []
+        for d, vi, lbl in seeds:
+            dist_map[vi] = 0.0
+            label_map[vi] = lbl
+            heapq.heappush(pq, (0.0, vi, lbl))
+        while pq:
+            d, u, lbl = heapq.heappop(pq)
+            if d > dist_map.get(u, 1e9):
+                continue
+            for v, w in adj[u]:
+                if v not in hv_set:
+                    continue
+                nd = d + w
+                if nd < dist_map.get(v, 1e9):
+                    dist_map[v] = nd
+                    label_map[v] = lbl
+                    heapq.heappush(pq, (nd, v, lbl))
+
+        w_mat = {vi: np.zeros(16, dtype=np.float64) for vi in hv_set}
+        for vi in hv_set:
+            lbl = label_map.get(vi, 6)
+            if lbl == 6:
+                w_mat[vi][0] = 1.0
+                continue
+            fidx = lbl - 1
+            fname = finger_keys[fidx]
+            pts = finger_pts[fname]
+            axis = pts[3] - pts[0]
+            u_dir = axis / float(np.linalg.norm(axis))
+            s = float(np.dot(coords[vi] - pts[0], u_dir))
+            s1 = float(np.dot(pts[1] - pts[0], u_dir))
+            s2 = float(np.dot(pts[2] - pts[0], u_dir))
+            hw0, hw1, hw2 = (0.0100, 0.0065, 0.0050) if fname == 'Thumb' else (0.0075, 0.0055, 0.0045)
+            t0 = float(smooth(-hw0, hw0, s))
+            t1 = float(smooth(s1 - hw1, s1 + hw1, s))
+            t2 = float(smooth(s2 - hw2, s2 + hw2, s))
+            base_ch = 1 + fidx * 3
+            w_mat[vi][0] = 1.0 - t0
+            w_mat[vi][base_ch + 0] = t0 * (1.0 - t1)
+            w_mat[vi][base_ch + 1] = t1 * (1.0 - t2)
+            w_mat[vi][base_ch + 2] = t2
+
+        # Smooth transitions across palm/knuckles/webbing while keeping separated finger shafts frozen.
+        for _ in range(5):
+            next_w = {}
+            for vi in hv_set:
+                rel = coords[vi] - wrist
+                r = rel[0] * sign
+                lbl = label_map.get(vi, 6)
+                if (lbl == 1 and r > 0.032 and rel[1] < -0.033) or (2 <= lbl <= 5 and r > 0.052):
+                    next_w[vi] = w_mat[vi]
+                    continue
+                nbrs = [nv for nv, _ in adj[vi] if nv in hv_set]
+                if not nbrs:
+                    next_w[vi] = w_mat[vi]
+                    continue
+                next_w[vi] = 0.55 * w_mat[vi] + 0.45 * np.mean([w_mat[nv] for nv in nbrs], axis=0)
+            w_mat = next_w
+
+        for vi in hv_set:
+            orig_hand_w = hand_verts[vi]
+            combined = {
+                g.group: g.weight
+                for g in mesh.data.vertices[vi].groups
+                if g.group not in local_gis and g.weight > 1e-6
+            }
+            lw = w_mat[vi]
+            lw_sum = float(lw.sum())
+            if lw_sum > 0:
+                lw = lw / lw_sum
+            for ch, val in enumerate(lw):
+                w_final = float(val * orig_hand_w)
+                if w_final > 1e-6:
+                    combined[vgs[ch].index] = w_final
+            items = sorted(combined.items(), key=lambda kv: kv[1], reverse=True)[:4]
+            items = [(gi, w) for gi, w in items if w >= 0.0003]
+            tot = sum(w for _, w in items)
+            assert tot > 0
+            items = [(gi, w / tot) for gi, w in items]
+            keep = {gi for gi, _ in items}
+            for g in list(mesh.data.vertices[vi].groups):
+                if g.group not in keep:
+                    mesh.vertex_groups[g.group].remove([vi])
+            for gi, w in items:
+                mesh.vertex_groups[gi].add([vi], w, 'REPLACE')
+
+
+def bind_vrm_human_bones(arm, bone_names):
+    mapping = arm.data.vrm_addon_extension.vrm1.humanoid.human_bones
+    for name in bone_names:
+        key = ''.join('_' + c.lower() if c.isupper() else c for c in name)
+        getattr(mapping, key).node.bone_name = name
+    mapping.update_all_bone_name_candidates(bpy.context, arm.data.name)
 
 
 def smooth(a, b, value):
@@ -430,6 +691,7 @@ def main():
     rig_points = {n:np.asarray(co)*scale for n,co in p.items()}
     arm,human,secondary = create_rig(rig_points)
     clean,names,leg_core = weighted_skin(mesh,arm,v,p)
+    skin_fingers(mesh, arm)
     # Only the concealed trouser shell above the lower hem is fitted here.
     # This reduces cloth contacts without changing the standing leg outline.
     concealed = smooth(.529,.561,v[:,2])*(1-smooth(.574,.602,v[:,2]))*leg_core
@@ -471,5 +733,48 @@ def main():
     print('DELIVERY',len(v),len(mesh.data.polygons),len(arm.data.bones),path.stat().st_size,flush=True)
 
 
+def update_fingers_from_blend():
+    """Update the existing rigged blend in-place with 30 VRM 1.0 finger bones and re-export GLB/VRM."""
+    blend_path = OUT / 'mio-rigged.blend'
+    bpy.ops.wm.open_mainfile(filepath=str(blend_path))
+    bpy.ops.preferences.addon_enable(module='bl_ext.blender_org.vrm')
+    arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
+    mesh = bpy.data.objects['Mio']
+    overlay = bpy.data.objects['FacialExpressionsOverlay']
+    finger_bones = add_finger_bones(arm)
+    skin_fingers(mesh, arm)
+    bind_vrm_human_bones(arm, finger_bones)
+    bpy.ops.file.pack_all()
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = arm
+    arm.select_set(True)
+    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend_path)) == {'FINISHED'}
+    mesh.select_set(True)
+    overlay.select_set(True)
+    assert bpy.ops.export_scene.gltf(
+        filepath=str(OUT / 'mio-rigged.glb'),
+        export_format='GLB',
+        use_selection=True,
+        export_animations=False,
+        export_tangents=True,
+        export_try_sparse_sk=True,
+    ) == {'FINISHED'}
+    path = OUT / 'package' / 'model.vrm'
+    assert bpy.ops.export_scene.vrm(
+        filepath=str(path),
+        armature_object_name=arm.name,
+        export_only_selections=True,
+        enable_advanced_preferences=True,
+        export_try_sparse_sk=True,
+        ignore_warning=False,
+    ) == {'FINISHED'}
+    assert path.stat().st_size <= 32 * 1024**2, f'VRM too large: {path.stat().st_size}'
+    print('DELIVERY_FINGERS', len(mesh.data.vertices), len(mesh.data.polygons), len(arm.data.bones), path.stat().st_size, flush=True)
+
+
 if __name__=='__main__':
-    main()
+    if os.environ.get('MIO_UPDATE_FINGERS') == '1':
+        update_fingers_from_blend()
+    else:
+        main()

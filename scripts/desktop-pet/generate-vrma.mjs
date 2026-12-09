@@ -814,6 +814,46 @@ function mioZephyrDanceSample(u) {
   });
 }
 
+// 吹笛手型：拇指托住笛底，其余四指自然拱起覆按音孔并随旋律轻抬。
+function mioFluteHands(u, playing) {
+  const tap = (offset) => playing * Math.max(0, Math.sin(u * TAU * 3 + offset));
+  const curl = (side, base, lift) => {
+    const s = side === 'left' ? -1 : 1;
+    const p = Math.max(12, base - 9 * lift);
+    const m = Math.max(16, base * 1.25 - 11 * lift);
+    const d = Math.max(10, base * 0.65 - 6 * lift);
+    return [
+      [0, 0, s * p],
+      [0, 0, s * m],
+      [0, 0, s * d],
+    ];
+  };
+  const [liP, liM, liD] = curl('left', 34, tap(0.2));
+  const [lmP, lmM, lmD] = curl('left', 38, tap(1.8));
+  const [lrP, lrM, lrD] = curl('left', 42, tap(3.4));
+  const [llP, llM, llD] = curl('left', 40, 0);
+  const [riP, riM, riD] = curl('right', 38, tap(1.0));
+  const [rmP, rmM, rmD] = curl('right', 42, tap(2.6));
+  const [rrP, rrM, rrD] = curl('right', 46, tap(4.2));
+  const [rlP, rlM, rlD] = curl('right', 44, 0);
+  return {
+    leftThumbMetacarpal: [18, 22, -14],
+    leftThumbProximal: [10, 14, -14],
+    leftThumbDistal: [0, 6, -12],
+    leftIndexProximal: liP, leftIndexIntermediate: liM, leftIndexDistal: liD,
+    leftMiddleProximal: lmP, leftMiddleIntermediate: lmM, leftMiddleDistal: lmD,
+    leftRingProximal: lrP, leftRingIntermediate: lrM, leftRingDistal: lrD,
+    leftLittleProximal: llP, leftLittleIntermediate: llM, leftLittleDistal: llD,
+    rightThumbMetacarpal: [20, -24, 14],
+    rightThumbProximal: [10, -14, 16],
+    rightThumbDistal: [0, -6, 12],
+    rightIndexProximal: riP, rightIndexIntermediate: riM, rightIndexDistal: riD,
+    rightMiddleProximal: rmP, rightMiddleIntermediate: rmM, rightMiddleDistal: rmD,
+    rightRingProximal: rrP, rightRingIntermediate: rrM, rightRingDistal: rrD,
+    rightLittleProximal: rlP, rightLittleIntermediate: rlM, rightLittleDistal: rlD,
+  };
+}
+
 // 左腕在唇线下方靠近吹口，右腕略低，前臂滚转让手指沿笛身斜向外侧覆按。
 function mioFluteSerenadeSample(u) {
   if (u === 0 || u === 1) return PERFORMANCE_STAND;
@@ -832,6 +872,7 @@ function mioFluteSerenadeSample(u) {
       rightUpperArm: [-38.7, -6.8, 31],
       rightLowerArm: lerp3([-104.2, -29.2, 83.2], [-114.5, -54, 63.4], playing),
       rightHand: lerp3([-25.4, 49.9, 51.7], [-48.4, 37.1, 55.7], playing),
+      ...mioFluteHands(u, playing),
     }), lift),
     hips: [0, -2 * lift, 0.9 * sway],
     spine: [2 + 2 * lift, -2 * lift, -1.4 * sway],
@@ -901,6 +942,35 @@ const mioEarTwitchSample = standingPoseSequence([
   }],
 ]);
 
+// 左手托本：四指平展轻托书底，拇指略向手背侧外展贴稳封面下缘，避免穿出书页。
+const mioDiaryLeftHand = {
+  ...handCurl('left', 0.10),
+  leftThumbMetacarpal: [-14, 4, 10],
+  leftThumbProximal: [-8, 2, 8],
+  leftThumbDistal: [-4, 0, 6],
+};
+
+// 右手三指握笔：拇指掌向对掌压住笔杆内侧，食指呈拱形扣住笔杆前上方，中指托底，无名指与小指内卷收拢。
+function mioDiaryRightPenGrip(press = 0) {
+  return {
+    rightThumbMetacarpal: [22, -26, 14],
+    rightThumbProximal: [10, -12, 16 + 4 * press],
+    rightThumbDistal: [4, -6, 14 + 4 * press],
+    rightIndexProximal: [0, 2, 34 + 5 * press],
+    rightIndexIntermediate: [0, 0, 52 + 4 * press],
+    rightIndexDistal: [0, 0, 28 + 3 * press],
+    rightMiddleProximal: [0, 2, 58 + 3 * press],
+    rightMiddleIntermediate: [0, 0, 66 + 2 * press],
+    rightMiddleDistal: [0, 0, 36],
+    rightRingProximal: [0, -2, 80],
+    rightRingIntermediate: [0, 0, 88],
+    rightRingDistal: [0, 0, 52],
+    rightLittleProximal: [0, -4, 86],
+    rightLittleIntermediate: [0, 0, 90],
+    rightLittleDistal: [0, 0, 56],
+  };
+}
+
 // 左手始终托住同一页，肩向前送，旋前臂把掌心托起。
 const mioDiaryHold = {
   spine: [5, 0, 1],
@@ -909,33 +979,36 @@ const mioDiaryHold = {
   leftUpperArm: [-11.5, -17.7, -1.2],
   leftLowerArm: [5.6, 80.8, -139.2],
   leftHand: [-10.5, -33.6, -34],
+  ...mioDiaryLeftHand,
 };
 
-function mioDiaryPen(sweep, lift, wristFlex = 0, nextLine = 0) {
+function mioDiaryPen(sweep, lift, wristFlex = 0, nextLine = 0, press = 0) {
   return {
     rightShoulder: [-8.8 - lift * 0.25, 49.7 + sweep, -2 + lift * 0.7],
     rightUpperArm: [8.8, 0.1, -0.5],
     rightLowerArm: [-14.5 - 1.4 * lift, 102.4 + nextLine, -12.9],
     rightHand: [16, -12, 15.5 + wristFlex],
+    ...mioDiaryRightPenGrip(press),
   };
 }
 
 const mioDiaryBeats = standingPoseSequence([
   // 构思时右手悬起，头稍歪向本面。
-  [0.18, { ...mioDiaryPen(-3, 9, 1), head: [2, 6, 6] }],
+  [0.18, { ...mioDiaryPen(-3, 9, 1, 0, 0.15), head: [2, 6, 6] }],
   // 写第一行，向角色右侧横移，再抬笔换行。
-  [0.29, { ...mioDiaryPen(11, -2), head: [7, 8, 1] }],
-  [0.37, { ...mioDiaryPen(-6, -2, 1), head: [8, 2, -1] }],
-  [0.41, { ...mioDiaryPen(-6, -2, 1), head: [9, 1, -1] }],
-  [0.445, { ...mioDiaryPen(-1, 9, 4), head: [6, 3, 0] }],
+  [0.29, { ...mioDiaryPen(11, -2, 0, 0, 0.85), head: [7, 8, 1] }],
+  [0.37, { ...mioDiaryPen(-6, -2, 1, 0, 1.0), head: [8, 2, -1] }],
+  [0.41, { ...mioDiaryPen(-6, -2, 1, 0, 0.7), head: [9, 1, -1] }],
+  [0.445, { ...mioDiaryPen(-1, 9, 4, 0, 0.15), head: [6, 3, 0] }],
   // 第二行往本子近身一侧错开。
-  [0.475, { ...mioDiaryPen(11, 0, 2, 4), head: [7, 8, 1] }],
-  [0.62, { ...mioDiaryPen(-6.5, -3, 4, 4), head: [10, 0, -1] }],
+  [0.475, { ...mioDiaryPen(11, 0, 2, 4, 0.85), head: [7, 8, 1] }],
+  [0.62, { ...mioDiaryPen(-6.5, -3, 4, 4, 1.0), head: [10, 0, -1] }],
   // 停笔端详，左腕翻起书页，右腕下落合本。
-  [0.74, { ...mioDiaryPen(-3, 7, 2), head: [1, 6, 5] }],
+  [0.74, { ...mioDiaryPen(-3, 7, 2, 0, 0.25), head: [1, 6, 5] }],
   [0.85, {
-    ...mioDiaryPen(0, -5, 6),
+    ...mioDiaryPen(0, -5, 6, 0, 0.1),
     leftHand: [-18, -34, -54],
+    ...handCurl('left', 0.26),
     neck: [4, 0, 0], head: [8, 2, 1],
   }],
 ].map(([u, pose]) => [u, [0.013, 0.994, 0.008], { ...mioDiaryHold, ...pose }]));

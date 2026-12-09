@@ -22,8 +22,8 @@ const pairs: [Region, Region][] = [
 ];
 
 function regionOf(bone: string): Region | undefined {
-  if (/^left(LowerArm|Hand)$/.test(bone)) return 'L';
-  if (/^right(LowerArm|Hand)$/.test(bone)) return 'R';
+  if (/^left(LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.test(bone)) return 'L';
+  if (/^right(LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.test(bone)) return 'R';
   if (bone === 'leftUpperArm') return 'L_upper';
   if (bone === 'rightUpperArm') return 'R_upper';
   if (bone === 'head') return 'head';
@@ -36,9 +36,16 @@ function regionOf(bone: string): Region | undefined {
 
 const pairNames = pairs.map(([a, b]) => `${a}:${b}`);
 
+const FINGER_BONES = [
+  'ThumbMetacarpal', 'ThumbProximal', 'ThumbDistal',
+  'IndexProximal', 'IndexIntermediate', 'IndexDistal',
+  'MiddleProximal', 'MiddleIntermediate', 'MiddleDistal',
+  'RingProximal', 'RingIntermediate', 'RingDistal',
+  'LittleProximal', 'LittleIntermediate', 'LittleDistal',
+] as const;
+
 let asset: LoadedVrmAsset;
 let surface: SkinIntersections<Region>;
-let handMesh: THREE.SkinnedMesh;
 
 beforeAll(async () => {
   mockVrmAssetFetch();
@@ -49,11 +56,13 @@ beforeAll(async () => {
     expect(clip, `${id} 必须成功加载，否则 Animator 会回退至 idle`).toBeDefined();
     expect(clip!.duration, id).toBeCloseTo(SHARED_VRMA_CLIPS[id].durationMs / 1000);
   }
-  handMesh = asset.vrm.scene.getObjectsByProperty('isSkinnedMesh', true).find(
-    (mesh): mesh is THREE.SkinnedMesh => mesh instanceof THREE.SkinnedMesh
-      && mesh.morphTargetDictionary?.['Mio.fluteGrip'] !== undefined,
-  )!;
-  expect(handMesh).toBeDefined();
+  for (const side of ['left', 'right'] as const) {
+    for (const suffix of FINGER_BONES) {
+      expect(asset.vrm.humanoid.getRawBoneNode(`${side}${suffix}`), `${side}${suffix}`).toBeDefined();
+    }
+  }
+  // 真实手指骨骼存在后，无需再挂载程序化 Morph Target 兜底。
+  expect(asset.mioHands).toBeUndefined();
   expect(asset.mioProps).toBeDefined();
   expect(asset.mioProps!.flute.getObjectByName('FluteTassel')).toBeDefined();
   surface = new SkinIntersections(asset, regions, pairs, regionOf);
@@ -71,8 +80,22 @@ function handPose(side: 'left' | 'right') {
   return { wrist, palm };
 }
 
-function gripWeight(name: 'Mio.fluteGrip' | 'Mio.diaryGrip'): number {
-  return handMesh.morphTargetInfluences![handMesh.morphTargetDictionary![name]];
+function fingerCurlDeg(
+  side: 'left' | 'right',
+  finger: 'Index' | 'Middle' | 'Ring' | 'Little',
+): number {
+  const s = side === 'left' ? -1 : 1;
+  const euler = new THREE.Euler();
+  return (['Proximal', 'Intermediate', 'Distal'] as const).reduce((sum, part) => {
+    const bone = asset.vrm.humanoid.getNormalizedBoneNode(`${side}${finger}${part}`)!;
+    euler.setFromQuaternion(bone.quaternion, 'XYZ');
+    return sum + THREE.MathUtils.radToDeg(euler.z) * s;
+  }, 0);
+}
+
+function thumbBendDeg(side: 'left' | 'right'): number {
+  const bone = asset.vrm.humanoid.getNormalizedBoneNode(`${side}ThumbMetacarpal`)!;
+  return THREE.MathUtils.radToDeg(bone.quaternion.angleTo(new THREE.Quaternion()));
 }
 
 function measure(action: typeof actions[number] | undefined) {
@@ -144,16 +167,25 @@ function measure(action: typeof actions[number] | undefined) {
         if (gestureTime !== undefined) {
           asset.root.updateMatrixWorld(true);
           const flute = action === 'mio-flute-serenade';
-          expect(gripWeight(flute ? 'Mio.fluteGrip' : 'Mio.diaryGrip')).toBeGreaterThan(0.8);
-          expect(gripWeight(flute ? 'Mio.diaryGrip' : 'Mio.fluteGrip')).toBe(0);
           expect(props.flute.visible).toBe(flute);
           expect(props.diary.visible).toBe(!flute);
           expect(props.pen.visible).toBe(!flute);
           if (flute) {
+            expect(fingerCurlDeg('left', 'Index')).toBeGreaterThan(55);
+            expect(fingerCurlDeg('right', 'Index')).toBeGreaterThan(60);
+            expect(thumbBendDeg('left')).toBeGreaterThan(20);
+            expect(thumbBendDeg('right')).toBeGreaterThan(20);
             const fluteBlowhole = new THREE.Vector3(0.125, 0, 0).applyMatrix4(props.flute.matrixWorld);
             const tasselRotZ = props.flute.getObjectByName('FluteTassel')!.rotation.z;
             gestures.set(gestureTime, { left: handPose('left'), right: handPose('right'), fluteBlowhole, tasselRotZ });
           } else {
+            // 右手三指握笔：食指与中指弯曲围握笔杆、无名指/小指收拢入掌、拇指对掌夹持；左手平展托本
+            expect(fingerCurlDeg('right', 'Index')).toBeGreaterThan(90);
+            expect(fingerCurlDeg('right', 'Middle')).toBeGreaterThan(130);
+            expect(fingerCurlDeg('right', 'Ring')).toBeGreaterThan(180);
+            expect(fingerCurlDeg('right', 'Little')).toBeGreaterThan(190);
+            expect(thumbBendDeg('right')).toBeGreaterThan(30);
+            expect(fingerCurlDeg('left', 'Index')).toBeLessThan(35);
             const penNib = new THREE.Vector3(0, 0, 0).applyMatrix4(props.pen.matrixWorld);
             const nibInDiary = penNib.applyMatrix4(props.diary.matrixWorld.clone().invert());
             gestures.set(gestureTime, { left: handPose('left'), right: handPose('right'), nibInDiary });
@@ -167,8 +199,8 @@ function measure(action: typeof actions[number] | undefined) {
       animator.update(dt, { clipId: 'idle' });
       sample(`${fps} FPS ${action ? '淡出' : 'idle'} 第 ${frame + 1} 帧`);
     }
-    expect(gripWeight('Mio.fluteGrip')).toBe(0);
-    expect(gripWeight('Mio.diaryGrip')).toBe(0);
+    expect(fingerCurlDeg('right', 'Index')).toBeLessThan(65);
+    expect(fingerCurlDeg('right', 'Ring')).toBeLessThan(70);
     expect(props.flute.visible).toBe(false);
     expect(props.diary.visible).toBe(false);
     expect(props.pen.visible).toBe(false);
