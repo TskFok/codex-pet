@@ -176,7 +176,10 @@ fn stop_outcome_and_summary(input: &Value) -> (TurnOutcome, Option<String>) {
 fn is_quota_termination_reason(reason: &str) -> bool {
     matches!(
         reason,
-        "MAX_TOKEN_BUDGET_EXCEEDED" | "QUOTA_EXCEEDED" | "RESOURCE_EXHAUSTED" | "RATE_LIMIT_EXCEEDED"
+        "MAX_TOKEN_BUDGET_EXCEEDED"
+            | "QUOTA_EXCEEDED"
+            | "RESOURCE_EXHAUSTED"
+            | "RATE_LIMIT_EXCEEDED"
     )
 }
 

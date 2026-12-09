@@ -534,7 +534,10 @@ fn library_delete_rejects_builtin_invalid_missing_and_symlink_targets() {
 
     // 拒绝清单 ID 与目录名不一致的目录
     let mismatched = library.join("folder-name");
-    write_manifest(&mismatched, &vrm_manifest("other-id", "不一致", "model.vrm"));
+    write_manifest(
+        &mismatched,
+        &vrm_manifest("other-id", "不一致", "model.vrm"),
+    );
     assert!(matches!(
         delete_pet_from_library(&library, "folder-name", &reserved),
         Err(PetError::InvalidManifest("宠物包目录和注册标识不匹配"))

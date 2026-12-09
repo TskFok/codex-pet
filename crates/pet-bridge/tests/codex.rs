@@ -287,5 +287,9 @@ fn stop_failure_maps_to_failed_and_sets_safe_quota_summary_without_leaking_error
         }
     );
     assert_eq!(events[0].summary.as_deref(), Some("额度已达上限"));
-    assert!(!serde_json::to_string(&events[0]).unwrap().contains("secret-token-xyz"));
+    assert!(
+        !serde_json::to_string(&events[0])
+            .unwrap()
+            .contains("secret-token-xyz")
+    );
 }

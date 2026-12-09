@@ -732,8 +732,7 @@ mod tests {
         journal.recover(wall_clock_ms()).unwrap();
         let view = BrokerView::new(mpsc::sync_channel(1).0);
         let reconciler = SessionReconciler::with_roots(Some(codex_sessions), Vec::new());
-        let mut writer =
-            Writer::with_reconciler(journal, Outbox::new(paths).unwrap(), reconciler);
+        let mut writer = Writer::with_reconciler(journal, Outbox::new(paths).unwrap(), reconciler);
 
         let sid = "codex-quota-session";
         let turn_id = "codex-quota-turn";
@@ -780,7 +779,10 @@ mod tests {
         let snap = view.snapshot();
         assert_eq!(snap.sessions[0].status, SessionStatus::Failed);
         assert_eq!(snap.notifications.len(), 1);
-        assert_eq!(snap.notifications[0].summary.as_deref(), Some("额度已达上限"));
+        assert_eq!(
+            snap.notifications[0].summary.as_deref(),
+            Some("额度已达上限")
+        );
         assert!(matches!(
             snap.notifications[0].kind,
             pet_core::NotificationKind::TurnEnded {

@@ -72,7 +72,10 @@ pub struct SessionReconciler {
 
 impl SessionReconciler {
     pub fn for_user() -> Self {
-        Self::with_roots(default_codex_sessions_dir(), default_antigravity_product_dirs())
+        Self::with_roots(
+            default_codex_sessions_dir(),
+            default_antigravity_product_dirs(),
+        )
     }
 
     #[cfg(test)]
@@ -208,13 +211,9 @@ impl SessionReconciler {
                 session.turn_id.as_deref().unwrap_or("none")
             );
             let summary = terminal.quota_reached.then(|| QUOTA_SUMMARY.to_owned());
-            if let Some(envelope) = build_turn_ended(
-                event_id,
-                session,
-                terminal.outcome,
-                summary,
-                now_ms,
-            ) {
+            if let Some(envelope) =
+                build_turn_ended(event_id, session, terminal.outcome, summary, now_ms)
+            {
                 events.push(envelope);
             }
         }
@@ -228,7 +227,8 @@ impl SessionReconciler {
             return Some(cached.clone());
         }
         let found = find_codex_rollout_file(sessions_dir, session_id)?;
-        self.codex_paths.insert(session_id.to_owned(), found.clone());
+        self.codex_paths
+            .insert(session_id.to_owned(), found.clone());
         Some(found)
     }
 
@@ -380,12 +380,7 @@ impl SessionReconciler {
         events
     }
 
-    fn poll_antigravity_log(
-        &mut self,
-        product_dir: &Path,
-        earliest_start_ms: u64,
-        now_ms: u64,
-    ) {
+    fn poll_antigravity_log(&mut self, product_dir: &Path, earliest_start_ms: u64, now_ms: u64) {
         let Some(log_path) = resolve_antigravity_log(product_dir) else {
             return;
         };
@@ -1044,7 +1039,7 @@ mod tests {
 
     #[test]
     fn antigravity_quota_log_reconciles_stuck_running_session_after_grace_and_ignores_stale_history()
-    {
+     {
         let dir = tempfile::tempdir().unwrap();
         let product_dir = dir.path().join("antigravity");
         let log_dir = product_dir.join("log");
