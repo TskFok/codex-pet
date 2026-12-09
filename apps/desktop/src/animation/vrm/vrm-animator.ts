@@ -611,6 +611,11 @@ export class VrmAnimator {
       this.armClearance.update(dt);
       this.asset.vrm.humanoid.update();
     }
+    this.asset.mioProps?.update(
+      this.actions.get('mio-flute-serenade'),
+      this.actions.get('mio-diary-jot'),
+      command.inertiaX ?? 0,
+    );
     // VRM 更新先同步原始骨架及材质表情，再用最终姿态发射并覆盖眼片发光。
     this.helmetFx?.update(dt, command.expression, command.expressionWeight);
   }
@@ -625,6 +630,7 @@ export class VrmAnimator {
     this.bellyLaughPhase = 0;
     this.mixer.stopAllAction();
     this.asset.mioHands?.update();
+    this.asset.mioProps?.reset();
     scene.remove(this.lookTarget);
   }
 }

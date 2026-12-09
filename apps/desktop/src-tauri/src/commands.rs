@@ -555,6 +555,7 @@ pub fn play_pet_sound(
     let enabled = match cue.category() {
         crate::audio::SoundCategory::Interaction => prefs.interaction_sound,
         crate::audio::SoundCategory::Ambient => prefs.ambient_sound,
+        crate::audio::SoundCategory::Performance => prefs.interaction_sound || prefs.ambient_sound,
         crate::audio::SoundCategory::Alert => prefs.sound,
     };
     if !enabled {

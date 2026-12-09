@@ -2,15 +2,17 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { vi } from 'vitest';
 import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS } from '../../assets/animations';
+import { MIO_PROP_IDS, MIO_PROP_URLS } from '../../assets/props';
 
 const modelPackages = new URL('../../../../../pet-output/', import.meta.url);
 const animations = new URL('../../assets/animations/', import.meta.url);
+const props = new URL('../../assets/props/', import.meta.url);
 
 function withoutTextures(bytes: Buffer): Buffer {
   const binOffset = 20 + bytes.readUInt32LE(12);
   const gltf = JSON.parse(bytes.toString('utf8', 20, binOffset));
   // 只剥离 Node 无法解码的图片引用，保留骨骼、网格、形态键和碰撞体。
-  for (const material of gltf.materials) {
+  for (const material of gltf.materials ?? []) {
     delete material.normalTexture;
     delete material.occlusionTexture;
     delete material.emissiveTexture;
@@ -18,7 +20,7 @@ function withoutTextures(bytes: Buffer): Buffer {
     delete material.pbrMetallicRoughness?.metallicRoughnessTexture;
     delete material.extensions?.VRMC_materials_mtoon;
   }
-  for (const material of gltf.extensions.VRM?.materialProperties ?? []) {
+  for (const material of gltf.extensions?.VRM?.materialProperties ?? []) {
     material.textureProperties = {};
   }
   delete gltf.textures;
@@ -37,12 +39,15 @@ function withoutTextures(bytes: Buffer): Buffer {
 
 export function mockVrmAssetFetch(baseline?: string): void {
   const urls = new Map(VRM_CLIP_IDS.map((id) => [SHARED_VRMA_CLIPS[id].url, id]));
+  const propUrls = new Map(MIO_PROP_IDS.map((id) => [MIO_PROP_URLS[id], id]));
   vi.stubGlobal('fetch', async (url: string) => {
     let bytes: Buffer;
     if (url.startsWith('model:')) {
       bytes = withoutTextures(await readFile(new URL(`${url.slice(6)}/package/model.vrm`, modelPackages)));
     } else if (baseline && url.startsWith('baseline:')) {
       bytes = await readFile(join(baseline, `${url.slice(9)}.vrma`));
+    } else if (propUrls.has(url)) {
+      bytes = withoutTextures(await readFile(new URL(`${propUrls.get(url)}.glb`, props)));
     } else {
       const id = urls.get(url);
       if (!id) throw new Error(`未知测试资源：${url}`);

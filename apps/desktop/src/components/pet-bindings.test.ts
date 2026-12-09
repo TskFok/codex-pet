@@ -2279,9 +2279,9 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
 });
 
 it.each([
-  ['deep-3d', 'deepseek', 'deep-dance', 'deep-bubble-blow', 4200, '深海舞台亮灯啦！'],
-  ['mio-3d', 'Mio', 'mio-zephyr-dance', 'mio-flute-serenade', 5000, '来，陪我踩完这四拍。'],
-] as const)('%s 的菜单专属动作即时替换自主活动或互动步骤', async (petId, petName, dance, second, secondDurationMs, thought) => {
+  ['deep-3d', 'deepseek', 'deep-dance', 'deep-bubble-blow', 4200, '深海舞台亮灯啦！', 'ambient_murmur'],
+  ['mio-3d', 'Mio', 'mio-zephyr-dance', 'mio-flute-serenade', 5000, '来，陪我踩完这四拍。', 'mio_dance'],
+] as const)('%s 的菜单专属动作即时替换自主活动或互动步骤', async (petId, petName, dance, second, secondDurationMs, thought, cue) => {
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -2320,7 +2320,7 @@ it.each([
     expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(true, expect.any(Number));
     expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
     expect(document.querySelector('.bubble-stack')?.textContent).toContain(menu.thought);
-    expect(sound).toHaveBeenLastCalledWith('ambient_murmur');
+    expect(sound).toHaveBeenLastCalledWith(cue);
     renderer.setState.mockClear();
     deliver('pet:activity', { id: 'roam', phase: 'end' });
     deliver('pet:activity', { id: 'late-roam', phase: 'start', state: 'running-left' });
@@ -2372,6 +2372,73 @@ it.each([
     deliver('pet:activity', menu);
     deliver('pet:activity', { ...menu, id: 'roam:2', phase: 'start' });
     expect(renderer.playIdleAction).not.toHaveBeenCalled();
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('Mio 菜单响应任一音效开关，DeepSeek 自主表演只响应环境音效开关', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const prefs: Settings = {
+    revision: 1, fps: 30, sound: false, interactionSound: true, ambientSound: false,
+    autostart: false, mutedSources: [], petId: 'mio-3d',
+    placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  };
+  let changeSettings!: (value: Settings) => void;
+  vi.spyOn(api, 'settings').mockResolvedValue(prefs);
+  vi.spyOn(api, 'settingsEvents').mockImplementation(async (receive) => { changeSettings = receive; return () => {}; });
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
+  vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
+  const sound = vi.spyOn(api, 'playPetSound').mockResolvedValue(undefined);
+  const renderer = {
+    mount: vi.fn().mockResolvedValue(undefined), setFps: vi.fn(), setState: vi.fn(() => true),
+    setIdleChoreographyEnabled: vi.fn(), interruptIdleAction: vi.fn(), playIdleAction: vi.fn(() => true),
+  };
+  const canvas = document.querySelector('canvas')!;
+  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const deliver = (payload: PetActivityEvent) => {
+    const listener = [...vi.mocked(listen).mock.calls].reverse().find(([name]) => name === 'pet:activity');
+    listener![1]({ event: 'pet:activity', id: 1, payload });
+  };
+  const flute = { id: 'menu-action:flute', phase: 'update', idleAction: 'mio-flute-serenade', idleActionDurationMs: 5000 } as const;
+  const diary = { id: 'menu-action:diary', phase: 'update', idleAction: 'mio-diary-jot', idleActionDurationMs: 4600 } as const;
+  const autonomy = {
+    id: 'deepseek-activity:1', phase: 'start', state: 'jumping', idleAction: 'mio-ring-flourish',
+    idleActionDurationMs: 4400, thought: '双环准备好了。',
+  } as const;
+  try {
+    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('Mio'));
+
+    deliver(flute);
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('mio-flute-serenade', expect.any(Number), 5000);
+    deliver(diary);
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('mio-diary-jot', expect.any(Number), 4600);
+    expect(sound.mock.calls).toEqual([['mio_flute'], ['mio_diary']]);
+    handle.idleActionEnded(performance.now());
+
+    sound.mockClear();
+    deliver(autonomy);
+    expect(renderer.playIdleAction).toHaveBeenLastCalledWith('mio-ring-flourish', expect.any(Number), 4400);
+    expect(sound).not.toHaveBeenCalled();
+    deliver({ id: autonomy.id, phase: 'end' });
+
+    changeSettings({ ...prefs, revision: 2, interactionSound: false });
+    deliver(diary);
+    expect(sound).not.toHaveBeenCalled();
+    handle.idleActionEnded(performance.now());
+
+    changeSettings({ ...prefs, revision: 3, interactionSound: false, ambientSound: true });
+    deliver(flute);
+    expect(sound).toHaveBeenCalledExactlyOnceWith('mio_flute');
+    handle.idleActionEnded(performance.now());
+
+    sound.mockClear();
+    deliver({ ...autonomy, id: 'deepseek-activity:2' });
+    expect(sound).toHaveBeenCalledExactlyOnceWith('mio_ring');
   } finally {
     handle.stop();
     vi.restoreAllMocks();
@@ -2586,6 +2653,55 @@ it('本地待机自由活动触发碎碎念并遵守优先级，休息间隙的�
     updateSnapshot({ ...singleAttentionSnapshot(), revision: 2 });
     handle.idleActionStarted('daydream', 60_000);
     expect(playPetSound).not.toHaveBeenCalled();
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('Mio 随机待机的送行之笛可在碎碎念冷却中播放，并遵守环境音效开关', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const prefs: Settings = {
+    revision: 1, fps: 30, sound: false, interactionSound: true, ambientSound: true,
+    autostart: false, mutedSources: [], petId: 'mio-3d', deepseekEnabled: false,
+    placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  };
+  let changeSettings!: (value: Settings) => void;
+  vi.spyOn(api, 'settings').mockResolvedValue(prefs);
+  vi.spyOn(api, 'settingsEvents').mockImplementation(async (receive) => { changeSettings = receive; return () => {}; });
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
+  vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
+  const sound = vi.spyOn(api, 'playPetSound').mockResolvedValue(undefined);
+  const renderer = {
+    mount: vi.fn().mockResolvedValue(undefined), setFps: vi.fn(), setState: vi.fn(),
+    setIdleChoreographyEnabled: vi.fn(),
+  };
+  const canvas = document.querySelector('canvas')!;
+  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
+  try {
+    await vi.waitFor(() => expect(canvas.getAttribute('aria-label')).toBe('Mio'));
+    handle.idleActionStarted('mio-flute-serenade', 5_000);
+    expect(stack.hidden).toBe(false);
+    expect(sound).toHaveBeenCalledExactlyOnceWith('mio_flute');
+
+    stack.querySelector<HTMLButtonElement>('.bubble-close')!.click();
+    expect(stack.hidden).toBe(true);
+    sound.mockClear();
+    handle.idleActionStarted('stretch', 9_500);
+    expect(sound).not.toHaveBeenCalled();
+    handle.idleActionStarted('mio-flute-serenade', 10_000);
+    expect(stack.hidden).toBe(true);
+    expect(sound).toHaveBeenCalledExactlyOnceWith('mio_flute');
+
+    changeSettings({ ...prefs, revision: 2, ambientSound: false });
+    sound.mockClear();
+    handle.idleActionStarted('mio-flute-serenade', 60_000);
+    expect(stack.hidden).toBe(false);
+    expect(sound).not.toHaveBeenCalled();
   } finally {
     handle.stop();
     vi.restoreAllMocks();

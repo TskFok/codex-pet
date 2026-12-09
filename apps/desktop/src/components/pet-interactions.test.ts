@@ -127,22 +127,28 @@ it('Mio 与 DeepSeek 的 Shift 演示和玩耍进度分别保留', () => {
   const mio = { petName: 'Mio', petId: 'mio-3d' };
   const deep = { petName: 'deepseek', petId: 'deep-3d' };
   const click = { x: 0.5, y: 0.7, shiftKey: true };
-  const ids = petExclusiveIdleActions(mio.petId);
-  expect(ids).toHaveLength(5);
-  for (const [index, id] of ids.entries()) {
+  const actions = [
+    ['mio-zephyr-dance', 'mio_dance'],
+    ['mio-flute-serenade', 'mio_flute'],
+    ['mio-ring-flourish', 'mio_ring'],
+    ['mio-ear-twitch', 'mio_ear'],
+    ['mio-diary-jot', 'mio_diary'],
+  ] as const;
+  expect(petExclusiveIdleActions(mio.petId)).toEqual(actions.map(([id]) => id));
+  for (const [index, [id, sound]] of actions.entries()) {
     expect(controller.handleClick(click, index, mio)).toMatchObject({
-      idleAction: id, idleActionDurationMs: IDLE_ACTIONS[id].durationMs, sound: 'showcase',
+      idleAction: id, idleActionDurationMs: IDLE_ACTIONS[id].durationMs, sound,
     });
     if (index === 0) {
       expect(controller.handleClick(click, index, deep).idleAction).toBe('deep-dance');
       expect(controller.handleAction('pet_play', index, deep).idleAction).toBe('deep-dance');
     }
     expect(controller.handleAction('pet_play', index, mio)).toMatchObject({
-      idleAction: id, idleActionDurationMs: IDLE_ACTIONS[id].durationMs, sound: 'play',
+      idleAction: id, idleActionDurationMs: IDLE_ACTIONS[id].durationMs, sound,
     });
   }
   expect(controller.handleClick(click, 5, mio).steps?.[0].state).toBe('jumping');
-  expect(controller.handleAction('pet_play', 5, mio).idleAction).toBe(ids[0]);
+  expect(controller.handleAction('pet_play', 5, mio).idleAction).toBe(actions[0][0]);
   expect(controller.handleClick(click, 5, deep).idleAction).toBe('deep-bubble-blow');
   expect(controller.handleAction('pet_play', 5, deep).idleAction).toBe('deep-bubble-blow');
 });
