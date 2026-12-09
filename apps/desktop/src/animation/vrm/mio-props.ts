@@ -70,6 +70,9 @@ export class MioProps {
   private readonly tassel?: THREE.Object3D;
   private readonly leftHand: THREE.Object3D;
   private readonly rightHand: THREE.Object3D;
+  private readonly rightThumbDistal?: THREE.Object3D;
+  private readonly rightIndexDistal?: THREE.Object3D;
+  private readonly rightMiddleDistal?: THREE.Object3D;
   private readonly unitScale: number;
 
   // 复用临时数学对象，避免 60 FPS 热路径 GC
@@ -80,6 +83,8 @@ export class MioProps {
   private readonly rightPos = new THREE.Vector3();
   private readonly leftQuat = new THREE.Quaternion();
   private readonly rightQuat = new THREE.Quaternion();
+  private readonly fingerPos = new THREE.Vector3();
+  private readonly fingerQuat = new THREE.Quaternion();
   private readonly vecA = new THREE.Vector3();
   private readonly vecB = new THREE.Vector3();
   private readonly vecC = new THREE.Vector3();
@@ -98,6 +103,9 @@ export class MioProps {
     private readonly root: THREE.Group,
     leftHand: THREE.Object3D,
     rightHand: THREE.Object3D,
+    rightThumbDistal: THREE.Object3D | undefined,
+    rightIndexDistal: THREE.Object3D | undefined,
+    rightMiddleDistal: THREE.Object3D | undefined,
     unitScale: number,
     fluteScene: THREE.Object3D,
     diaryScene: THREE.Object3D,
@@ -106,6 +114,9 @@ export class MioProps {
     this.group.name = 'mio-props';
     this.leftHand = leftHand;
     this.rightHand = rightHand;
+    this.rightThumbDistal = rightThumbDistal;
+    this.rightIndexDistal = rightIndexDistal;
+    this.rightMiddleDistal = rightMiddleDistal;
     this.unitScale = unitScale;
 
     this.flute = preparePropScene(fluteScene, 'mio-prop-flute');
@@ -121,6 +132,9 @@ export class MioProps {
     const leftHand = vrm.humanoid?.getNormalizedBoneNode('leftHand');
     const rightHand = vrm.humanoid?.getNormalizedBoneNode('rightHand');
     if (!leftHand || !rightHand) return undefined;
+    const rightThumbDistal = vrm.humanoid?.getNormalizedBoneNode('rightThumbDistal') ?? undefined;
+    const rightIndexDistal = vrm.humanoid?.getNormalizedBoneNode('rightIndexDistal') ?? undefined;
+    const rightMiddleDistal = vrm.humanoid?.getNormalizedBoneNode('rightMiddleDistal') ?? undefined;
 
     const loadScene = async (id: MioPropId): Promise<THREE.Object3D> => {
       const buffer = await fetchPropBuffer(MIO_PROP_URLS[id]);
@@ -134,7 +148,18 @@ export class MioProps {
       loadScene('mio-pen'),
     ]);
 
-    return new MioProps(root, leftHand, rightHand, vrm.scene.scale.x || 1, fluteScene, diaryScene, penScene);
+    return new MioProps(
+      root,
+      leftHand,
+      rightHand,
+      rightThumbDistal,
+      rightIndexDistal,
+      rightMiddleDistal,
+      vrm.scene.scale.x || 1,
+      fluteScene,
+      diaryScene,
+      penScene,
+    );
   }
 
   reset(): void {
@@ -274,21 +299,39 @@ export class MioProps {
     this.bookPlaneNormal.copy(this.axisY);
     this.bookPlaneOrigin.copy(this.vecB).addScaledVector(this.axisY, 0.0155 * diaryScale);
 
-    // 2. 钢笔：夹于右手卷曲指腹与拇指之间，笔杆斜向角色右前方（远离下巴与胸口）
+    // 2. 钢笔：锚定在右手拇指、食指、中指指尖构成的真实三角握点中，笔杆顺虎口斜出
     this.rightHand.getWorldPosition(this.rightPos);
     this.rightHand.getWorldQuaternion(this.rightQuat);
 
-    // 右手握持点：落在卷曲指尖与拇指构成的虎口前侧，避免笔杆穿透掌背
-    this.gripOffset.set(-0.050 * s, -0.018 * s, 0.014 * s).applyQuaternion(this.rightQuat);
-    this.rightPos.add(this.gripOffset);
-    this.vecC.set(0, 0, 0.014 * s).applyQuaternion(this.rootWorldQuat);
-    this.rightPos.add(this.vecC);
+    if (this.rightThumbDistal && this.rightIndexDistal && this.rightMiddleDistal) {
+      this.rightPos.set(0, 0, 0);
+      const addTip = (bone: THREE.Object3D, factor: number) => {
+        bone.getWorldPosition(this.fingerPos);
+        bone.getWorldQuaternion(this.fingerQuat);
+        this.gripOffset.set(-0.010 * s, 0, 0).applyQuaternion(this.fingerQuat);
+        this.fingerPos.add(this.gripOffset);
+        this.rightPos.addScaledVector(this.fingerPos, factor);
+      };
+      addTip(this.rightThumbDistal, 0.45);
+      addTip(this.rightIndexDistal, 0.35);
+      addTip(this.rightMiddleDistal, 0.20);
+      this.gripOffset.set(0.002 * s, -0.002 * s, 0.001 * s).applyQuaternion(this.rightQuat);
+      this.rightPos.add(this.gripOffset);
 
-    // 笔杆方向（+Y 从笔尖指向笔尾）：向上并自然斜向角色右前方（-X, +Z），
-    // 顺着虎口斜出，远离下巴并叠加手腕本身的小幅摆动。
-    this.vecA.set(-0.52, 1.0, 0.44).normalize().applyQuaternion(this.rootWorldQuat);
-    this.vecB.set(0, 1, 0).applyQuaternion(this.rightQuat);
-    this.penAxisWorld.copy(this.vecA).lerp(this.vecB, 0.16).normalize();
+      // 笔杆方向（+Y 从笔尖指向笔尾）沿手部局部虎口斜出（+X 朝腕、+Y 朝手背、+Z 朝虎口），
+      // 既自然卡在拇指与食指虎口间，又随手腕书写摆动并避开食指背与下巴。
+      this.penAxisWorld.set(0.38, 0.82, 0.42).normalize().applyQuaternion(this.rightQuat).normalize();
+    } else {
+      // 无手指骨骼模型的兜底握持点
+      this.gripOffset.set(-0.050 * s, -0.018 * s, 0.014 * s).applyQuaternion(this.rightQuat);
+      this.rightPos.add(this.gripOffset);
+      this.vecC.set(0, 0, 0.014 * s).applyQuaternion(this.rootWorldQuat);
+      this.rightPos.add(this.vecC);
+
+      this.vecA.set(-0.52, 1.0, 0.44).normalize().applyQuaternion(this.rootWorldQuat);
+      this.vecB.set(0, 1, 0).applyQuaternion(this.rightQuat);
+      this.penAxisWorld.copy(this.vecA).lerp(this.vecB, 0.16).normalize();
+    }
 
     this.axisY.copy(this.penAxisWorld);
     this.vecA.copy(WORLD_FORWARD).applyQuaternion(this.rootWorldQuat);
