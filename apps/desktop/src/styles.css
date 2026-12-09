@@ -554,6 +554,8 @@ fieldset {
 }
 
 .settings-card > .setting-row + .setting-row,
+.settings-card > .setting-row + .imported-pets-block,
+.settings-card > .imported-pets-block + .setting-row,
 .settings-card > .activity-status + .setting-row,
 .settings-card > .card-intro + .setting-row,
 .settings-card > .activity-range-block + .setting-row,
@@ -680,6 +682,103 @@ fieldset {
   display: flex;
   flex-wrap: wrap;
   gap: 0.36rem;
+}
+
+/* Imported pet models management list */
+.imported-pets-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.72rem 1rem 0.85rem;
+  background: var(--ui-subtle-bg);
+}
+
+.imported-pets-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.imported-pets-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ui-fg-secondary);
+}
+
+.imported-pets-hint {
+  font-size: 0.72rem;
+  color: var(--ui-fg-muted);
+}
+
+.imported-pets-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+  background: var(--ui-card-bg);
+  overflow: hidden;
+}
+
+.imported-pet-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.52rem 0.75rem;
+}
+
+.imported-pet-item + .imported-pet-item {
+  border-top: 1px solid var(--ui-divider);
+}
+
+.imported-pet-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.imported-pet-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.imported-pet-name {
+  font-size: 0.84rem;
+  font-weight: 560;
+  color: var(--ui-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.imported-pet-id {
+  font-size: 0.72rem;
+  color: var(--ui-fg-muted);
+  font-family: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.imported-pet-active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: 0.7rem;
+  padding: 0.08rem 0.45rem;
+}
+
+.imported-pet-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
 }
 
 /* Activity range preview & custom bounds */

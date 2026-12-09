@@ -678,3 +678,119 @@ it('设置页支持切换 Subagent 提示开关并提交更新', async () => {
     vi.restoreAllMocks();
   }
 });
+
+it('设置页仅对已导入模型显示删除入口，支持二次确认删除并在删除当前模型时回退默认宠物', async () => {
+  const { document } = parseHTML('<html><body><main></main></body></html>');
+  const root = document.querySelector('main')!;
+  const make = document.createElement.bind(document);
+  vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
+    const node = make(tag, options);
+    if (tag === 'dialog') {
+      Object.assign(node, {
+        showModal: () => node.setAttribute('open', ''),
+        close: () => node.removeAttribute('open'),
+      });
+    }
+    return node;
+  });
+
+  let state: Settings = {
+    revision: 1,
+    fps: 30,
+    sound: false,
+    autostart: false,
+    petId: 'custom-alpha',
+    mutedSources: [],
+    placement: { x: 100, y: 120, scale: 1, monitorId: null },
+  };
+  let choices = [
+    { id: 'chatgpt-dragon-3d', name: 'ChatGPT娘', builtin: true },
+    { id: 'mio-3d', name: 'Mio', builtin: true },
+    { id: 'custom-alpha', name: '阿尔法', builtin: false },
+    { id: 'custom-beta', name: '贝塔', builtin: false },
+  ];
+
+  vi.spyOn(api, 'settings').mockImplementation(async () => state);
+  vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
+  vi.spyOn(api, 'pets').mockImplementation(async () => [...choices]);
+  vi.spyOn(api, 'integrations').mockResolvedValue([]);
+  vi.spyOn(api, 'deepseekActivityStatus').mockResolvedValue({
+    configured: false,
+    enabled: true,
+    running: false,
+    model: 'deepseek-chat',
+  });
+  vi.spyOn(api, 'deepseekActivityStatusEvents').mockResolvedValue(() => {});
+  const deletePet = vi.spyOn(api, 'deletePet').mockImplementation(async (id) => {
+    const target = choices.find((c) => c.id === id)!;
+    choices = choices.filter((c) => c.id !== id);
+    if (state.petId === id) {
+      state = { ...state, revision: state.revision + 1, petId: 'chatgpt-dragon-3d' };
+      return { id: target.id, name: target.name, settings: state };
+    }
+    return { id: target.id, name: target.name };
+  });
+
+  const stop = await mountSettings(root);
+  try {
+    const form = root.querySelector<HTMLFieldSetElement>('fieldset')!;
+    const petSelect = root.querySelector<HTMLSelectElement>('select[name="petId"]')!;
+    const importedBlock = root.querySelector<HTMLElement>('[data-role="imported-pets"]')!;
+
+    await vi.waitFor(() => expect(importedBlock.hidden).toBe(false));
+
+    // 仅已导入模型出现在删除列表中，内置模型不可删除
+    expect(importedBlock.textContent).toContain('已导入模型（2）');
+    expect(importedBlock.querySelector('[data-delete-pet="chatgpt-dragon-3d"]')).toBeNull();
+    expect(importedBlock.querySelector('[data-delete-pet="mio-3d"]')).toBeNull();
+    const alphaItem = importedBlock.querySelector<HTMLElement>('[data-pet-id="custom-alpha"]')!;
+    const betaItem = importedBlock.querySelector<HTMLElement>('[data-pet-id="custom-beta"]')!;
+    expect(alphaItem.textContent).toContain('当前使用');
+    expect(betaItem.textContent).not.toContain('当前使用');
+
+    // 点击删除后取消，不触发后端删除
+    importedBlock.querySelector<HTMLButtonElement>('[data-delete-pet="custom-beta"]')!.click();
+    const dialogCancel = () =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>('dialog button')).find(
+        (b) => b.textContent === '取消',
+      )!;
+    const dialogConfirm = () =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>('dialog button')).find(
+        (b) => b.textContent === '确认删除',
+      )!;
+    await vi.waitFor(() => expect(root.querySelector('dialog')).toBeTruthy());
+    dialogCancel().click();
+    await vi.waitFor(() => expect(form.disabled).toBe(false));
+    expect(deletePet).not.toHaveBeenCalled();
+
+    // 确认删除未选中的贝塔：仅删除该模型，当前宠物保持阿尔法
+    importedBlock.querySelector<HTMLButtonElement>('[data-delete-pet="custom-beta"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector('dialog')).toBeTruthy());
+    dialogConfirm().click();
+    await vi.waitFor(() => expect(deletePet).toHaveBeenCalledWith('custom-beta'));
+    await vi.waitFor(() => expect(form.disabled).toBe(false));
+    expect(Array.from(petSelect.options).map((o) => o.value)).toEqual([
+      'chatgpt-dragon-3d',
+      'mio-3d',
+      'custom-alpha',
+    ]);
+    expect(petSelect.value).toBe('custom-alpha');
+    expect(importedBlock.textContent).toContain('已导入模型（1）');
+    expect(root.querySelector('[role="status"]')?.textContent).toBe('已删除模型「贝塔」');
+
+    // 确认删除当前正在使用的阿尔法：切回默认宠物，且清空后自动隐藏已导入区块
+    importedBlock.querySelector<HTMLButtonElement>('[data-delete-pet="custom-alpha"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector('dialog')).toBeTruthy());
+    expect(root.querySelector('dialog')?.textContent).toContain('并切换回默认宠物');
+    dialogConfirm().click();
+    await vi.waitFor(() => expect(deletePet).toHaveBeenCalledWith('custom-alpha'));
+    await vi.waitFor(() => expect(form.disabled).toBe(false));
+    expect(petSelect.value).toBe('chatgpt-dragon-3d');
+    expect(Array.from(petSelect.options).map((o) => o.value)).toEqual(['chatgpt-dragon-3d', 'mio-3d']);
+    expect(importedBlock.hidden).toBe(true);
+    expect(root.querySelector('[role="status"]')?.textContent).toBe('已删除模型「阿尔法」，已切换回默认宠物');
+  } finally {
+    stop();
+    vi.restoreAllMocks();
+  }
+});

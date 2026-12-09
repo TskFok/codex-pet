@@ -37,6 +37,7 @@ fn main() {
         "choose_pet_directory",
         "clear_history",
         "copy_session_id",
+        "delete_pet_package",
         "get_deepseek_activity_status",
         "get_edge_state",
         "get_pet_asset",

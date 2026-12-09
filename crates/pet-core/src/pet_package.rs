@@ -165,6 +165,7 @@ pub enum PetError {
     InvalidManifest(&'static str),
     Io(io::Error),
     Json(serde_json::Error),
+    NotFound(String),
     PublishedWithoutSync { path: PathBuf, error: StorageError },
     Storage(StorageError),
     UnsafePath(PathBuf),
@@ -179,6 +180,7 @@ impl fmt::Display for PetError {
             Self::InvalidManifest(message) => write!(f, "宠物清单无效：{message}"),
             Self::Io(error) => write!(f, "宠物包文件操作失败：{error}"),
             Self::Json(error) => write!(f, "宠物清单 JSON 无效：{error}"),
+            Self::NotFound(id) => write!(f, "未找到已导入的宠物模型：{id}"),
             Self::PublishedWithoutSync { path, error } => {
                 write!(
                     f,
@@ -246,6 +248,70 @@ pub fn import_pet_to_library_with_reserved(
     builtin_ids: &[&str],
 ) -> Result<PetManifest, PetError> {
     import_into(source, library, Some(builtin_ids))
+}
+
+fn resolve_deletable_pet(
+    library: &Path,
+    id: &str,
+    builtin_ids: &[&str],
+) -> Result<(PathBuf, PathBuf, PetManifest), PetError> {
+    if !valid_pet_id(id) {
+        return Err(PetError::InvalidManifest("无效的宠物标识"));
+    }
+    if builtin_ids
+        .iter()
+        .any(|builtin| id.eq_ignore_ascii_case(builtin))
+    {
+        return Err(PetError::InvalidManifest("内置桌宠不能删除"));
+    }
+    match fs::symlink_metadata(library) {
+        Ok(meta) if meta.is_dir() && !is_link(&meta) => {}
+        Ok(_) => return Err(PetError::UnsafePath(library.to_path_buf())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(PetError::NotFound(id.to_owned()));
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let canonical_library = library.canonicalize()?;
+    let destination = canonical_library.join(id);
+    if destination.parent() != Some(canonical_library.as_path()) {
+        return Err(PetError::UnsafePath(destination));
+    }
+    match fs::symlink_metadata(&destination) {
+        Ok(meta) if meta.is_dir() && !is_link(&meta) => {}
+        Ok(_) => return Err(PetError::UnsafePath(destination)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(PetError::NotFound(id.to_owned()));
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let manifest = describe_pet(&destination)?;
+    if manifest.id != id {
+        return Err(PetError::InvalidManifest("宠物包目录和注册标识不匹配"));
+    }
+    Ok((canonical_library, destination, manifest))
+}
+
+/// 校验并返回指定已导入宠物包的清单，拒绝内置宠物、非法标识与非目录链接。
+pub fn inspect_deletable_pet(
+    library: &Path,
+    id: &str,
+    builtin_ids: &[&str],
+) -> Result<PetManifest, PetError> {
+    resolve_deletable_pet(library, id, builtin_ids).map(|(_, _, manifest)| manifest)
+}
+
+/// 从私有图库中安全删除已导入的宠物包目录，并同步父目录元数据。
+pub fn delete_pet_from_library(
+    library: &Path,
+    id: &str,
+    builtin_ids: &[&str],
+) -> Result<PetManifest, PetError> {
+    let (canonical_library, destination, manifest) =
+        resolve_deletable_pet(library, id, builtin_ids)?;
+    fs::remove_dir_all(&destination)?;
+    sync_directory(&canonical_library)?;
+    Ok(manifest)
 }
 
 fn default_expression_map() -> BTreeMap<String, String> {

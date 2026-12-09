@@ -304,6 +304,12 @@ export type SettingsPatch = Partial<
 export interface PetChoice {
   id: string;
   name: string;
+  builtin?: boolean;
+}
+export interface DeletePetResult {
+  id: string;
+  name: string;
+  settings?: Settings;
 }
 export interface PoseCorrectiveTrigger {
   vrm_humanoid_bone: string;
