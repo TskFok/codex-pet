@@ -761,9 +761,8 @@ fn antigravity_multi_turn_with_repeated_execution_zero_exits_running_on_quota_li
     stop2["conversationId"] = json!(sid);
     stop2["executionNum"] = json!(0);
     stop2["terminationReason"] = json!("ERROR");
-    stop2["error"] = json!(
-        "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Secret token sk-12345."
-    );
+    stop2["error"] =
+        json!("RESOURCE_EXHAUSTED (code 429): Individual quota reached. Secret token sk-12345.");
     stop2["artifactDirectoryPath"] = json!(artifact_dir.to_str().unwrap());
     stop2["transcriptPath"] = json!(transcript.to_str().unwrap());
     let end2 = normalize_antigravity(HookEvent::Stop, &stop2, &identity(), 400)
@@ -803,6 +802,10 @@ fn antigravity_quota_termination_reasons_map_to_failed_with_safe_summary() {
             },
             "{reason}"
         );
-        assert_eq!(events[0].summary.as_deref(), Some("额度已达上限"), "{reason}");
+        assert_eq!(
+            events[0].summary.as_deref(),
+            Some("额度已达上限"),
+            "{reason}"
+        );
     }
 }
