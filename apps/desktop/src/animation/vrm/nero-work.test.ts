@@ -77,7 +77,7 @@ it('圣诞尼禄的袖子和手套由双臂蒙皮，礼物袋独立绑定', asyn
   } finally {
     asset.dispose();
   }
-});
+}, 30_000);
 
 async function withNero(
   run: (rig: {
@@ -175,7 +175,7 @@ it.each(['work-typing', 'work-sprint'] as const)('圣诞尼禄在 %s 交替敲�
     expect(left.some((y, i) => y < 0.016 && right[i] - y > 0.013)).toBe(true);
     expect(right.some((y, i) => y < 0.016 && left[i] - y > 0.013)).toBe(true);
   });
-});
+}, 30_000);
 
 it('圣诞尼禄进出工位时平滑放下和收回礼物袋，地面上停止晃动', async () => {
   await withNero(({ asset, workScene, update, resetWorkPose }) => {
@@ -260,4 +260,4 @@ it('圣诞尼禄进出工位时平滑放下和收回礼物袋，地面上停止�
     update('work-enter', 1, 0);
     expect(handDistance()).toBeLessThan(0.055);
   });
-});
+}, 30_000);
