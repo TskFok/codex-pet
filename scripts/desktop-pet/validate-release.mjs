@@ -32,7 +32,7 @@ const IMMUTABLE_SOURCE_HASHES = {
   'mio-3d/package/pet.json':
     'd863dbe3cf57792913b173dc4f8d5d645d1bf2757ba16ec5f4a81661ec978c6c',
   'mio-3d/package/model.vrm':
-    '57c8a70285ba75fd5e4101046bdc45dfab8bfb8e413116aa62f86696deafef38',
+    'd17171ba4160452e2bd58205226c8ab01a1a99c12958f17890378431b1663911',
 };
 
 const REQUIRED_WINDOWS_INSTALL_CHECKS = [
