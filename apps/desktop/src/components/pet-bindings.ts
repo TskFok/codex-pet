@@ -29,6 +29,7 @@ import {
   INTERACTION_ACTION_LABELS,
   PetInteractionController,
   classifyHitZone,
+  idleActionSoundCue,
   type InteractionBubble,
   type InteractionBubbleAction,
   type InteractionOutcome,
@@ -110,6 +111,8 @@ function notificationSoundPriority(record: NotificationRecord): number {
 
 export function ambientCueForActivity(event: PetActivityEvent): PetSoundCue | undefined {
   if (event.phase === 'end') return undefined;
+  const actionCue = event.idleAction && idleActionSoundCue(event.idleAction);
+  if (actionCue) return actionCue;
   if (event.state === 'jumping') return 'ambient_hop';
   if (event.state === 'waving') return 'ambient_wave';
   if (event.thought || event.effect) return 'ambient_murmur';
@@ -762,8 +765,9 @@ export function bindReminder(
     if (event.id.startsWith('menu-action:') && event.idleAction) {
       if (!playInteractiveIdleAction(event.idleAction, now, event.idleActionDurationMs)) return;
       if (event.thought) pushActivityBubble(event, now);
-      if (settings?.ambientSound ?? true) {
-        void Promise.resolve(api.playPetSound('ambient_murmur')).catch(console.error);
+      const actionCue = idleActionSoundCue(event.idleAction);
+      if ((settings?.ambientSound ?? true) || (actionCue && (settings?.interactionSound ?? true))) {
+        void Promise.resolve(api.playPetSound(actionCue ?? 'ambient_murmur')).catch(console.error);
       }
       return;
     }
@@ -1799,23 +1803,25 @@ export function bindReminder(
       ) {
         return;
       }
+      const actionCue = idleActionSoundCue(actionId);
       const murmur = idleMurmurs.trySpeak(actionId, selectedPet, timestamp, {
         autonomyActive: isAutonomyActive(),
         hasVisibleEphemeral: ephemeralBubbles.length > 0,
       });
-      if (!murmur) return;
-      pushActivityBubble(
-        {
-          id: 'idle-murmur',
-          phase: 'update',
-          thought: murmur.text,
-          thoughtDurationMs: murmur.durationMs,
-        },
-        timestamp,
-        { fromExternal: false },
-      );
-      if (settings?.ambientSound ?? true) {
-        void Promise.resolve(api.playPetSound('ambient_murmur')).catch(console.error);
+      if (murmur) {
+        pushActivityBubble(
+          {
+            id: 'idle-murmur',
+            phase: 'update',
+            thought: murmur.text,
+            thoughtDurationMs: murmur.durationMs,
+          },
+          timestamp,
+          { fromExternal: false },
+        );
+      }
+      if ((actionCue || murmur) && (settings?.ambientSound ?? true)) {
+        void Promise.resolve(api.playPetSound(actionCue ?? 'ambient_murmur')).catch(console.error);
       }
     },
     idleActionEnded(timestamp: number) {

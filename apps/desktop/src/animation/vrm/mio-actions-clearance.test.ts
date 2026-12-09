@@ -54,6 +54,8 @@ beforeAll(async () => {
       && mesh.morphTargetDictionary?.['Mio.fluteGrip'] !== undefined,
   )!;
   expect(handMesh).toBeDefined();
+  expect(asset.mioProps).toBeDefined();
+  expect(asset.mioProps!.flute.getObjectByName('FluteTassel')).toBeDefined();
   surface = new SkinIntersections(asset, regions, pairs, regionOf);
 }, 30_000);
 
@@ -86,7 +88,13 @@ function measure(action: typeof actions[number] | undefined) {
 
   const crossingFrames = new Uint32Array(pairs.length);
   const firstCrossing = Array<string>(pairs.length).fill('');
-  const gestures = new Map<number, { left: ReturnType<typeof handPose>; right: ReturnType<typeof handPose> }>();
+  const gestures = new Map<number, {
+    left: ReturnType<typeof handPose>;
+    right: ReturnType<typeof handPose>;
+    fluteBlowhole?: THREE.Vector3;
+    tasselRotZ?: number;
+    nibInDiary?: THREE.Vector3;
+  }>();
   const sample = (at: string) => surface.sample().forEach((value, i) => {
     if (value) {
       if (crossingFrames[i] === 0) firstCrossing[i] = `${at} @ ${value}`;
@@ -96,6 +104,10 @@ function measure(action: typeof actions[number] | undefined) {
   try {
     // 先让 idle 及弹簧稳定，再走实际的 idle → 专属动作 → idle 淡化。
     for (let frame = 0; frame < Math.round(1.5 * fps); frame++) animator.update(dt, { clipId: 'idle' });
+    const props = asset.mioProps!;
+    expect(props.flute.visible).toBe(false);
+    expect(props.diary.visible).toBe(false);
+    expect(props.pen.visible).toBe(false);
     if (action) {
       const spec = IDLE_ACTIONS[action];
       const frames = Math.ceil(spec.durationMs / (dt * 1000));
@@ -123,12 +135,29 @@ function measure(action: typeof actions[number] | undefined) {
         });
         const phase = frame * dt < SHARED_VRMA_CLIPS[action].fadeSec ? '淡入' : '动作';
         sample(`${fps} FPS ${phase} u=${progress.toFixed(3)}`);
+        if (action !== 'mio-flute-serenade' && action !== 'mio-diary-jot') {
+          expect(props.flute.visible).toBe(false);
+          expect(props.diary.visible).toBe(false);
+          expect(props.pen.visible).toBe(false);
+        }
         const gestureTime = gestureFrames.get(frame);
         if (gestureTime !== undefined) {
-          gestures.set(gestureTime, { left: handPose('left'), right: handPose('right') });
+          asset.root.updateMatrixWorld(true);
           const flute = action === 'mio-flute-serenade';
           expect(gripWeight(flute ? 'Mio.fluteGrip' : 'Mio.diaryGrip')).toBeGreaterThan(0.8);
           expect(gripWeight(flute ? 'Mio.diaryGrip' : 'Mio.fluteGrip')).toBe(0);
+          expect(props.flute.visible).toBe(flute);
+          expect(props.diary.visible).toBe(!flute);
+          expect(props.pen.visible).toBe(!flute);
+          if (flute) {
+            const fluteBlowhole = new THREE.Vector3(0.125, 0, 0).applyMatrix4(props.flute.matrixWorld);
+            const tasselRotZ = props.flute.getObjectByName('FluteTassel')!.rotation.z;
+            gestures.set(gestureTime, { left: handPose('left'), right: handPose('right'), fluteBlowhole, tasselRotZ });
+          } else {
+            const penNib = new THREE.Vector3(0, 0, 0).applyMatrix4(props.pen.matrixWorld);
+            const nibInDiary = penNib.applyMatrix4(props.diary.matrixWorld.clone().invert());
+            gestures.set(gestureTime, { left: handPose('left'), right: handPose('right'), nibInDiary });
+          }
         }
       }
     }
@@ -140,6 +169,9 @@ function measure(action: typeof actions[number] | undefined) {
     }
     expect(gripWeight('Mio.fluteGrip')).toBe(0);
     expect(gripWeight('Mio.diaryGrip')).toBe(0);
+    expect(props.flute.visible).toBe(false);
+    expect(props.diary.visible).toBe(false);
+    expect(props.pen.visible).toBe(false);
     return { crossingFrames, firstCrossing, gestures };
   } finally {
     animator.dispose(scene);
@@ -153,7 +185,7 @@ it.each(['idle', ...actions] as const)('真实 Mio 蒙皮 %s 在 60 Hz 下保持
     crossingFrames[i] ? [[name, `${crossingFrames[i]} 帧相交，首次在 ${firstCrossing[i]}`]] : []));
   expect(overlaps).toEqual({});
   if (clipId === 'mio-flute-serenade') {
-    for (const { left, right } of gestures.values()) {
+    for (const { left, right, fluteBlowhole, tasselRotZ } of gestures.values()) {
       const wristSpan = left.wrist.x - right.wrist.x;
       expect(wristSpan).toBeGreaterThan(0.09);
       expect(wristSpan).toBeLessThan(0.15);
@@ -163,12 +195,20 @@ it.each(['idle', ...actions] as const)('真实 Mio 蒙皮 %s 在 60 Hz 下保持
       expect(left.wrist.y).toBeGreaterThan(0.57);
       expect(left.palm.z).toBeGreaterThan(0.6);
       expect(right.palm.z).toBeLessThan(-0.75);
+      expect(Math.abs(fluteBlowhole!.x)).toBeLessThan(0.045);
+      expect(fluteBlowhole!.y).toBeGreaterThan(0.57);
+      expect(fluteBlowhole!.z).toBeGreaterThan(0.18);
+      expect(tasselRotZ!).toBeLessThan(0);
     }
   }
   if (clipId === 'mio-diary-jot') {
-    for (const { left, right } of gestures.values()) {
+    for (const { left, right, nibInDiary } of gestures.values()) {
       expect(left.palm.y).toBeGreaterThan(0.85);
       expect(right.wrist.y - left.wrist.y).toBeGreaterThan(0.05);
+      // 笔尖不得穿透书页顶面（局部 y ≈ 0.0155）
+      expect(nibInDiary!.y).toBeGreaterThanOrEqual(0.015);
+      expect(Math.abs(nibInDiary!.x)).toBeLessThan(0.085);
+      expect(Math.abs(nibInDiary!.z)).toBeLessThan(0.06);
     }
     const pen = (u: number) => gestures.get(u)!.right.wrist;
     expect(pen(0.18).y).toBeGreaterThan(pen(0.30).y + 0.008);
@@ -176,5 +216,9 @@ it.each(['idle', ...actions] as const)('真实 Mio 蒙皮 %s 在 60 Hz 下保持
     expect(pen(0.455).y).toBeGreaterThan(pen(0.41).y + 0.008);
     expect(pen(0.49).x - pen(0.62).x).toBeGreaterThan(0.03);
     expect(pen(0.30).z - pen(0.49).z).toBeGreaterThan(0.003);
+    // 构思与换行抬笔时笔尖离纸明显高于书写触纸状态
+    const nib = (u: number) => gestures.get(u)!.nibInDiary!;
+    expect(nib(0.18).y).toBeGreaterThan(nib(0.30).y + 0.01);
+    expect(nib(0.455).y).toBeGreaterThan(nib(0.49).y + 0.01);
   }
 }, 30_000);

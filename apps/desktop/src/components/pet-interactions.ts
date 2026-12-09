@@ -63,6 +63,18 @@ export const INTERACTION_ACTION_LABELS: Record<InteractionBubbleAction, string> 
   pet_notifications: '通知',
 };
 
+const IDLE_ACTION_SOUND_CUES: Partial<Record<IdleActionId, PetSoundCue>> = {
+  'mio-flute-serenade': 'mio_flute',
+  'mio-diary-jot': 'mio_diary',
+  'mio-zephyr-dance': 'mio_dance',
+  'mio-ring-flourish': 'mio_ring',
+  'mio-ear-twitch': 'mio_ear',
+};
+
+export function idleActionSoundCue(actionId: IdleActionId): PetSoundCue | undefined {
+  return IDLE_ACTION_SOUND_CUES[actionId];
+}
+
 const STORAGE_KEY = 'codex-pet:interaction-stats:v1';
 const MULTI_CLICK_MS = 350;
 const MULTI_CLICK_DIST = 0.1;
@@ -391,7 +403,7 @@ export class PetInteractionController {
         return {
           idleAction,
           idleActionDurationMs: durationMs,
-          sound: 'showcase',
+          sound: idleActionSoundCue(idleAction) ?? 'showcase',
           bubble: this.makeBubble(
             `${context.petName} · ${label}`,
             this.pickLine(idleAction, IDLE_ACTION_MURMURS[idleAction]),
@@ -608,7 +620,7 @@ export class PetInteractionController {
       return {
         idleAction,
         idleActionDurationMs: IDLE_ACTIONS[idleAction].durationMs,
-        sound: 'play',
+        sound: idleActionSoundCue(idleAction) ?? 'play',
         bubble: this.makePanelBubble(context.petName, this.pickLine(idleAction, IDLE_ACTION_MURMURS[idleAction]), nowMs),
       };
     }

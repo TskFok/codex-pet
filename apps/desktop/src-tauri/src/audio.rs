@@ -1,6 +1,6 @@
 //! 桌宠程序化音效合成与原生异步播放模块。
 //!
-//! 为桌面互动、自由活动微音效及分级任务提醒提供零外部音频资源依赖的实时 WAV 合成，
+//! 为桌面互动、自由活动、专属动作及分级任务提醒提供零外部音频资源依赖的实时 WAV 合成，
 //! 支持多种音色主题（治愈萌音、复古像素、极简自然）与按宠物身份自动微调的专属声线。
 
 use crate::settings::SoundPack;
@@ -13,12 +13,13 @@ use std::{
 };
 
 pub const SAMPLE_RATE: u32 = 44_100;
-const MAX_WAV_CACHE_ENTRIES: usize = 24;
+const MAX_WAV_CACHE_ENTRIES: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SoundCategory {
     Interaction,
     Ambient,
+    Performance,
     Alert,
 }
 
@@ -40,6 +41,11 @@ pub enum PetSoundCue {
     AmbientHop,
     AmbientWave,
     AmbientMurmur,
+    MioFlute,
+    MioDiary,
+    MioDance,
+    MioRing,
+    MioEar,
     AlertApproval,
     AlertAnswer,
     AlertComplete,
@@ -64,6 +70,11 @@ impl PetSoundCue {
         Self::AmbientHop,
         Self::AmbientWave,
         Self::AmbientMurmur,
+        Self::MioFlute,
+        Self::MioDiary,
+        Self::MioDance,
+        Self::MioRing,
+        Self::MioEar,
         Self::AlertApproval,
         Self::AlertAnswer,
         Self::AlertComplete,
@@ -86,6 +97,9 @@ impl PetSoundCue {
             | Self::Showcase
             | Self::DragDrop => SoundCategory::Interaction,
             Self::AmbientHop | Self::AmbientWave | Self::AmbientMurmur => SoundCategory::Ambient,
+            Self::MioFlute | Self::MioDiary | Self::MioDance | Self::MioRing | Self::MioEar => {
+                SoundCategory::Performance
+            }
             Self::AlertApproval
             | Self::AlertAnswer
             | Self::AlertComplete
@@ -108,6 +122,9 @@ impl PetSoundCue {
             | Self::DragDrop => Duration::from_millis(65),
             Self::AmbientHop | Self::AmbientWave | Self::AmbientMurmur => {
                 Duration::from_millis(3_500)
+            }
+            Self::MioFlute | Self::MioDiary | Self::MioDance | Self::MioRing | Self::MioEar => {
+                Duration::from_millis(180)
             }
             Self::AlertApproval
             | Self::AlertAnswer
@@ -142,6 +159,11 @@ pub fn voice_profile_for_pet(pet_id: &str) -> VoiceProfile {
             tempo_mul: 0.93,
             brightness: 1.08,
         },
+        "mio-3d" => VoiceProfile {
+            pitch_mul: 1.0,
+            tempo_mul: 1.0,
+            brightness: 1.04,
+        },
         other => {
             let mut hash: u32 = 2_166_136_261;
             for byte in other.bytes() {
@@ -165,6 +187,8 @@ enum Role {
     Bell,
     Sparkle,
     SoftThud,
+    Flute,
+    Brush,
 }
 
 #[derive(Clone, Copy)]
@@ -268,6 +292,38 @@ impl NoteSpec {
             decay_rate: 14.0,
             gain,
             role: Role::SoftThud,
+        }
+    }
+
+    const fn flute(start: f32, dur: f32, freq: f32, gain: f32) -> Self {
+        Self {
+            start_sec: start,
+            duration_sec: dur,
+            freq_start_hz: freq,
+            freq_end_hz: freq,
+            pitch_curve: 1.0,
+            vibrato_hz: 5.2,
+            vibrato_depth: 0.0045,
+            attack_sec: 0.064,
+            decay_rate: 1.15,
+            gain,
+            role: Role::Flute,
+        }
+    }
+
+    const fn brush(start: f32, dur: f32, gain: f32) -> Self {
+        Self {
+            start_sec: start,
+            duration_sec: dur,
+            freq_start_hz: 0.0,
+            freq_end_hz: 0.0,
+            pitch_curve: 1.0,
+            vibrato_hz: 0.0,
+            vibrato_depth: 0.0,
+            attack_sec: 0.036,
+            decay_rate: 2.8,
+            gain,
+            role: Role::Brush,
         }
     }
 }
@@ -409,6 +465,81 @@ fn cue_score(cue: PetSoundCue) -> &'static [NoteSpec] {
             }
         }
         PetSoundCue::AmbientMurmur => const { &[NoteSpec::chirp(0.00, 0.09, D5, FS5, 0.24)] },
+        PetSoundCue::MioFlute => {
+            const {
+                &[
+                    // 举笛后进入原创 D 大调五声乐句，交叠起音和气息尾音形成连奏。
+                    NoteSpec::flute(0.50, 0.55, D5, 0.40),
+                    NoteSpec::flute(0.97, 0.43, E5, 0.42),
+                    NoteSpec::flute(1.32, 0.64, A5, 0.45),
+                    NoteSpec::flute(1.88, 0.40, B5, 0.38),
+                    NoteSpec::flute(2.20, 0.49, FS5, 0.41),
+                    NoteSpec::flute(2.61, 0.55, E5, 0.38),
+                    NoteSpec::flute(3.08, 0.86, D5, 0.34),
+                    NoteSpec::sparkle(3.33, 0.29, A5, D6, 0.13),
+                    NoteSpec::bell(3.56, 0.36, E6, 0.11),
+                ]
+            }
+        }
+        PetSoundCue::MioDiary => {
+            const {
+                &[
+                    // 翻开纸页、写第一行、抬笔、写第二行，最后轻合本子。
+                    NoteSpec::brush(0.50, 0.23, 0.24),
+                    NoteSpec::brush(0.65, 0.14, 0.15),
+                    NoteSpec::brush(1.18, 0.22, 0.40),
+                    NoteSpec::brush(1.35, 0.20, 0.33),
+                    NoteSpec::brush(1.52, 0.18, 0.38),
+                    NoteSpec::brush(1.66, 0.16, 0.28),
+                    NoteSpec::brush(2.08, 0.23, 0.41),
+                    NoteSpec::brush(2.25, 0.18, 0.35),
+                    NoteSpec::brush(2.41, 0.20, 0.38),
+                    NoteSpec::brush(2.57, 0.16, 0.26),
+                    NoteSpec::thud(3.19, 0.17, 169.0, 104.0, 0.27),
+                    NoteSpec::sparkle(3.25, 0.35, D6, E6, 0.15),
+                ]
+            }
+        }
+        PetSoundCue::MioDance => {
+            const {
+                &[
+                    NoteSpec::thud(0.28, 0.12, 190.0, 108.0, 0.29),
+                    NoteSpec::bell(0.34, 0.22, D5, 0.33),
+                    NoteSpec::thud(0.96, 0.11, 178.0, 106.0, 0.24),
+                    NoteSpec::chirp(1.02, 0.19, FS5, A5, 0.31),
+                    NoteSpec::thud(1.64, 0.12, 202.0, 114.0, 0.27),
+                    NoteSpec::bell(1.70, 0.27, B5, 0.34),
+                    NoteSpec::thud(2.32, 0.14, 183.0, 105.0, 0.31),
+                    NoteSpec::sparkle(2.38, 0.43, A5, D6, 0.30),
+                ]
+            }
+        }
+        PetSoundCue::MioRing => {
+            const {
+                &[
+                    NoteSpec::brush(0.37, 0.31, 0.30),
+                    NoteSpec::chirp(0.46, 0.23, A4, G4, 0.11),
+                    NoteSpec::bell(0.74, 0.31, A5, 0.36),
+                    NoteSpec::sparkle(0.78, 0.29, E6, FS6, 0.15),
+                    NoteSpec::bell(1.28, 0.33, D6, 0.36),
+                    NoteSpec::sparkle(1.32, 0.28, B5, A5, 0.17),
+                    NoteSpec::thud(1.92, 0.15, 204.0, 123.0, 0.26),
+                    NoteSpec::bell(1.98, 0.30, D5, 0.22),
+                ]
+            }
+        }
+        PetSoundCue::MioEar => {
+            const {
+                &[
+                    NoteSpec::chirp(0.24, 0.16, E5, G5, 0.31),
+                    NoteSpec::chirp(0.45, 0.18, A5, B5, 0.33),
+                    NoteSpec::brush(0.73, 0.13, 0.24),
+                    NoteSpec::brush(0.86, 0.14, 0.16),
+                    NoteSpec::bell(1.22, 0.47, D5, 0.22),
+                    NoteSpec::sparkle(1.28, 0.32, A5, A5, 0.10),
+                ]
+            }
+        }
         PetSoundCue::AlertApproval => {
             const {
                 &[
@@ -498,6 +629,55 @@ fn soft_limit(sample: f32) -> f32 {
     x / (1.0 + x.abs() * 0.38)
 }
 
+struct TextureNoise {
+    seed: u32,
+    upper_mix: f32,
+    lower_mix: f32,
+    upper: f32,
+    smooth: f32,
+    lower: f32,
+}
+
+impl TextureNoise {
+    fn for_note(role: Role, pack: SoundPack, start_idx: usize) -> Option<Self> {
+        let (low_hz, high_hz) = match (role, pack) {
+            (Role::Flute, SoundPack::Healing) => (1_100.0, 4_600.0),
+            (Role::Flute, SoundPack::Minimal) => (800.0, 2_900.0),
+            (Role::Brush, SoundPack::Healing) => (680.0, 3_500.0),
+            (Role::Brush, SoundPack::Retro) => (1_000.0, 3_200.0),
+            (Role::Brush, SoundPack::Minimal) => (750.0, 2_600.0),
+            _ => return None,
+        };
+        let mix = |hz: f32| 1.0 - (-TAU * hz / SAMPLE_RATE as f32).exp();
+        Some(Self {
+            seed: start_idx as u32 + 1,
+            upper_mix: mix(high_hz),
+            lower_mix: mix(low_hz),
+            upper: 0.0,
+            smooth: 0.0,
+            lower: 0.0,
+        })
+    }
+
+    fn sample(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        let white = self.seed as f32 / 2_147_483_648.0 - 1.0;
+        // 两级低通压掉尖锐高频，再扣除慢变化分量，保留气息与纸纤维的带通纹理。
+        self.upper += self.upper_mix * (white - self.upper);
+        self.smooth += self.upper_mix * (self.upper - self.smooth);
+        self.lower += self.lower_mix * (self.smooth - self.lower);
+        self.smooth - self.lower
+    }
+}
+
+fn brush_wave(texture: f32, local_t: f32) -> f32 {
+    // 两个不同速率的轻微起伏模拟笔尖压力变化。
+    let pressure = 0.83 + 0.12 * (TAU * 17.0 * local_t).sin() + 0.05 * (TAU * 28.0 * local_t).sin();
+    texture * pressure
+}
+
 fn sample_waveform(
     pack: SoundPack,
     role: Role,
@@ -505,6 +685,7 @@ fn sample_waveform(
     dt: f32,
     local_t: f32,
     brightness: f32,
+    texture: f32,
 ) -> f32 {
     let omega = phase * TAU;
     match pack {
@@ -525,12 +706,23 @@ fn sample_waveform(
                     + 0.12 * brightness * (4.0 * omega).sin() * shimmer
             }
             Role::SoftThud => omega.sin() + 0.22 * (1.5 * omega).sin() * (-12.0 * local_t).exp(),
+            Role::Flute => {
+                let breath = 0.025 + 0.17 * (-17.0 * local_t).exp();
+                omega.sin()
+                    + brightness * (0.14 * (2.0 * omega).sin() + 0.027 * (3.0 * omega).sin())
+                    + breath * texture
+            }
+            Role::Brush => brush_wave(texture, local_t),
         },
         SoundPack::Retro => match role {
             Role::Chirp => pulse_blep(phase, dt, 0.25),
             Role::Bell => pulse_blep(phase, dt, 0.50) * 0.82 + triangle_8bit(phase) * 0.28,
             Role::Sparkle => pulse_blep(phase, dt, 0.125) * 0.9,
             Role::SoftThud => triangle_8bit(phase),
+            Role::Flute => {
+                0.80 * triangle_8bit((phase + 0.25).fract()) + 0.18 * pulse_blep(phase, dt, 0.50)
+            }
+            Role::Brush => brush_wave(texture, local_t),
         },
         SoundPack::Minimal => match role {
             Role::Chirp | Role::SoftThud => {
@@ -545,6 +737,13 @@ fn sample_waveform(
                     + 0.18 * brightness * (2.0 * omega).sin() * chime
                     + 0.08 * brightness * (3.01 * omega).sin() * chime
             }
+            Role::Flute => {
+                let breath = 0.035 + 0.09 * (-12.0 * local_t).exp();
+                omega.sin()
+                    + brightness * (0.065 * (2.0 * omega).sin() + 0.040 * (3.0 * omega).sin())
+                    + breath * texture
+            }
+            Role::Brush => brush_wave(texture, local_t),
         },
     }
 }
@@ -589,13 +788,17 @@ pub fn synthesize_wav(cue: PetSoundCue, pack: SoundPack, volume: f64, pet_id: &s
             }
             let end_idx = (start_idx + len_samples).min(total_samples);
             let actual_len = end_idx - start_idx;
-            let attack_sec = match pack {
-                SoundPack::Retro => 0.003,
-                SoundPack::Minimal => 0.0035,
-                SoundPack::Healing => note.attack_sec,
+            let attack_sec = match (note.role, pack) {
+                (Role::Flute | Role::Brush, _) | (_, SoundPack::Healing) => note.attack_sec,
+                (_, SoundPack::Retro) => 0.003,
+                (_, SoundPack::Minimal) => 0.0035,
             }
             .min(dur_sec * 0.35);
-            let release_sec = (dur_sec * 0.26).clamp(0.008, 0.028);
+            let release_sec = match note.role {
+                Role::Flute => (dur_sec * 0.28).clamp(0.08, 0.17),
+                Role::Brush => (dur_sec * 0.30).clamp(0.025, 0.065),
+                _ => (dur_sec * 0.26).clamp(0.008, 0.028),
+            };
             let decay_mul = match pack {
                 SoundPack::Minimal => 1.38,
                 SoundPack::Retro => 0.92,
@@ -605,6 +808,7 @@ pub fn synthesize_wav(cue: PetSoundCue, pack: SoundPack, volume: f64, pet_id: &s
             let f_start = (note.freq_start_hz * profile.pitch_mul).clamp(90.0, 6_000.0);
             let f_end = (note.freq_end_hz * profile.pitch_mul).clamp(90.0, 6_000.0);
             let mut phase = 0.0_f32;
+            let mut texture = TextureNoise::for_note(note.role, pack, start_idx);
 
             for i in 0..actual_len {
                 let local_t = i as f32 * inv_sr;
@@ -618,13 +822,33 @@ pub fn synthesize_wav(cue: PetSoundCue, pack: SoundPack, volume: f64, pet_id: &s
                     SoundPack::Healing => progress.powf(note.pitch_curve),
                 };
                 let base_freq = f_start + (f_end - f_start) * pitch_t;
-                let vib = if note.vibrato_depth > 0.0 && pack != SoundPack::Minimal {
+                let vib = if matches!(note.role, Role::Flute) {
+                    let swell = (local_t / 0.22).min(1.0);
+                    let depth = if pack == SoundPack::Minimal {
+                        0.45
+                    } else {
+                        1.0
+                    };
+                    1.0 + note.vibrato_depth
+                        * depth
+                        * swell
+                        * (TAU * note.vibrato_hz * local_t).sin()
+                } else if note.vibrato_depth > 0.0 && pack != SoundPack::Minimal {
                     1.0 + note.vibrato_depth * (TAU * note.vibrato_hz * local_t).sin()
                 } else {
                     1.0
                 };
                 let dt = (base_freq * vib * inv_sr).clamp(0.000_1, 0.45);
-                let wave = sample_waveform(pack, note.role, phase, dt, local_t, profile.brightness);
+                let texture_sample = texture.as_mut().map_or(0.0, TextureNoise::sample);
+                let wave = sample_waveform(
+                    pack,
+                    note.role,
+                    phase,
+                    dt,
+                    local_t,
+                    profile.brightness,
+                    texture_sample,
+                );
                 phase = (phase + dt).fract();
 
                 let attack_env = if local_t < attack_sec && attack_sec > 0.0 {
@@ -817,7 +1041,7 @@ impl AudioRuntime {
             }
             guard.wav_for(cue, pack, volume_pct, pet_id)
         };
-        play_native_wav(app, wav)
+        play_native_wav(app, wav, cue.category())
     }
 }
 
@@ -837,11 +1061,15 @@ pub fn shutdown(app: &tauri::AppHandle) {
     }
 }
 
-fn play_native_wav(app: &tauri::AppHandle, wav: Arc<[u8]>) -> Result<(), String> {
+fn play_native_wav(
+    app: &tauri::AppHandle,
+    wav: Arc<[u8]>,
+    category: SoundCategory,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         app.run_on_main_thread(move || {
-            if let Err(err) = macos_player::play_wav_on_main_thread(&wav) {
+            if let Err(err) = macos_player::play_wav_on_main_thread(&wav, category) {
                 eprintln!("桌宠音效播放失败：{err}");
             }
         })
@@ -849,19 +1077,20 @@ fn play_native_wav(app: &tauri::AppHandle, wav: Arc<[u8]>) -> Result<(), String>
     }
     #[cfg(windows)]
     {
-        let _ = app;
+        let _ = (app, category);
         windows_player::play_wav(wav);
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (app, wav);
+        let _ = (app, wav, category);
         Ok(())
     }
 }
 
 #[cfg(target_os = "macos")]
 mod macos_player {
+    use super::SoundCategory;
     use objc2::{
         msg_send,
         rc::{Allocated, Retained},
@@ -874,9 +1103,14 @@ mod macos_player {
     thread_local! {
         static ACTIVE_SOUNDS: RefCell<VecDeque<Retained<AnyObject>>> =
             RefCell::new(VecDeque::with_capacity(MAX_ACTIVE_SOUNDS));
+        static ACTIVE_PERFORMANCE_SOUND: RefCell<Option<Retained<AnyObject>>> =
+            const { RefCell::new(None) };
     }
 
-    pub fn play_wav_on_main_thread(wav_bytes: &[u8]) -> Result<(), String> {
+    pub fn play_wav_on_main_thread(
+        wav_bytes: &[u8],
+        category: SoundCategory,
+    ) -> Result<(), String> {
         let data_cls = AnyClass::get(c"NSData").ok_or("缺少 NSData 类")?;
         let sound_cls = AnyClass::get(c"NSSound").ok_or("缺少 NSSound 类")?;
         // SAFETY: NSData 立即复制内存中的 WAV 字节；NSSound 在主线程解码合法 RIFF WAV 并异步发声，不创建窗口也不改变焦点。
@@ -890,6 +1124,15 @@ mod macos_player {
             let alloc: Allocated<AnyObject> = msg_send![sound_cls, alloc];
             let sound: Option<Retained<AnyObject>> = msg_send![alloc, initWithData: &*ns_data];
             let sound = sound.ok_or("无法解码 WAV 音频数据")?;
+
+            if category == SoundCategory::Performance {
+                stop_performance_on_main_thread();
+                let started: Bool = msg_send![&*sound, play];
+                if started.as_bool() {
+                    ACTIVE_PERFORMANCE_SOUND.with(|slot| *slot.borrow_mut() = Some(sound));
+                }
+                return Ok(());
+            }
 
             ACTIVE_SOUNDS.with(|queue| {
                 let mut queue = queue.borrow_mut();
@@ -911,7 +1154,17 @@ mod macos_player {
         Ok(())
     }
 
+    fn stop_performance_on_main_thread() {
+        if let Some(sound) = ACTIVE_PERFORMANCE_SOUND.with(|slot| slot.borrow_mut().take()) {
+            // SAFETY: 槽位仅在主线程访问，取出的 NSSound 引用有效。
+            unsafe {
+                let _: Bool = msg_send![&*sound, stop];
+            }
+        }
+    }
+
     pub fn stop_all_on_main_thread() {
+        stop_performance_on_main_thread();
         ACTIVE_SOUNDS.with(|queue| {
             let mut queue = queue.borrow_mut();
             while let Some(sound) = queue.pop_front() {
@@ -980,6 +1233,15 @@ mod windows_player {
 mod tests {
     use super::*;
 
+    const SOUND_PACKS: [SoundPack; 3] = [SoundPack::Healing, SoundPack::Retro, SoundPack::Minimal];
+    const MIO_CUES: [(PetSoundCue, &str, f32, f32); 5] = [
+        (PetSoundCue::MioFlute, "mio_flute", 3.8, 4.2),
+        (PetSoundCue::MioDiary, "mio_diary", 3.4, 3.8),
+        (PetSoundCue::MioDance, "mio_dance", 2.6, 3.2),
+        (PetSoundCue::MioRing, "mio_ring", 2.1, 2.5),
+        (PetSoundCue::MioEar, "mio_ear", 1.6, 2.0),
+    ];
+
     fn decode_pcm_samples(wav: &[u8]) -> Vec<i16> {
         assert!(wav.len() > 44, "WAV 数据应包含 44 字节头与非空采样");
         assert_eq!(&wav[0..4], b"RIFF");
@@ -988,8 +1250,13 @@ mod tests {
         assert_eq!(&wav[36..40], b"data");
         let riff_size = u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize;
         assert_eq!(riff_size + 8, wav.len());
+        assert_eq!(u16::from_le_bytes(wav[20..22].try_into().unwrap()), 1);
+        assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 1);
         let sr = u32::from_le_bytes(wav[24..28].try_into().unwrap());
-        assert_eq!(sr, SAMPLE_RATE);
+        assert_eq!(sr, 44_100);
+        assert_eq!(u32::from_le_bytes(wav[28..32].try_into().unwrap()), sr * 2);
+        assert_eq!(u16::from_le_bytes(wav[32..34].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16);
         let data_bytes = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
         assert_eq!(data_bytes + 44, wav.len());
         assert_eq!(data_bytes % 2, 0);
@@ -999,25 +1266,75 @@ mod tests {
             .collect()
     }
 
+    fn peak(samples: &[i16]) -> i32 {
+        samples
+            .iter()
+            .map(|&s| i32::from(s).abs())
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn assert_anti_pop_samples(samples: &[i16], pack: SoundPack, cue: PetSoundCue) {
+        assert!(samples.len() >= 2000, "{pack:?}/{cue:?} 采样数过短");
+        let peak = peak(samples);
+        assert!(
+            peak > 900,
+            "{pack:?}/{cue:?} 峰值过低 ({peak})，听感接近静音"
+        );
+        assert_eq!(samples[0], 0, "{pack:?}/{cue:?} 首采样未归零");
+        assert_eq!(*samples.last().unwrap(), 0, "{pack:?}/{cue:?} 尾采样未归零");
+    }
+
+    fn peak_between(samples: &[i16], start: f32, end: f32) -> i32 {
+        let sample_at = |seconds: f32| (seconds * SAMPLE_RATE as f32).round() as usize;
+        peak(&samples[sample_at(start)..sample_at(end)])
+    }
+
     #[test]
     fn all_cues_and_sound_packs_generate_valid_anti_pop_wav_waveforms() {
-        for &pack in &[SoundPack::Healing, SoundPack::Retro, SoundPack::Minimal] {
+        for pack in SOUND_PACKS {
             for &cue in PetSoundCue::ALL {
                 let wav = synthesize_wav(cue, pack, 0.75, "yueying-cape-dancer");
                 let samples = decode_pcm_samples(&wav);
-                assert!(samples.len() >= 2000, "{pack:?}/{cue:?} 采样数过短");
-                let peak = samples
-                    .iter()
-                    .map(|&s| i32::from(s).abs())
-                    .max()
-                    .unwrap_or(0);
+                assert_anti_pop_samples(&samples, pack, cue);
+            }
+        }
+    }
+
+    #[test]
+    fn mio_performances_generate_valid_wavs_at_expected_durations() {
+        for (cue, name, min_seconds, max_seconds) in MIO_CUES {
+            assert!(PetSoundCue::ALL.contains(&cue));
+            assert_eq!(serde_json::to_value(cue).unwrap(), name);
+            for pack in SOUND_PACKS {
+                let samples = decode_pcm_samples(&synthesize_wav(cue, pack, 0.75, "mio-3d"));
+                assert_anti_pop_samples(&samples, pack, cue);
+                let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
                 assert!(
-                    peak > 900,
-                    "{pack:?}/{cue:?} 峰值过低 ({peak})，听感接近静音"
+                    (min_seconds..=max_seconds).contains(&seconds),
+                    "{pack:?}/{cue:?} 时长不符 ({seconds:.3}s)"
                 );
-                // 首尾采样必须收敛到零，防止扬声器爆音
-                assert_eq!(samples[0], 0, "{pack:?}/{cue:?} 首采样未归零");
-                assert_eq!(*samples.last().unwrap(), 0, "{pack:?}/{cue:?} 尾采样未归零");
+
+                let silent = decode_pcm_samples(&synthesize_wav(cue, pack, 0.0, "mio-3d"));
+                assert_eq!(silent.len(), samples.len());
+                assert_eq!(peak(&silent), 0, "{pack:?}/{cue:?} 零音量仍有信号");
+
+                match cue {
+                    PetSoundCue::MioFlute => {
+                        assert_eq!(peak_between(&samples, 0.0, 0.50), 0);
+                        assert!(peak_between(&samples, 0.57, 0.70) > 900);
+                        assert!(peak_between(&samples, 3.70, 3.80) > 900);
+                    }
+                    PetSoundCue::MioDiary => {
+                        assert_eq!(peak_between(&samples, 0.0, 0.50), 0);
+                        assert!(peak_between(&samples, 0.50, 0.80) > 180);
+                        assert!(peak_between(&samples, 1.20, 1.80) > 900);
+                        assert_eq!(peak_between(&samples, 1.84, 2.06), 0);
+                        assert!(peak_between(&samples, 2.10, 2.70) > 900);
+                        assert!(peak_between(&samples, 3.19, 3.40) > 900);
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -1074,6 +1391,44 @@ mod tests {
             custom_a, custom_a_repeat,
             "同一导入宠物的声线应保持稳定确定性"
         );
+    }
+
+    #[test]
+    fn mio_voice_profile_is_distinct_from_other_builtin_voices() {
+        let mio = voice_profile_for_pet("mio-3d");
+        let mio_feed = synthesize_wav(PetSoundCue::Feed, SoundPack::Healing, 0.8, "mio-3d");
+        for pet_id in [
+            "yueying-cape-dancer",
+            "deepseek-big-fish",
+            "zhizhi-branch-guardian",
+        ] {
+            assert_ne!(mio, voice_profile_for_pet(pet_id));
+            assert_ne!(
+                mio_feed,
+                synthesize_wav(PetSoundCue::Feed, SoundPack::Healing, 0.8, pet_id)
+            );
+        }
+    }
+
+    #[test]
+    fn performance_cooldown_is_independent_of_ambient_and_other_categories() {
+        for (cue, _, _, _) in MIO_CUES {
+            assert_eq!(cue.category(), SoundCategory::Performance);
+            assert_eq!(cue.cooldown(), Duration::from_millis(180));
+        }
+
+        let mut inner = AudioInner::default();
+        let t0 = Instant::now();
+        let at = |millis| t0 + Duration::from_millis(millis);
+        assert!(inner.check_and_record(PetSoundCue::AmbientMurmur, t0));
+        assert!(inner.check_and_record(PetSoundCue::MioFlute, at(10)));
+        assert!(!inner.check_and_record(PetSoundCue::MioFlute, at(20)));
+        assert!(inner.check_and_record(PetSoundCue::PetHead, at(30)));
+        assert!(inner.check_and_record(PetSoundCue::AlertApproval, at(40)));
+        assert!(!inner.check_and_record(PetSoundCue::MioDiary, at(189)));
+        assert!(inner.check_and_record(PetSoundCue::MioDiary, at(190)));
+        assert!(!inner.check_and_record(PetSoundCue::AmbientWave, at(200)));
+        assert!(inner.check_and_record(PetSoundCue::AmbientWave, at(3_500)));
     }
 
     #[test]
