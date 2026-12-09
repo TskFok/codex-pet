@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Codex Pet",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "identifier": "local.codex-pet.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
