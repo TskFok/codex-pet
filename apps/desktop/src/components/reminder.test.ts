@@ -394,3 +394,46 @@ it('在同级结束提醒中按会话时间选中中断或完成，且中断通�
   snap.notifications = [];
   expect(presentation(snap, [])).toMatchObject({ state: 'interrupted', animationKey: result.animationKey });
 });
+
+it('DeepSeek 新回合运行时隐藏上一回合未读结束，新回合结束后展示本轮提醒', () => {
+  const key = { source: 'deepseek' as const, installationId: 'local', sessionId: 's' };
+  const snap: PetSnapshot = {
+    revision: 1,
+    sessions: [{ key, turnId: '1', status: 'ended', unread: true, pending: [], lastEventAtMs: 1 }],
+    notifications: [{
+      key, id: 'n1', turnId: '1', kind: { type: 'turn_ended', outcome: 'completed' },
+      occurredAtMs: 1, read: false,
+    }],
+  };
+  const first = presentation(snap, []);
+  expect(first.state).toBe('waving');
+  expect(first.detail).toContain('回合已结束');
+  const session = snap.sessions[0];
+  Object.assign(session, { status: 'running', turnId: '2', lastEventAtMs: 2 });
+  const running = presentation(snap, []);
+  expect(running.state).toBe('running');
+  expect(running.reminders).toEqual([]);
+  expect(running.detail).toBeUndefined();
+  expect(running.animationKey).toBeUndefined();
+  expect(snap.notifications[0].read).toBe(false);
+  session.status = 'ended';
+  snap.notifications.push({ ...snap.notifications[0], id: 'n2', turnId: '2', occurredAtMs: 3 });
+  const second = presentation(snap, []);
+  expect(second.state).toBe('waving');
+  expect(second.reminderId).toContain('n2');
+  expect(second.detail).toContain('回合已结束');
+});
+
+it.each(['codex', 'antigravity'] as const)('%s 的跨回合未读结束仍按原规则提醒', source => {
+  const key = { source, installationId: 'local', sessionId: 's' };
+  const result = presentation({
+    revision: 1,
+    sessions: [{ key, turnId: '2', status: 'running', unread: true, pending: [], lastEventAtMs: 2 }],
+    notifications: [{
+      key, id: 'n1', turnId: '1', kind: { type: 'turn_ended', outcome: 'completed' },
+      occurredAtMs: 1, read: false,
+    }],
+  }, []);
+  expect(result.state).toBe('waving');
+  expect(result.reminders).toHaveLength(1);
+});

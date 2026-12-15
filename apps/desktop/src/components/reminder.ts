@@ -34,10 +34,18 @@ export function presentation(
   muted: Source[] | undefined,
   notifySubagents = true,
 ): Presentation {
+  const runningTurns = new Map<string, string>();
+  for (const s of snap.sessions) {
+    if (s.key.source === 'deepseek' && s.status === 'running' && s.turnId !== undefined) {
+      runningTurns.set(keyId(s.key), s.turnId);
+    }
+  }
   const ends = new Map<string, NotificationRecord>();
   for (const n of snap.notifications) {
     if (!n.read && n.kind.type === 'turn_ended') {
       const sid = keyId(n.key);
+      const runningTurn = runningTurns.get(sid);
+      if (runningTurn !== undefined && n.turnId !== undefined && n.turnId !== runningTurn) continue;
       const previous = ends.get(sid);
       if (!previous || n.occurredAtMs >= previous.occurredAtMs) ends.set(sid, n);
     }

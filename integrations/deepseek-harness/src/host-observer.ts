@@ -7,13 +7,13 @@ import type { QuestionBirths } from './host-births.js';
 import type { HarnessObservation } from './events.js';
 import { hasDirectQuestions, observeDirectQuestions } from './host-direct.js';
 import { observationOf, recoverySnapshot, timedRequestId } from './host-recovery.js';
+import { observeTurns, turnOutcome } from './host-turns.js';
 
 /** 接收挑选后的字段；绝不接收提示词、问题内容、工具参数或答案。 */
 export type ObservationSink = (observation: HarnessObservation) => void | Promise<void>;
 
 /** 透明观察正式Host事件；只使用日志真实seq，不为waterfall编造序号。 */
 export function observeHost(ctx: Context, sink: ObservationSink, readTurn?: (session: Session) => number|undefined, births?: QuestionBirths) {
-  const turns = new WeakMap<Session, number>();
   const publish = (observation: HarnessObservation): void => {
     try { void Promise.resolve(sink(observation)).catch((_error: unknown) => { ctx.logger.warn('桌宠转发失败，请检查bridge路径；宿主处理继续'); }); }
     catch (_error) { ctx.logger.warn('桌宠转发失败，请检查bridge路径；宿主处理继续'); }
@@ -25,12 +25,12 @@ export function observeHost(ctx: Context, sink: ObservationSink, readTurn?: (ses
           ...(session.header.parentSession !== undefined ? { parentSessionId: session.header.parentSession } : {}),
         }
       : {}) });
-  const turnOf = (session: Session): number|undefined => readTurn === undefined ? turns.get(session) : readTurn(session);
-  ctx.on('session/event', (session, event) => {
+  const turns = observeTurns(ctx, publish, fields, readTurn);
+  const offSession = ctx.on('session/event', (session, event) => {
     if (event.seq < session.inheritedEventCount) return;
-    if (event.type === 'turn/start') turns.set(session, event.data.turn);
-    if (event.type === 'turn/end' && turns.get(session)===event.data.turn) turns.delete(session);
-    const base = { ...fields(session, turnOf(session)), seq: event.seq, time: event.time };
+    if (event.type === 'turn/start') turns.start(session, event.data.turn);
+    if ((event.type as string) === 'goal/change') turns.recheck();
+    const base = { ...fields(session, turns.turnOf(session)), seq: event.seq, time: event.time };
     const closed = births?.closed(session,event.seq);
     if (closed !== undefined) {
       const timed = base.observation !== undefined && (closed.timed || closed.ptc !== undefined);
@@ -43,8 +43,8 @@ export function observeHost(ctx: Context, sink: ObservationSink, readTurn?: (ses
     switch (event.type) {
       case 'turn/start': publish({ ...base, type: 'turn/start' }); break;
       case 'turn/end': {
-        const reason = event.data.reason.kind;
-        publish({ ...base, type: 'turn/end', turn: event.data.turn, outcome: reason === 'completed' ? 'completed' : reason === 'error' ? 'failed' : reason === 'aborted' || reason === 'interrupted' || reason === 'forked' ? 'interrupted' : 'unknown' }); break;
+        turns.end(session, { ...base, type: 'turn/end', turn: event.data.turn, outcome: turnOutcome(event.data.reason.kind) });
+        break;
       }
       case 'approval/asked': publish({ ...base, type: 'approval/asked', requestId: event.data.id }); break;
       case 'approval/decided': publish({ ...base, type: 'approval/decided', requestId: event.data.id }); break;
@@ -60,10 +60,10 @@ export function observeHost(ctx: Context, sink: ObservationSink, readTurn?: (ses
       ctx.logger.warn('桌宠无法读取会话恢复范围，原会话继续');
     }
   };
-  ctx.on('session/created', publishRecovery, { global: true });
+  const offCreated = ctx.on('session/created', publishRecovery, { global: true });
   for (const session of ctx.sessions.list()) publishRecovery(session);
-  ctx.on('approval/request', (_request, next) => next(), { prepend: true, global: true });
-  ctx.on('user-questions/request', async (request, next) => {
+  const offApproval = ctx.on('approval/request', (_request, next) => next(), { prepend: true, global: true });
+  const offQuestions = ctx.on('user-questions/request', async (request, next) => {
     if (request.wait === undefined && hasDirectQuestions(ctx.get('userQuestions'))) return next();
     const session = request.agent === undefined ? undefined : ctx.sessions.get(request.agent.id);
     if (session === undefined) return next();
@@ -74,7 +74,7 @@ export function observeHost(ctx: Context, sink: ObservationSink, readTurn?: (ses
     const requestId = timed ? timedRequestId(proof, callId, birth.seq, session.firstLiveSeq) : `question:${callId ?? randomUUID()}`;
     if (requestId === undefined) return next();
     const observationId = timed ? `timed:${birth.seq}` : randomUUID();
-    const base = { ...fields(session, birth === undefined ? turnOf(session) : birth.turn ?? undefined), requestId, observationId,
+    const base = { ...fields(session, birth === undefined ? turns.turnOf(session) : birth.turn ?? undefined), requestId, observationId,
       ...(timed ? { questionBirth: birth.seq } : {}),
       lifetime:'until_resolved' as const,
       reason: request.questions.some(question=>question.intent?.kind==='approval')?'approval' as const:'answer' as const };
@@ -100,5 +100,15 @@ export function observeHost(ctx: Context, sink: ObservationSink, readTurn?: (ses
       throw error;
     } finally { request.signal?.removeEventListener('abort', abort); }
   }, { prepend: true, global: true });
-  return observeDirectQuestions(ctx, sink);
+  const direct = observeDirectQuestions(ctx, sink);
+  return {
+    ready: Promise.all([direct.ready, turns.ready]).then(() => undefined),
+    async dispose(): Promise<void> {
+      offSession();
+      offCreated();
+      offApproval();
+      offQuestions();
+      await Promise.all([turns.dispose(), direct.dispose()]);
+    },
+  };
 }

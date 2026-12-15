@@ -17,7 +17,7 @@ const DEFAULT_WEB_HOST: &str = "127.0.0.1";
 const DEFAULT_WEB_PORT: u16 = 3080;
 const WEB_SESSION_MARKER: &[u8] = b"codex-pet-session";
 
-/// 校验与本包 `engines.dsh`（`>=0.2.2-rc.1 <0.3.0-0`）一致的 Harness 桌面版本。
+/// 校验与本包 `engines.dsh`（`>=0.2.2-rc.1 <0.4.0-0`）一致的 Harness 桌面版本。
 pub(crate) fn compatible_desktop_version(version: &str) -> bool {
     let without_build = version.split('+').next().unwrap_or("");
     let (core, pre) = match without_build.split_once('-') {
@@ -34,7 +34,13 @@ pub(crate) fn compatible_desktop_version(version: &str) -> bool {
     ) else {
         return false;
     };
-    if major != 0 || minor != 2 {
+    if major != 0 {
+        return false;
+    }
+    if minor == 3 {
+        return true;
+    }
+    if minor != 2 {
         return false;
     }
     if patch > 2 {
@@ -333,10 +339,24 @@ mod tests {
             "0.2.2",
             "0.2.3-alpha.2",
             "0.2.9",
+            "0.3.0-alpha.1",
+            "0.3.0-rc.1",
+            "0.3.0-rc.2",
+            "0.3.0-rc.2-5cbf6b8",
+            "0.3.0",
+            "0.3.9",
         ] {
             assert!(compatible_desktop_version(ok), "{ok}");
         }
-        for bad in ["0.2.1", "0.2.2-alpha.1", "0.2.2-rc.0", "0.3.0", "1.0.0", ""] {
+        for bad in [
+            "0.2.1",
+            "0.2.2-alpha.1",
+            "0.2.2-rc.0",
+            "0.4.0-alpha.1",
+            "0.4.0",
+            "1.0.0",
+            "",
+        ] {
             assert!(!compatible_desktop_version(bad), "{bad}");
         }
     }

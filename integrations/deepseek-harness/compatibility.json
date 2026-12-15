@@ -1,8 +1,27 @@
 {
   "manifestVersion": 1,
   "source": "deepseek",
-  "hostVersion": "0.2.2-rc.1",
-  "hostBaseCommit": "fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159",
+  "hostVersion": "0.3.0-rc.2",
+  "hostDisplayVersion": "0.3.0-rc.2-5cbf6b8",
+  "hostBaseCommit": "5cbf6b8d614020bb10f4c1343b0f26c61a40767f",
+  "supportedHostRange": ">=0.2.2-rc.1 <0.4.0-0",
+  "verifiedHostVersions": [
+    {
+      "version": "0.2.2-rc.1",
+      "baseCommit": "fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159",
+      "patchedCommit": "2809f54899deb4477517be5437521cd51b7c4a5e"
+    },
+    {
+      "version": "0.3.0-rc.2",
+      "displayVersion": "0.3.0-rc.2-5cbf6b8",
+      "baseCommit": "5cbf6b8d614020bb10f4c1343b0f26c61a40767f",
+      "verified": [
+        "evaluate_plugin_compatibility",
+        "cli_plugin_add_and_dump_config",
+        "host_sdk_bridge_roundtrip_macos"
+      ]
+    }
+  ],
   "eventSchemaVersion": 3,
   "legacyEventSchemaVersionsRead": [
     1,

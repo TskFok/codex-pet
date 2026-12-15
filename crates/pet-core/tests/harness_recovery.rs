@@ -838,3 +838,40 @@ fn unproved_writer_gaps_and_salvaged_tail_do_not_settle_known_old_requests() {
     handoff["sequence"] = json!(7);
     assert!(decode_event(&serde_json::to_vec(&handoff).unwrap()).is_err());
 }
+
+#[test]
+fn deepseek_fallback_without_sequence_ends_the_running_turn_in_v2_and_v3() {
+    for version in [2, 3] {
+        for (outcome, status) in [
+            ("unknown", SessionStatus::Unknown),
+            ("failed", SessionStatus::Failed),
+            ("interrupted", SessionStatus::Interrupted),
+        ] {
+            let wire = |id, sequence, kind| {
+                let mut data = value(OLD, id, Some("1"), sequence, kind);
+                if version == 2 {
+                    data["schemaVersion"] = json!(2);
+                    data["identity"]["instanceId"] = json!("session-log:s:100");
+                    data.as_object_mut().unwrap().remove("observation");
+                }
+                if sequence.is_none() {
+                    data.as_object_mut().unwrap().remove("sequence");
+                }
+                event(data)
+            };
+            let mut store = SessionStore::default();
+            store.apply(&wire("start", Some(3), json!({"type": "turn_started"})));
+            assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Running);
+            let end = wire(
+                "turn-fallback:1:idle",
+                None,
+                json!({"type": "turn_ended", "outcome": outcome}),
+            );
+            assert_eq!(end.sequence, None);
+            assert!(store.apply(&end).should_notify);
+            assert_eq!(store.snapshot().sessions[0].status, status);
+            assert!(!store.apply(&end).should_notify);
+            assert_eq!(store.snapshot().notifications.len(), 1);
+        }
+    }
+}

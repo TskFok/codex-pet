@@ -527,10 +527,16 @@ fn harness_primary_profile(loc: &Locations) -> Result<HarnessProfile> {
 
 fn harness_sdk_version(loc: &Locations, profile_dir: &Path) -> Result<Option<String>> {
     for root in [profile_dir, &loc.profiles_dir] {
-        let version = read_json(&root.join("node_modules/@deepseek-ai/dsh-session/package.json"))?
-            .and_then(|v| v["version"].as_str().map(str::to_owned));
-        if version.is_some() {
-            return Ok(version);
+        for pkg in [
+            "node_modules/@deepseek-ai/dsh-session/package.json",
+            "node_modules/@deepseek-ai/dsh-session-store/package.json",
+            "node_modules/@deepseek-ai/dsh-app-boot/package.json",
+        ] {
+            let version =
+                read_json(&root.join(pkg))?.and_then(|v| v["version"].as_str().map(str::to_owned));
+            if version.is_some() {
+                return Ok(version);
+            }
         }
     }
     Ok(None)
@@ -565,7 +571,7 @@ fn harness_status(loc: &Locations) -> Result<IntegrationStatus> {
         "请在宿主插件页安装并启用配置包。".into()
     };
     let sdk_version = harness_sdk_version(loc, &profile.dir)?;
-    let sdk_verified = sdk_version.as_deref() == Some("0.2.2-rc.1")
+    let sdk_verified = matches!(sdk_version.as_deref(), Some("0.2.2-rc.1" | "0.3.0-rc.2"))
         && cfg!(all(target_os = "macos", target_arch = "aarch64"));
     let sdk = if sdk_verified {
         Level::Verified
@@ -587,7 +593,7 @@ fn harness_status(loc: &Locations) -> Result<IntegrationStatus> {
             ("原生精确跳转（需配套补丁）", Level::Unverified),
         ]),
         problem: Some(format!(
-            "{hint} 对照版本 0.2.2-rc.1 在 macOS 有 SDK 至桥接器的待处理与解除实测。"
+            "{hint} 对照版本 0.2.2-rc.1 与 0.3.0-rc.2 在 macOS 有 SDK 至桥接器的待处理与解除实测。"
         )),
     })
 }

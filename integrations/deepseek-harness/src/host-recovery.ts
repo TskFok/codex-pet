@@ -66,11 +66,21 @@ export function recoverySnapshot(
   const snapshotEventCount = session.seq;
   const seq = snapshotEventCount > 0 ? snapshotEventCount - 1 : undefined;
   const turn = births.turn(session);
-  const view = ctx.sessionProjections.snapshot(session, ['userQuestions']);
+  type ProjectionView = ReturnType<typeof ctx.sessionProjections.snapshot> & {
+    error?: unknown;
+    meta?: Record<string, { error?: boolean } | undefined>;
+  };
+  const projections = ctx.sessionProjections as typeof ctx.sessionProjections & {
+    getProjections?: (target: Session, keys?: readonly ('userQuestions')[]) => ProjectionView;
+  };
+  const view: ProjectionView = typeof projections.getProjections === 'function'
+    ? projections.getProjections(session, ['userQuestions'])
+    : ctx.sessionProjections.snapshot(session, ['userQuestions']);
+  const projectionFailed = ('error' in view && view.error !== undefined) || view.meta?.userQuestions?.error === true;
   let timed: RecoveredQuestion[] | undefined;
   // v1 接收端会把祖先区间的缺席当作解除。有未知区间时只声明活动回合。
   const completeScope = proof.version !== 1 || legacyBirthCut(proof) >= firstLiveSequence(proof, session.firstLiveSeq);
-  if (completeScope && view.asOfSeq === (seq ?? -1)
+  if (completeScope && !projectionFailed && view.asOfSeq === (seq ?? -1)
     && view.values.userQuestions !== undefined && !births.hasUnsettledPtcDispatch(session)) {
     timed = [];
     for (const active of view.values.userQuestions.active) {

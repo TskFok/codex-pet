@@ -2,7 +2,7 @@
 
 本包实现 Harness 审批、持续提问、精确解除和真实子会话元数据观察；正式 Host profile 加载、Client 工厂交付及真实 SDK→原生 bridge→Rust SessionStore 已验证。原生桌面三会话、冷热/隐藏精确定位和 Windows 尚未验收；正常配置通过原生 bridge 先耐久入队，桌宠关闭或通信中断时保留待发送项，桌宠启动后补发。原生 bridge 的成功退出表示接受事件，包括离线入队。
 
-兼容 Harness `0.2.2-rc.1`，源码基线为 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159`，已验证补丁提交为 `2809f54899deb4477517be5437521cd51b7c4a5e`。完整版本记录见 [compatibility.json](compatibility.json)。SDK/Cordis 采用锁定注册表版本及官方 peerDependencies 共享实例规则，无本机源码依赖。宿主提供版本 1 或 2 的 JSONL 写代次凭证时使用事件协议 v3。未提供凭证的宿主和暂未取得证明的会话继续使用事件协议 v2。接收端保留 v1、v2 和此前 v3 记录的读取。
+兼容 Harness `>=0.2.2-rc.1 <0.4.0-0`（已实测 `0.2.2-rc.1` 基线 `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159` 与 `0.3.0-rc.2-5cbf6b8` 提交 `5cbf6b8d614020bb10f4c1343b0f26c61a40767f`；历史补丁验证提交为 `2809f54899deb4477517be5437521cd51b7c4a5e`）。完整版本记录见 [compatibility.json](compatibility.json)。SDK/Cordis 采用锁定注册表版本及官方 peerDependencies 共享实例规则，无本机源码依赖；宿主提供 `sessionProjections.getProjections` 时优先调用并识别 0.3.x 的停止投影单元标记，旧宿主继续回退到 `snapshot`。宿主提供版本 1 或 2 的 JSONL 写代次凭证时使用事件协议 v3。未提供凭证的宿主和暂未取得证明的会话继续使用事件协议 v2。接收端保留 v1、v2 和此前 v3 记录的读取。
 
 Host 观察公开 `session/event` 的真实 turn/审批 seq。旧宿主及工具定时请求继续观察 `user-questions/request`，恰好调用一次 next，返回原答案并原样传播异常。所有可路由提问用 UntilResolved，出生回合在捕获时固定，无活动回合则省略。timed 超时不解除，晚到回复通过正式 SessionProjection 还原原始 callId/birth turn。投影只保留未 settle 调用及最后解除，生产代码不扫描弃用日志 API。父关系只取 `origin=subagent` 的真实 header.parentSession，不把普通 fork 猜成子任务。问题内容、答案、工具参数、工具名和提示词均不进入通知。
 
