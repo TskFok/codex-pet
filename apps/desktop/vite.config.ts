@@ -8,5 +8,13 @@ export default defineConfig({
   build: {
     target: ['es2022', 'chrome105', 'safari16'],
     chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+          vrm: ['@pixiv/three-vrm', '@pixiv/three-vrm-animation'],
+        },
+      },
+    },
   },
 });
