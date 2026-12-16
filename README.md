@@ -5,7 +5,7 @@ macOS / Windows 双平台独立桌宠（基于 Tauri 2、Rust 与 TypeScript/Can
 ## 开发环境
 
 - Rust 1.93.1（`rust-toolchain.toml`）
-- Node 24.x LTS（`.node-version` 锁定 `24.11.1`，要求 `>=24.9.0 <25`）
+- Node.js `>=24.9.0`（CI 通过 `.node-version` 固定使用 `24.11.1` LTS）
 - pnpm 10.28.2（根 `package.json`）
 
 从仓库根目录执行常规检查：
