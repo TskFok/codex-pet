@@ -13,8 +13,8 @@ use pet_bridge::{
     outbox::Outbox,
 };
 use pet_core::{
-    AppPaths, EventEnvelope, IngestAck, JournalStore, MAX_EVENT_BYTES, PetSnapshot, SessionKey,
-    StorageError, decode_event, paths::wall_clock_ms,
+    AppPaths, EventEnvelope, EventKind, IngestAck, JournalStore, MAX_EVENT_BYTES, PetSnapshot,
+    SessionKey, Source, StorageError, TurnOutcome, decode_event, paths::wall_clock_ms,
 };
 use std::{
     fs, io,
@@ -29,6 +29,7 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio::sync::{broadcast, oneshot};
 
+const RECONCILE_INTERVAL: Duration = Duration::from_millis(500);
 const SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const COMPACT_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const BODY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -109,12 +110,12 @@ impl BrokerView {
             .map(FaultStage::message)
     }
 
-    fn set_fault(&self, stage: FaultStage, error: &BrokerError) {
+    fn set_fault(&self, stage: FaultStage, _error: &BrokerError) {
         let mut faults = self.0.faults.write().unwrap();
         if !faults.contains(&stage) {
             faults.push(stage);
             drop(faults);
-            eprintln!("桌宠通知：{}，{error}", stage.message());
+            eprintln!("桌宠通知：{}", stage.message());
         }
     }
 
@@ -176,14 +177,14 @@ impl BrokerStartup {
         // 先注册监测，再读初始队列。扫描期间发生的变更会留在频道内。
         let watcher = match watch_outbox(paths, commands.clone()) {
             Ok(watcher) => Some(watcher),
-            Err(error) => {
-                eprintln!("桌宠通知：无法监测待发送区，继续定时回扫，{error}");
+            Err(_) => {
+                eprintln!("桌宠通知：无法监测待发送区，继续定时回扫");
                 None
             }
         };
         let view = BrokerView::new(commands.clone());
         writer.drain(None, &view)?;
-        writer.reconciler.sync_cursors(&writer.journal.snapshot());
+        writer.sync_cursors();
         writer.reconcile(&view);
         *view.0.latest.write().unwrap() = writer.journal.snapshot();
 
@@ -348,6 +349,7 @@ impl Writer {
 
     fn run(&mut self, jobs: mpsc::Receiver<Work>, view: BrokerView) {
         let mut next_scan = Instant::now() + SCAN_INTERVAL;
+        let mut next_reconcile = Instant::now() + RECONCILE_INTERVAL;
         let mut next_compact = Instant::now() + COMPACT_INTERVAL;
         loop {
             let now = Instant::now();
@@ -356,12 +358,26 @@ impl Writer {
                 self.process(None, &view).ok();
                 self.reconcile(&view);
                 next_scan = Instant::now() + SCAN_INTERVAL;
+                next_reconcile = Instant::now() + RECONCILE_INTERVAL;
+            } else if now >= next_reconcile {
+                if !self.journal.antigravity_stops().is_empty() || self.reconciler.needs_fast_poll()
+                {
+                    self.reconcile(&view);
+                } else {
+                    let events = self.reconciler.reconcile_codex(
+                        &self.journal.snapshot(),
+                        wall_clock_ms(),
+                        Some(&self.journal),
+                    );
+                    self.append_reconciled(events, &view);
+                }
+                next_reconcile = Instant::now() + RECONCILE_INTERVAL;
             }
             if now >= next_compact {
                 self.compact(&view);
                 next_compact = Instant::now() + COMPACT_INTERVAL;
             }
-            let deadline = next_scan.min(next_compact);
+            let deadline = next_scan.min(next_compact).min(next_reconcile);
             match jobs.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(Work::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Ok(Work::History(action, reply)) => {
@@ -397,11 +413,31 @@ impl Writer {
     }
 
     fn reconcile(&mut self, view: &BrokerView) {
-        let snapshot = self.journal.snapshot();
-        let events = self.reconciler.reconcile(&snapshot, wall_clock_ms());
-        if events.is_empty() {
-            return;
+        self.reconcile_at(view, wall_clock_ms());
+    }
+
+    fn reconcile_at(&mut self, view: &BrokerView, now_ms: u64) {
+        if !self.journal.antigravity_stops().is_empty() {
+            let result = self.reconciler.poll_stops(&mut self.journal, now_ms);
+            if !matches!(result, Ok(false)) {
+                let _ = view.track(FaultStage::JournalAppend, result);
+            }
+            view.publish(self.journal.snapshot());
         }
+        let snapshot = self.journal.snapshot();
+        let events = self
+            .reconciler
+            .reconcile_with_history(&snapshot, now_ms, Some(&self.journal));
+        self.append_reconciled(events, view);
+    }
+
+    fn sync_cursors(&mut self) {
+        if self.journal.antigravity_stops().is_empty() {
+            self.reconciler.sync_cursors(&self.journal.snapshot());
+        }
+    }
+
+    fn append_reconciled(&mut self, events: Vec<EventEnvelope>, view: &BrokerView) {
         let mut appended = false;
         for event in events {
             if self.append(event, view).is_ok() {
@@ -410,7 +446,7 @@ impl Writer {
         }
         if appended {
             let next = self.journal.snapshot();
-            self.reconciler.sync_cursors(&next);
+            self.sync_cursors();
             view.publish(next);
         }
     }
@@ -430,7 +466,31 @@ impl Writer {
         event: EventEnvelope,
         view: &BrokerView,
     ) -> Result<IngestAck, StorageError> {
-        let result = self.journal.ingest(event);
+        let ag = (event.identity.source == Source::Antigravity
+            && matches!(
+                event.kind,
+                EventKind::TurnStarted | EventKind::TurnEnded { .. }
+            ))
+        .then(|| event.session_key());
+        let result = if ag.is_some()
+            && matches!(
+                event.kind,
+                EventKind::TurnEnded {
+                    outcome: TurnOutcome::Completed
+                }
+            ) {
+            let (step, waiting) =
+                self.reconciler
+                    .stop_watermark(&event, &self.journal.snapshot(), wall_clock_ms());
+            self.journal.defer_antigravity_stop(event, step, waiting)
+        } else {
+            self.journal.ingest(event)
+        };
+        if let Some(key) = ag
+            && result.as_ref().is_ok_and(|ack| !ack.duplicate)
+        {
+            self.reconciler.forget_signals(&key);
+        }
         // 重复确认来自去重记录，不会重新执行失败的日志写入。
         if result.as_ref().is_ok_and(|ack| ack.duplicate) {
             return result;
@@ -457,7 +517,7 @@ impl Writer {
     ) -> Result<Option<IngestAck>, StorageError> {
         // 重试原有 ID，即使其他进程已经重放确认计划且队列已空。
         self.confirm(view)?;
-        self.reconciler.sync_cursors(&self.journal.snapshot());
+        self.sync_cursors();
         let pending = view.track(FaultStage::OutboxScan, self.outbox.pending(wall_clock_ms()))?;
         let mut confirmed = Vec::with_capacity(pending.len());
         let mut response = None;
@@ -481,7 +541,7 @@ impl Writer {
         {
             response = Some(self.append(event, view)?);
         }
-        self.reconciler.sync_cursors(&self.journal.snapshot());
+        self.sync_cursors();
         Ok(response)
     }
 }
@@ -773,8 +833,10 @@ mod tests {
         )
         .unwrap();
 
-        // 超过 1 秒错误宽限期后触发校准
-        std::thread::sleep(Duration::from_millis(1100));
+        fs::File::open(&rollout)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(2))
+            .unwrap();
         writer.reconcile(&view);
         let snap = view.snapshot();
         assert_eq!(snap.sessions[0].status, SessionStatus::Failed);
@@ -789,5 +851,451 @@ mod tests {
                 outcome: TurnOutcome::Failed
             }
         ));
+    }
+
+    fn append_rollout(path: &std::path::Path, rows: &[serde_json::Value]) {
+        use std::{io::Write, time::SystemTime};
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        for row in rows {
+            writeln!(
+                file,
+                "{}",
+                serde_json::json!({"type":"event_msg","payload":row})
+            )
+            .unwrap();
+        }
+        file.set_modified(SystemTime::now() - Duration::from_secs(3))
+            .unwrap();
+    }
+
+    #[test]
+    fn codex_offline_blocked_stop_second_turn_quota_and_wakeup_survive_restart() {
+        use pet_core::{NotificationKind, SessionStatus, Source, SourceIdentity, TurnOutcome};
+        use serde_json::json;
+        let (dir, paths, mut writer, view) = writer();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("session.jsonl");
+        let identity = SourceIdentity {
+            source: Source::Codex,
+            installation_id: "i".into(),
+            instance_id: "hook-session:session".into(),
+        };
+        let hook = |turn: &str, name: &str| {
+            pet_bridge::codex::normalize_codex(
+                &json!({
+                    "session_id":"session", "turn_id":turn, "hook_event_name":name,
+                    "transcript_path":path
+                }),
+                &identity,
+                wall_clock_ms(),
+            )
+            .unwrap()
+            .remove(0)
+        };
+        writer.reconciler = SessionReconciler::with_roots(Some(root.clone()), vec![]);
+        writer
+            .outbox
+            .enqueue(&hook("a", "UserPromptSubmit"))
+            .unwrap();
+        append_rollout(&path, &[json!({"type":"task_started","turn_id":"a"})]);
+        writer.outbox.enqueue(&hook("a", "Stop")).unwrap();
+        writer.process(None, &view).unwrap();
+        writer.reconcile(&view);
+        assert!(view.snapshot().notifications.is_empty());
+        assert_eq!(view.snapshot().sessions[0].status, SessionStatus::Running);
+        append_rollout(&path, &[json!({"type":"task_complete","turn_id":"a"})]);
+        writer
+            .outbox
+            .enqueue(&hook("b", "UserPromptSubmit"))
+            .unwrap();
+        writer.process(None, &view).unwrap();
+        assert_eq!(view.snapshot().sessions[0].status, SessionStatus::Running);
+        assert_eq!(view.snapshot().sessions[0].turn_id.as_deref(), Some("b"));
+        append_rollout(
+            &path,
+            &[
+                json!({"type":"task_started","turn_id":"b"}),
+                json!({"type":"error","will_retry":false,"codex_error_info":"usage_limit_exceeded","message":"private detail"}),
+                json!({"type":"task_complete","turn_id":"b","error":{"message":"generic failure"}}),
+            ],
+        );
+        drop(writer);
+        let mut journal = JournalStore::open(paths.clone()).unwrap();
+        let snap = journal.recover(wall_clock_ms()).unwrap();
+        assert_eq!(snap.sessions[0].status, SessionStatus::Unknown);
+        let mut writer = Writer::with_reconciler(
+            journal,
+            Outbox::new(paths.clone()).unwrap(),
+            SessionReconciler::with_roots(Some(root), vec![]),
+        );
+        writer.reconcile(&view);
+        let snap = view.snapshot();
+        assert_eq!(snap.sessions[0].status, SessionStatus::Failed);
+        assert_eq!(snap.notifications.len(), 2);
+        assert_eq!(
+            snap.notifications[0].kind,
+            NotificationKind::TurnEnded {
+                outcome: TurnOutcome::Completed
+            }
+        );
+        assert_eq!(
+            snap.notifications[1].summary.as_deref(),
+            Some("额度已达上限")
+        );
+        assert!(
+            !fs::read_to_string(&paths.journal)
+                .unwrap()
+                .contains("private detail")
+        );
+        writer.journal.clear_history().unwrap();
+        append_rollout(&path, &[json!({"type":"task_started","turn_id":"c"})]);
+        writer.reconcile(&view);
+        let snap = view.snapshot();
+        assert!(snap.notifications.is_empty());
+        assert_eq!(snap.sessions[0].status, SessionStatus::Running);
+        assert_eq!(snap.sessions[0].turn_id.as_deref(), Some("c"));
+        append_rollout(&path, &[json!({"type":"turn_aborted","turn_id":"c"})]);
+        writer.reconcile(&view);
+        writer.process(Some(hook("c", "Interrupt")), &view).unwrap();
+        writer.reconcile(&view);
+        assert_eq!(
+            view.snapshot().sessions[0].status,
+            SessionStatus::Interrupted
+        );
+        assert_eq!(view.snapshot().notifications.len(), 1);
+    }
+
+    #[test]
+    fn codex_non_retry_error_is_corrected_in_place_after_recovery() {
+        use pet_core::{SessionStatus, Source};
+        use serde_json::json;
+        let (dir, _, mut writer, view) = writer();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("fixture-session.jsonl");
+        writer.reconciler = SessionReconciler::with_roots(Some(root), vec![]);
+        let mut start = event("start");
+        start.identity.source = Source::Codex;
+        start.identity.instance_id = "hook-session:fixture-session".into();
+        start.sequence = Some(16);
+        writer.process(Some(start), &view).unwrap();
+        append_rollout(
+            &path,
+            &[
+                json!({"type":"task_started","turn_id":"fixture-turn"}),
+                json!({"type":"error","will_retry":true,"message":"usage limit"}),
+            ],
+        );
+        writer.reconcile(&view);
+        assert!(view.snapshot().notifications.is_empty());
+        append_rollout(
+            &path,
+            &[json!({"type":"error","will_retry":false,"message":"usage limit"})],
+        );
+        writer.reconcile(&view);
+        let snap = view.snapshot();
+        assert_eq!(snap.sessions[0].status, SessionStatus::Failed);
+        assert_eq!(snap.sessions[0].summary.as_deref(), Some("额度已达上限"));
+        append_rollout(&path, &[json!({"type":"task_complete","error":""})]);
+        writer.reconcile(&view);
+        let corrected = view.snapshot();
+        assert_eq!(corrected.sessions[0].status, SessionStatus::Ended);
+        assert!(corrected.sessions[0].summary.is_none());
+        assert_eq!(corrected.notifications.len(), 1);
+        assert_eq!(corrected.notifications[0].id, snap.notifications[0].id);
+        assert!(corrected.notifications[0].summary.is_none());
+    }
+
+    fn ag_event(
+        id: &str,
+        sid: &str,
+        step: u64,
+        end: Option<pet_core::TurnOutcome>,
+    ) -> EventEnvelope {
+        let mut e = event(id);
+        e.identity.source = pet_core::Source::Antigravity;
+        e.identity.instance_id = format!("hook-session:{sid}");
+        e.session_id = sid.into();
+        e.turn_id = Some(format!("step-{step}"));
+        e.sequence = Some(step * 16 + u64::from(end.is_some()));
+        if let Some(outcome) = end {
+            e.kind = pet_core::EventKind::TurnEnded { outcome };
+        }
+        e
+    }
+
+    #[test]
+    fn antigravity_ack_deduplicates_before_confirmation_and_wakeup_cancels_stop() {
+        use pet_core::{SessionStatus, TurnOutcome::*};
+        let (root, paths, mut writer, view) = writer();
+        let logs = root.path().join("brain/parent/.system_generated/logs");
+        fs::create_dir_all(&logs).unwrap();
+        let transcript = logs.join("transcript.jsonl");
+        fs::write(&transcript, "{\"step_index\":2,\"type\":\"USER_INPUT\"}\n").unwrap();
+        writer.reconciler = SessionReconciler::with_roots(None, vec![root.path().to_owned()]);
+        writer
+            .process(Some(ag_event("start", "parent", 2, None)), &view)
+            .unwrap();
+        let stop = ag_event("stop", "parent", 2, Some(Completed));
+        writer.outbox.enqueue(&stop).unwrap();
+        let ack = writer.process(Some(stop.clone()), &view).unwrap().unwrap();
+        assert!(!ack.duplicate);
+        assert_eq!(ack.event_id, "stop");
+        assert!(
+            writer
+                .process(Some(stop.clone()), &view)
+                .unwrap()
+                .unwrap()
+                .duplicate
+        );
+        assert_eq!(view.snapshot().sessions[0].status, SessionStatus::Running);
+        assert!(view.snapshot().notifications.is_empty());
+        fs::write(&transcript, "{\"step_index\":2,\"type\":\"USER_INPUT\"}\n{\"step_index\":3,\"type\":\"PLANNER_RESPONSE\",\"content\":\"private continuation\"}\n").unwrap();
+        writer.reconcile_at(&view, wall_clock_ms() + 2000);
+        assert!(view.snapshot().notifications.is_empty());
+        writer
+            .process(Some(ag_event("final", "parent", 2, Some(Failed))), &view)
+            .unwrap();
+        assert!(
+            writer
+                .process(Some(stop), &view)
+                .unwrap()
+                .unwrap()
+                .duplicate
+        );
+        assert_eq!(view.snapshot().sessions[0].status, SessionStatus::Failed);
+        assert_eq!(view.snapshot().notifications.len(), 1);
+        assert!(
+            !fs::read_to_string(paths.journal)
+                .unwrap()
+                .contains("private continuation")
+        );
+    }
+
+    #[test]
+    fn antigravity_stop_survives_compaction_and_recovery_without_early_notification() {
+        use pet_core::{SessionStatus, TurnOutcome};
+        let (_root, paths, mut writer, view) = writer();
+        writer
+            .process(Some(ag_event("start", "parent", 2, None)), &view)
+            .unwrap();
+        let stop = ag_event("stop", "parent", 2, Some(TurnOutcome::Completed));
+        writer.process(Some(stop.clone()), &view).unwrap();
+        writer.compact(&view);
+        drop(writer);
+        let mut journal = JournalStore::open(paths.clone()).unwrap();
+        let snap = journal.recover(wall_clock_ms()).unwrap();
+        assert!(snap.notifications.is_empty());
+        let mut writer = Writer::with_reconciler(
+            journal,
+            Outbox::new(paths).unwrap(),
+            SessionReconciler::disabled(),
+        );
+        writer.reconcile_at(&view, stop.occurred_at_ms + 1000);
+        assert_eq!(view.snapshot().sessions[0].status, SessionStatus::Ended);
+        assert!(
+            writer
+                .process(Some(stop), &view)
+                .unwrap()
+                .unwrap()
+                .duplicate
+        );
+        assert_eq!(view.snapshot().notifications.len(), 1);
+    }
+
+    #[test]
+    fn antigravity_waits_for_grandchild_and_queue_then_allows_a_parent_wakeup() {
+        use pet_core::TurnOutcome::*;
+        let (root, _, mut writer, view) = writer();
+        writer.reconciler = SessionReconciler::with_roots(None, vec![root.path().to_owned()]);
+        let queue = root
+            .path()
+            .join("brain/p/.system_generated/messages/undelivered");
+        fs::create_dir_all(&queue).unwrap();
+        writer
+            .process(Some(ag_event("start", "p", 1, None)), &view)
+            .unwrap();
+        let mut child = ag_event("child", "c", 1, Some(Interrupted));
+        child.parent_session_id = Some("p".into());
+        let mut grandchild = ag_event("grandchild", "g", 1, None);
+        grandchild.parent_session_id = Some("c".into());
+        writer.process(Some(child), &view).unwrap();
+        writer.process(Some(grandchild), &view).unwrap();
+        let mut stop = ag_event("stop", "p", 1, Some(Completed));
+        stop.occurred_at_ms -= 10_000;
+        writer.outbox.enqueue(&stop).unwrap();
+        writer.process(None, &view).unwrap();
+        let now = wall_clock_ms();
+        let parent_ends = || {
+            view.snapshot()
+                .notifications
+                .iter()
+                .filter(|n| n.key.session_id == "p")
+                .count()
+        };
+        writer.reconcile_at(&view, now + 120_000);
+        assert_eq!(parent_ends(), 0);
+        writer
+            .process(Some(ag_event("g-end", "g", 1, Some(Interrupted))), &view)
+            .unwrap();
+        writer.reconcile_at(&view, now + 121_000);
+        writer.reconcile_at(&view, now + 122_000);
+        assert_eq!(parent_ends(), 0);
+        fs::write(queue.join("wake.json"), "private message").unwrap();
+        writer.reconcile_at(&view, now + 130_000);
+        assert_eq!(parent_ends(), 0);
+        fs::remove_file(queue.join("wake.json")).unwrap();
+        writer.reconcile_at(&view, now + 133_000);
+        assert_eq!(parent_ends(), 1);
+    }
+
+    #[test]
+    fn antigravity_new_hook_or_transcript_anchor_supersedes_pending_completion() {
+        use pet_core::{SessionStatus, TurnOutcome::*};
+        let (root, _, mut writer, view) = writer();
+        writer.reconciler = SessionReconciler::with_roots(None, vec![root.path().to_owned()]);
+        let logs = root.path().join("brain/p/.system_generated/logs");
+        fs::create_dir_all(&logs).unwrap();
+        writer
+            .process(Some(ag_event("start", "p", 2, None)), &view)
+            .unwrap();
+        writer
+            .process(Some(ag_event("stop", "p", 2, Some(Completed))), &view)
+            .unwrap();
+        writer
+            .process(Some(ag_event("again", "p", 2, None)), &view)
+            .unwrap();
+        writer.reconcile_at(&view, wall_clock_ms() + 2000);
+        assert!(view.snapshot().notifications.is_empty());
+        writer
+            .process(Some(ag_event("stop2", "p", 2, Some(Completed))), &view)
+            .unwrap();
+        fs::write(
+            logs.join("transcript.jsonl"),
+            "{\"step_index\":10,\"source\":\"SYSTEM\",\"type\":\"SYSTEM_MESSAGE\"}\n",
+        )
+        .unwrap();
+        writer.reconcile_at(&view, wall_clock_ms() + 3000);
+        let snap = view.snapshot();
+        assert!(snap.notifications.is_empty());
+        assert_eq!(snap.sessions[0].turn_id.as_deref(), Some("step-10"));
+        assert_eq!(snap.sessions[0].status, SessionStatus::Running);
+    }
+
+    #[test]
+    fn antigravity_offline_stop_checks_steps_even_if_start_was_lost() {
+        use pet_core::{SessionStatus, TurnOutcome};
+        let (root, _, mut writer, view) = writer();
+        writer.reconciler = SessionReconciler::with_roots(None, vec![root.path().to_owned()]);
+        let logs = root.path().join("brain/p/.system_generated/logs");
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(
+            logs.join("transcript.jsonl"),
+            "{\"step_index\":3,\"type\":\"USER_INPUT\"}\n",
+        )
+        .unwrap();
+        let now = wall_clock_ms();
+        for sid in ["p", "quiet"] {
+            let mut stop = ag_event(sid, sid, 1, Some(TurnOutcome::Completed));
+            stop.occurred_at_ms = now - 10_000;
+            writer.outbox.enqueue(&stop).unwrap();
+        }
+        writer.process(None, &view).unwrap();
+        writer.reconcile_at(&view, now);
+        let snap = view.snapshot();
+        assert_eq!(snap.notifications.len(), 1);
+        assert_eq!(snap.notifications[0].key.session_id, "quiet");
+        let parent = snap
+            .sessions
+            .iter()
+            .find(|s| s.key.session_id == "p")
+            .unwrap();
+        assert_eq!(parent.turn_id.as_deref(), Some("step-3"));
+        assert_eq!(parent.status, SessionStatus::Running);
+    }
+
+    #[test]
+    fn antigravity_newer_stop_wins_and_other_outcomes_bypass_grace() {
+        use pet_core::{NotificationKind, TurnOutcome::*};
+        let (_root, _, mut writer, view) = writer();
+        for (id, step) in [("older", 1), ("newer", 3), ("late", 1)] {
+            writer
+                .process(Some(ag_event(id, "p", step, Some(Completed))), &view)
+                .unwrap();
+        }
+        for (sid, outcome) in [
+            ("failed", Failed),
+            ("cancel", Interrupted),
+            ("limit", Unknown),
+        ] {
+            writer
+                .process(
+                    Some(ag_event(
+                        &format!("{sid}-candidate"),
+                        sid,
+                        1,
+                        Some(Completed),
+                    )),
+                    &view,
+                )
+                .unwrap();
+            writer
+                .process(Some(ag_event(sid, sid, 1, Some(outcome))), &view)
+                .unwrap();
+            assert!(
+                view.snapshot()
+                    .notifications
+                    .iter()
+                    .any(|n| n.key.session_id == sid
+                        && n.kind == NotificationKind::TurnEnded { outcome })
+            );
+        }
+        assert_eq!(view.snapshot().notifications.len(), 3);
+        writer.reconcile_at(&view, wall_clock_ms() + 1500);
+        let snap = view.snapshot();
+        assert_eq!(snap.notifications.len(), 4);
+        assert_eq!(
+            snap.notifications
+                .iter()
+                .find(|n| n.key.session_id == "p")
+                .unwrap()
+                .turn_id
+                .as_deref(),
+            Some("step-3")
+        );
+    }
+
+    #[tokio::test]
+    async fn antigravity_http_ack_precedes_confirmation_on_the_fast_tick() {
+        use axum::body::Body;
+        let (_root, _, mut writer, _) = writer();
+        let (commands, jobs) = mpsc::sync_channel(8);
+        let view = BrokerView::new(commands.clone());
+        let mut updates = view.0.updates.subscribe();
+        let worker = thread::spawn(move || writer.run(jobs, view));
+        let state = HttpState {
+            commands: commands.clone(),
+            authorization: "Bearer test".into(),
+        };
+        let stop = ag_event("http-stop", "p", 1, Some(TurnOutcome::Completed));
+        for duplicate in [false, true] {
+            let request = Request::builder()
+                .header(header::AUTHORIZATION, "Bearer test")
+                .body(Body::from(serde_json::to_vec(&stop).unwrap()))
+                .unwrap();
+            let Json(ack) = ingest(State(state.clone()), request).await.unwrap();
+            assert_eq!(ack.event_id, "http-stop");
+            assert_eq!(ack.duplicate, duplicate);
+            assert_eq!(ack.revision, 0);
+        }
+        let result = tokio::time::timeout(Duration::from_millis(1800), updates.recv()).await;
+        commands.send(Work::Stop).unwrap();
+        worker.join().unwrap();
+        let snapshot = result.expect("不能等到两秒的 outbox 回扫").unwrap();
+        assert_eq!(snapshot.notifications.len(), 1);
+        assert_eq!(snapshot.sessions[0].status, pet_core::SessionStatus::Ended);
     }
 }

@@ -5,7 +5,7 @@
 | 能力 | 当前实现和证据等级 |
 | --- | --- |
 | UserPromptSubmit 开始 | 已实现；仅 0.145.0 隔离 CLI 的一次真实 Hook 已验证 |
-| Stop / SubagentStop | 已实现 Unknown 结束；不等于任务成功；真实停止未验证 |
+| Stop / SubagentStop | 持久会话等待 rollout 终态，无记录的临时会话按 Unknown 结束 |
 | Interrupt | 已实现根回合中断；0.145.0 无此事件，alpha4/alpha11 有准确源码；未实测 |
 | ThreadSpawn 子代理 | 有限身份与正常开始/结束映射；源码和合成测试，未实测 |
 | 精确待处理同步 | 当前适配器不支持，默认不订阅 PermissionRequest |
@@ -14,7 +14,7 @@
 
 ## 身份与生命周期边界
 
-根事件使用公开 `session_id`；带 `agent_id` 的 UserPromptSubmit 与 SubagentStart/SubagentStop 使用实际子线程 ID 作为统一 `sessionId`，`turnId` 保留该子线程的 `turn_context.sub_id`。Stop、SubagentStop 均转为 Unknown 结束；不把普通 Stop 或主线程 Interrupt 扇出到全部子代理。
+根事件使用公开 `session_id`；带 `agent_id` 的 UserPromptSubmit 与 SubagentStart/SubagentStop 使用实际子线程 ID 作为统一 `sessionId`，`turnId` 保留该子线程的 `turn_context.sub_id`。普通 Stop 或主线程 Interrupt 不会扇出到子代理。
 
 准确 0.169.0-alpha.11.1 源码说明原始 `session_id` 是根与全部后代共享的身份，不是直接父线程 ID。当前载荷没有直接父 ID，故 `parentSessionId` 留空；嵌套子代理不猜父，不采信未公开的 parent 字段，也不从 transcript 路径推导。通用核心与 Harness 的真实父关系/折叠能力不变。
 
@@ -22,7 +22,9 @@ ThreadSpawn 在 alpha11 的 Startup/Fork 可产生 SubagentStart，正常子回�
 
 安装 ID 由计划生成 UUID，写入命令/清单，重复安装和路径升级保留。CLI 默认观察范围为 `hook-session:<统一 sessionId>`，因此根、多个子线程不会共享根作用域；同一个子线程多次 Hook 保持稳定。`--instance-id` 可显式提供已验证宿主的运行实例。这个兜底不表示宿主进程生命周期、存活或重启。
 
-`sequence` 和 `upstreamEventId` 不造值；无序多轮当前投影可能 Unknown，但每个明确 turn 的结束事实保留独立历史/提醒，精确去重，不重开已知终态，不清其他回合 pending/未读。Task5 必须持久化私有 `confirmed_turn_ends` 等因果标记，不能只存公开快照。不生成快照、心跳或断线推断。
+持久会话的 Stop 和 SubagentStop 执行时，其他 Hook 仍可能阻断结束。桥接程序只重申同一回合的 `turn_started`，离线队列和 `--probe-dir` 也遵循这一约定。桌面端在 `CODEX_HOME/sessions`（默认 `~/.codex/sessions`）中增量核对该线程。无错误的 `task_complete` 表示完成，有错误表示失败，`turn_aborted` 表示中断。不可重试的单独错误先提示失败，随后出现的最终记录可原位更正结果。临时会话没有可供核对的 rollout，Stop 只报告结束且结果未知。
+
+真实回合按 UUIDv7 排序，同毫秒内比较完整标识。其他标识在有安全 rollout 路径时按不同 `task_started` 的顺序编号。两种依据都缺失时保留无序契约，逐回合去重，不推断当前回合。校准只跟踪已知线程的近期回合和后续活动，最多保留每个文件最近 512 个回合，单行超过 2 MiB 时跳过整行继续读取。
 
 ## 生成并显式应用安装计划
 

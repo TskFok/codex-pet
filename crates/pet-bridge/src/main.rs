@@ -195,9 +195,9 @@ fn run_hook(args: Vec<String>) -> Result<(), String> {
             private_write(&directory.join(format!("{}.json", event.event_id)), &bytes)?;
         }
     } else if !events.is_empty() {
-        let paths = AppPaths::for_user().map_err(|error| error.to_string())?;
+        let paths = AppPaths::for_user().map_err(|_| "无法定位桌宠数据目录")?;
         for event in events {
-            deliver(&event, &paths).map_err(|error| error.to_string())?;
+            deliver(&event, &paths).map_err(|_| "无法投递 Codex 事件")?;
         }
     }
     if input
@@ -278,9 +278,9 @@ fn run_antigravity_hook(args: &[String]) -> Result<&'static str, String> {
             )?;
         }
     } else if !events.is_empty() {
-        let paths = AppPaths::for_user().map_err(|error| error.to_string())?;
+        let paths = AppPaths::for_user().map_err(|_| "无法定位桌宠数据目录")?;
         for normalized in events {
-            deliver(&normalized, &paths).map_err(|error| error.to_string())?;
+            deliver(&normalized, &paths).map_err(|_| "无法投递 Antigravity 事件")?;
         }
     }
     Ok(event.stdout_response())

@@ -207,3 +207,54 @@ fn default_hook_observation_scope_tracks_actual_child_instead_of_shared_root() {
         assert!(event.get("parentSessionId").is_none());
     }
 }
+
+#[test]
+fn codex_stop_probe_and_offline_queue_keep_a_nonterminal_anchor_without_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap().join("child.jsonl");
+    let probe = root.path().join("events");
+    std::fs::write(
+        &path,
+        b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\"turn_id\":\"turn\"}}\n",
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&json!({
+        "hook_event_name":"SubagentStop","session_id":"root","agent_id":"child",
+        "turn_id":"turn","agent_transcript_path":path,"transcript_path":"/ignored/root.jsonl",
+        "last_assistant_message":"私密回答","stop_hook_active":true
+    }))
+    .unwrap();
+    let (command, paths) = support::isolated_bridge(root.path());
+    let offline = hook_at(
+        command,
+        &["--installation-id", "11111111-1111-4111-8111-111111111111"],
+        &bytes,
+    );
+    let result = hook(&["--probe-dir", probe.to_str().unwrap()], &bytes);
+    for response in [offline, result] {
+        assert!(response.status.success());
+        assert!(response.stderr.is_empty());
+        assert_eq!(response.stdout, b"{}\n");
+    }
+    let queued = pet_bridge::outbox::Outbox::new(paths)
+        .unwrap()
+        .pending(pet_core::paths::wall_clock_ms())
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+    let file = std::fs::read_dir(probe)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let probed = pet_core::decode_event(&std::fs::read(file).unwrap()).unwrap();
+    for event in [&queued[0].envelope, &probed] {
+        assert_eq!(event.kind, pet_core::EventKind::TurnStarted);
+        assert_eq!(event.sequence, Some(16));
+        assert!(event.is_subagent);
+        assert_eq!(event.parent_session_id, None);
+        assert_eq!(event.session_id, "child");
+        let text = serde_json::to_string(event).unwrap();
+        assert!(!text.contains("私密回答") && !text.contains("jsonl"));
+    }
+}

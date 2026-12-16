@@ -2556,6 +2556,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 
@@ -2581,6 +2582,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-autostart",
  "tempfile",
+ "time",
  "tokio",
  "uuid",
 ]

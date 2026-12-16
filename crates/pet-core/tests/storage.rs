@@ -1,6 +1,8 @@
 mod support;
 
-use pet_core::{AppPaths, EventEnvelope, JournalStore, SessionStatus};
+use pet_core::{
+    AppPaths, EventEnvelope, EventKind, JournalStore, SessionStatus, Source, TurnOutcome,
+};
 use serde_json::json;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -46,6 +48,68 @@ fn persistent(id: &str, turn: &str) -> EventEnvelope {
             "type":"attention_requested","requestId":id,"reason":"answer","lifetime":"until_resolved"
         }),
     )
+}
+
+#[test]
+fn antigravity_late_preinvocation_keeps_pending_stop_through_replay() {
+    let (_dir, paths) = sandbox();
+    let mut store = open(&paths, NOW);
+    let mut stop = end("step-2", 33);
+    stop.identity.source = Source::Antigravity;
+    let mut start = stop.clone();
+    start.event_id = "late-start".into();
+    start.kind = EventKind::TurnStarted;
+    start.sequence = Some(32);
+    start.occurred_at_ms -= 1;
+    store.defer_antigravity_stop(stop, Some(2), false).unwrap();
+    store.ingest(start).unwrap();
+    assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Running);
+    drop(store);
+
+    let mut reopened = open(&paths, NOW + 1000);
+    assert_eq!(reopened.antigravity_stops().len(), 1);
+    reopened
+        .resolve_antigravity_stop("step-2".into(), true)
+        .unwrap();
+    let snapshot = reopened.snapshot();
+    assert_eq!(snapshot.sessions[0].status, SessionStatus::Ended);
+    assert_eq!(snapshot.notifications.len(), 1);
+}
+
+#[test]
+fn antigravity_pending_stop_distinguishes_old_turns_from_continuations() {
+    let start = EventKind::TurnStarted;
+    let failed = EventKind::TurnEnded {
+        outcome: TurnOutcome::Failed,
+    };
+    for (kind, turn, sequence, at, keep) in [
+        (start.clone(), "step-1", Some(16), NOW + 1, true),
+        (failed.clone(), "step-1", Some(17), NOW + 1, true),
+        (start.clone(), "step-2", Some(32), NOW, false),
+        (start.clone(), "step-3", Some(48), NOW - 1, false),
+        (failed.clone(), "step-2", Some(33), NOW - 1, false),
+        (start.clone(), "step-2", None, NOW - 1, true),
+        (start, "step-3", None, NOW - 1, false),
+        (failed, "step-3", None, NOW - 1, false),
+    ] {
+        let (_dir, paths) = sandbox();
+        let mut store = open(&paths, NOW + 1);
+        let mut stop = end("step-2", 33);
+        stop.identity.source = Source::Antigravity;
+        let mut incoming = stop.clone();
+        incoming.event_id = "incoming".into();
+        incoming.kind = kind.clone();
+        incoming.turn_id = Some(turn.into());
+        incoming.sequence = sequence;
+        incoming.occurred_at_ms = at;
+        store.defer_antigravity_stop(stop, Some(2), false).unwrap();
+        store.ingest(incoming).unwrap();
+        assert_eq!(
+            store.antigravity_stops().len(),
+            usize::from(keep),
+            "{kind:?} {turn} {sequence:?} at {at}"
+        );
+    }
 }
 
 #[test]

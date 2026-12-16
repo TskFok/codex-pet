@@ -62,10 +62,10 @@
   ],
   "normalization": {
     "UserPromptSubmit": "turn_started_root_or_actual_agent_id",
-    "Stop": "turn_ended_unknown_root_only",
+    "Stop": "reaffirm_root_turn_until_rollout_terminal_or_unknown_end_without_transcript",
     "Interrupt": "turn_ended_interrupted_root_only_when_source_version_supports_it",
     "SubagentStart": "turn_started_actual_agent_id_and_own_turn",
-    "SubagentStop": "turn_ended_unknown_actual_agent_id_and_own_turn",
+    "SubagentStop": "reaffirm_agent_turn_until_rollout_terminal_or_unknown_end_without_transcript",
     "PermissionRequest": "unsupported_precise_pending_sync_no_events",
     "question_answer_cancel": "unsupported_by_current_adapter_no_events",
     "continuation": "no_inferred_pending_resolution"
@@ -74,7 +74,7 @@
     "installation": "persisted_uuid_in_hook_command_and_manifest",
     "fallbackInstance": "hook-session:<effectiveSession>",
     "fallbackMeaning": "session_observation_scope_not_host_process_lifecycle",
-    "sequence": null,
+    "sequence": "uuid_v7_or_rollout_ordinal_with_turn_phase_otherwise_absent",
     "snapshots": false,
     "disconnectionInference": false,
     "effectiveSession": "agent_id_for_child_otherwise_raw_session_id",

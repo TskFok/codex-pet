@@ -809,3 +809,121 @@ fn antigravity_quota_termination_reasons_map_to_failed_with_safe_summary() {
         );
     }
 }
+
+#[test]
+fn background_stop_and_undelivered_wakeups_keep_the_same_turn_open() {
+    let (hook, mut input) = fixture("stop-background-running");
+    let normalize = |input: &Value| {
+        normalize_antigravity(hook, input, &identity(), 100)
+            .unwrap()
+            .remove(0)
+    };
+    let start = normalize(&input);
+    assert_eq!(start.kind, EventKind::TurnStarted);
+    assert_eq!((start.turn_id, start.sequence), (None, None));
+
+    let dir = tempfile::tempdir().unwrap();
+    let system = dir.path().join(".system_generated");
+    let queue = system.join("messages/undelivered");
+    std::fs::create_dir_all(&queue).unwrap();
+    std::fs::create_dir_all(system.join("logs")).unwrap();
+    let transcript = system.join("logs/transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        format!(
+            "{}\n{}\n",
+            json!({"step_index":7,"type":"USER_INPUT","content":"private prompt"}),
+            json!({"step_index":8,"type":"PLANNER_RESPONSE","content":"x".repeat(70_000)})
+        ),
+    )
+    .unwrap();
+    input["transcriptPath"] = json!(transcript);
+    input["terminationReason"] = json!("MODEL_STOP");
+    let mut store = SessionStore::default();
+    let running = normalize(&input);
+    assert_eq!(running.kind, EventKind::TurnStarted);
+    assert_eq!(running.turn_id.as_deref(), Some("step-7"));
+    assert_eq!(running.sequence, Some(112));
+    assert!(!store.apply(&running).should_notify);
+    input["fullyIdle"] = json!(true);
+    std::fs::write(queue.join("wake.json"), "private message").unwrap();
+    let wake = normalize(&input);
+    assert_eq!(wake.kind, EventKind::TurnStarted);
+    assert!(!serde_json::to_string(&wake).unwrap().contains("private"));
+    assert!(!store.apply(&wake).should_notify);
+    assert_eq!(
+        store.snapshot().sessions[0].status,
+        pet_core::SessionStatus::Running
+    );
+    std::fs::rename(queue.join("wake.json"), queue.join("read.json")).unwrap();
+    std::fs::create_dir(queue.join("folder.json")).unwrap();
+    std::fs::write(queue.join("partial.tmp"), "").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(queue.join("read.json"), queue.join("link.json")).unwrap();
+    assert!(store.apply(&normalize(&input)).should_notify);
+    assert_eq!(store.snapshot().notifications.len(), 1);
+}
+
+#[test]
+fn stop_validates_idle_flag_and_prioritizes_errors_over_normal_reasons() {
+    let (hook, mut input) = fixture("stop-background-running");
+    input["fullyIdle"] = json!("false");
+    assert!(normalize_antigravity(hook, &input, &identity(), 1).is_err());
+    input["fullyIdle"] = Value::Null;
+    let normalize = |input: &Value| {
+        normalize_antigravity(hook, input, &identity(), 100)
+            .unwrap()
+            .remove(0)
+    };
+    assert_eq!(
+        normalize(&input).kind,
+        EventKind::TurnEnded {
+            outcome: TurnOutcome::Completed
+        }
+    );
+    input["fullyIdle"] = json!(false);
+    for (reason, outcome) in [
+        ("USER_CANCELED", TurnOutcome::Interrupted),
+        ("MAX_FORCED_INVOCATIONS", TurnOutcome::Unknown),
+        ("ERROR", TurnOutcome::Failed),
+    ] {
+        input["terminationReason"] = json!(reason);
+        assert_eq!(normalize(&input).kind, EventKind::TurnEnded { outcome });
+    }
+    input["error"] = json!("private quota exceeded");
+    for reason in ["MODEL_STOP", "NO_TOOL_CALL", "NEW_REASON"] {
+        input["terminationReason"] = json!(reason);
+        let end = normalize(&input);
+        assert_eq!(
+            end.kind,
+            EventKind::TurnEnded {
+                outcome: TurnOutcome::Failed
+            }
+        );
+        assert_eq!(end.summary.as_deref(), Some("额度已达上限"));
+        assert!(!serde_json::to_string(&end).unwrap().contains("private"));
+    }
+    input["terminationReason"] = json!("NO_TOOL_CALL");
+    input["error"] = json!({"message":"private error"});
+    let end = normalize(&input);
+    assert_eq!(
+        end.kind,
+        EventKind::TurnEnded {
+            outcome: TurnOutcome::Failed
+        }
+    );
+    assert!(!serde_json::to_string(&end).unwrap().contains("private"));
+}
+
+#[test]
+fn antigravity_rejects_path_like_session_ids_and_redacts_cli_errors() {
+    let (hook, mut input) = fixture("stop-completed");
+    input["conversationId"] = json!("/private/example/session");
+    assert!(normalize_antigravity(hook, &input, &identity(), 1).is_err());
+    let output = Command::new(env!("CARGO_BIN_EXE_pet-bridge"))
+        .args(["antigravity", "--event", "/private/example/invalid-hook"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("/private/example"));
+}

@@ -19,6 +19,7 @@ pet-core = { path = "../../../crates/pet-core" }
 pet-bridge = { path = "../../../crates/pet-bridge" }
 axum = { version = "=0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
 notify = "=8.2.0"
+time = "0.3.55"
 subtle = "=2.6.1"
 tokio = { version = "1.54.1", features = ["rt", "net", "sync", "time", "macros"] }
 tauri-plugin-autostart = { version = "2", default-features = false }

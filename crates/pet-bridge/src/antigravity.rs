@@ -18,6 +18,7 @@ const MAX_MESSAGE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_MESSAGE_PREFIX_BYTES: usize = 16 * 1024;
 const MAX_TRANSCRIPT_LINES: usize = 8;
 const MAX_TRANSCRIPT_READ_BYTES: u64 = 512 * 1024;
+const ANCHOR_TAIL_BYTES: u64 = 64 * 1024;
 const MAX_ANCHOR_SCAN_BYTES: u64 = 4 * 1024 * 1024;
 const ANTIGRAVITY_PRODUCTS: [&str; 3] = ["antigravity", "antigravity-cli", "antigravity-ide"];
 
@@ -34,7 +35,7 @@ impl HookEvent {
             "session-start" | "SessionStart" => Ok(Self::SessionStart),
             "pre-invocation" | "PreInvocation" => Ok(Self::PreInvocation),
             "stop" | "Stop" => Ok(Self::Stop),
-            _ => Err(format!("不支持的 Antigravity Hook 事件：{value}")),
+            _ => Err("不支持的 Antigravity Hook 事件".into()),
         }
     }
 
@@ -57,7 +58,11 @@ impl HookEvent {
 
 /// Antigravity 公共 Hook 输入以 camelCase `conversationId` 标识会话。
 pub fn hook_session_id(input: &Value) -> Result<&str, AdapterError> {
-    required(input, "conversationId")
+    let session = required(input, "conversationId")?;
+    if session.contains(['/', '\\']) || session.chars().any(char::is_control) {
+        return Err("Hook 字段无效：conversationId".into());
+    }
+    Ok(session)
 }
 
 /// 仅提取有明确语义的生命周期状态，绝不保存提示词、错误原文、transcript 或完整本机路径。
@@ -84,31 +89,36 @@ pub fn normalize_antigravity(
     let (is_subagent, parent_session_id) =
         detect_subagent_with_paths(input, session_id, &system_dirs, &transcript_paths);
     let turn_anchor = detect_turn_anchor(&transcript_paths);
-    let (turn_id, sequence, kind, summary) = match event {
-        HookEvent::SessionStart | HookEvent::PreInvocation => (
+    let started = || {
+        (
             turn_anchor.map(|step| format!("step-{step}")),
             turn_anchor.map(|step| step.saturating_mul(16)),
             EventKind::TurnStarted,
             None,
-        ),
+        )
+    };
+    let (turn_id, sequence, kind, summary) = match event {
+        HookEvent::SessionStart | HookEvent::PreInvocation => started(),
         HookEvent::Stop => {
             let execution_num = optional_u64(input, "executionNum")?;
-            let (turn_id, sequence) = match turn_anchor {
-                Some(step) => (
-                    Some(format!("step-{step}")),
-                    Some(
-                        step.saturating_mul(16)
-                            .saturating_add(1)
-                            .saturating_add(execution_num.unwrap_or(0).min(14)),
-                    ),
-                ),
-                None => (
-                    execution_num.map(|value| format!("execution-{value}")),
-                    None,
-                ),
-            };
+            let fully_idle = optional_bool(input, "fullyIdle")?;
             let (outcome, summary) = stop_outcome_and_summary(input);
-            (turn_id, sequence, EventKind::TurnEnded { outcome }, summary)
+            if outcome == TurnOutcome::Completed
+                && (fully_idle == Some(false)
+                    || system_dirs.iter().any(|dir| has_undelivered_messages(dir)))
+            {
+                // 本次输出已停，但执行器还在等唤醒，不能确认回合结束。
+                started()
+            } else {
+                let turn_id = turn_anchor
+                    .map(|step| format!("step-{step}"))
+                    .or_else(|| execution_num.map(|n| format!("execution-{n}")));
+                let sequence = turn_anchor.map(|step| {
+                    step.saturating_mul(16)
+                        .saturating_add(1 + execution_num.unwrap_or(0).min(14))
+                });
+                (turn_id, sequence, EventKind::TurnEnded { outcome }, summary)
+            }
         }
     };
     let envelope = EventEnvelope {
@@ -146,16 +156,21 @@ fn stop_outcome_and_summary(input: &Value) -> (TurnOutcome, Option<String>) {
                 .unwrap_or(&trimmed)
                 .to_owned()
         });
-    let error_text = input
-        .get("error")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+    let error = input.get("error").filter(|value| match value {
+        Value::Null => false,
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Object(fields) => !fields.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        _ => true,
+    });
+    let error_text =
+        error.and_then(|value| value.as_str().or_else(|| value.get("message")?.as_str()));
     let is_quota = raw_reason
         .as_deref()
         .is_some_and(is_quota_termination_reason)
         || error_text.is_some_and(is_quota_error_text);
     let outcome = match raw_reason.as_deref() {
+        _ if error.is_some() => TurnOutcome::Failed,
         Some("NO_TOOL_CALL" | "MODEL_STOP") => TurnOutcome::Completed,
         Some("USER_CANCELED") => TurnOutcome::Interrupted,
         Some(
@@ -165,7 +180,6 @@ fn stop_outcome_and_summary(input: &Value) -> (TurnOutcome, Option<String>) {
             | "RESOURCE_EXHAUSTED"
             | "RATE_LIMIT_EXCEEDED",
         ) => TurnOutcome::Failed,
-        _ if error_text.is_some() => TurnOutcome::Failed,
         _ => TurnOutcome::Unknown,
     };
     // 绝不落盘宿主原始错误文本，仅在命中额度上限特征时输出静态安全提示。
@@ -260,50 +274,71 @@ fn detect_turn_anchor(transcript_paths: &[PathBuf]) -> Option<u64> {
 }
 
 fn latest_turn_anchor(path: &Path) -> Option<u64> {
-    let len = is_regular_file(path)?;
-    if len == 0 {
-        return None;
+    transcript_progress(path).anchor
+}
+
+/// 只暴露数字水位，供桌面端判断 Stop 之后是否出现了新步骤。
+#[derive(Clone, Copy, Default)]
+pub struct TranscriptProgress {
+    pub step: Option<u64>,
+    pub anchor: Option<u64>,
+}
+
+pub fn transcript_progress(path: &Path) -> TranscriptProgress {
+    read_progress(path).unwrap_or_default()
+}
+
+fn read_progress(path: &Path) -> Option<TranscriptProgress> {
+    #[derive(serde::Deserialize)]
+    struct Step {
+        step_index: u64,
+        source: Option<String>,
+        #[serde(rename = "type")]
+        kind: Option<String>,
     }
-    let mut file = File::open(path).ok()?;
-    let start = len.saturating_sub(MAX_ANCHOR_SCAN_BYTES);
-    if start > 0 {
+
+    let mut file = pet_core::paths::open_regular(path, fs::OpenOptions::new().read(true)).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut progress = TranscriptProgress::default();
+    let mut bytes = Vec::new();
+    let mut end = len;
+    // 先读末尾 64 KiB。未命中时保留跨边界的半行，再向前补读至多 4 MiB。
+    for limit in [ANCHOR_TAIL_BYTES, MAX_ANCHOR_SCAN_BYTES] {
+        let start = len.saturating_sub(limit);
         file.seek(SeekFrom::Start(start)).ok()?;
-    }
-    let mut bytes = Vec::with_capacity((len - start).min(64 * 1024) as usize);
-    file.take(MAX_ANCHOR_SCAN_BYTES)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let slice = if start > 0 {
-        let newline = bytes.iter().position(|&b| b == b'\n')?;
-        &bytes[newline + 1..]
-    } else {
-        &bytes[..]
-    };
-    let text = String::from_utf8_lossy(slice);
-    for line in text.rsplit('\n') {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if !trimmed.contains("\"USER_INPUT\"")
-            && !trimmed.contains("\"USER_EXPLICIT\"")
-            && !trimmed.contains("\"SYSTEM_MESSAGE\"")
-        {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
+        let mut chunk = vec![0; (end - start) as usize];
+        file.read_exact(&mut chunk).ok()?;
+        chunk.append(&mut bytes);
+        bytes = chunk;
+        let offset = if start == 0 {
+            0
+        } else {
+            bytes
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |i| i + 1)
         };
-        let source = value.get("source").and_then(Value::as_str);
-        let step_type = value.get("type").and_then(Value::as_str);
-        let is_turn_start = source == Some("USER_EXPLICIT")
-            || step_type == Some("USER_INPUT")
-            || (source == Some("SYSTEM") && step_type == Some("SYSTEM_MESSAGE"));
-        if is_turn_start && let Some(step_index) = value.get("step_index").and_then(Value::as_u64) {
-            return Some(step_index);
+        for line in bytes[offset..].rsplit(|&b| b == b'\n') {
+            let Ok(step) = serde_json::from_slice::<Step>(line) else {
+                continue;
+            };
+            progress.step.get_or_insert(step.step_index);
+            if step.source.as_deref() == Some("USER_EXPLICIT")
+                || step.kind.as_deref() == Some("USER_INPUT")
+                || (step.source.as_deref() == Some("SYSTEM")
+                    && step.kind.as_deref() == Some("SYSTEM_MESSAGE"))
+            {
+                progress.anchor = Some(step.step_index);
+                return Some(progress);
+            }
         }
+        if start == 0 {
+            break;
+        }
+        bytes.truncate(offset);
+        end = start;
     }
-    None
+    Some(progress)
 }
 
 /// Antigravity 当前公共 Hook stdin 仅携带通用元数据，不含 `isSubagent` / `parentConversationId`。
@@ -424,13 +459,30 @@ fn push_unique(list: &mut Vec<PathBuf>, item: PathBuf) {
 
 fn is_regular_dir(path: &Path) -> bool {
     fs::symlink_metadata(path)
-        .map(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        .map(|meta| meta.is_dir() && !pet_core::paths::is_link(&meta))
         .unwrap_or(false)
 }
 
 fn is_regular_file(path: &Path) -> Option<u64> {
     let meta = fs::symlink_metadata(path).ok()?;
-    (meta.is_file() && !meta.file_type().is_symlink()).then_some(meta.len())
+    (meta.is_file() && !pet_core::paths::is_link(&meta)).then_some(meta.len())
+}
+
+/// 唤醒只依赖队列文件是否存在，不解析消息正文。
+pub fn has_undelivered_messages(system_dir: &Path) -> bool {
+    let messages = system_dir.join("messages");
+    let queue = messages.join("undelivered");
+    is_regular_dir(system_dir)
+        && is_regular_dir(&messages)
+        && is_regular_dir(&queue)
+        && fs::read_dir(queue).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                let name = entry.file_name();
+                name != "read.json"
+                    && name.to_string_lossy().ends_with(".json")
+                    && is_regular_file(&entry.path()).is_some()
+            })
+        })
 }
 
 fn inspect_messages_dir(dir: &Path, session_id: &str) -> Option<Option<String>> {
@@ -622,6 +674,14 @@ fn required<'a>(input: &'a Value, field: &str) -> Result<&'a str, AdapterError> 
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| format!("Hook 缺少有效字段：{field}"))
+}
+
+fn optional_bool(input: &Value, field: &str) -> Result<Option<bool>, AdapterError> {
+    match input.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        _ => Err(format!("Hook 字段无效：{field}")),
+    }
 }
 
 fn optional_u64(input: &Value, field: &str) -> Result<Option<u64>, AdapterError> {

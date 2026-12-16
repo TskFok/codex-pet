@@ -959,3 +959,88 @@ fn subagent_identity_from_unsequenced_different_turn_end_updates_session() {
         Some("parent-conv")
     );
 }
+
+#[test]
+fn codex_upgrades_legacy_turn_and_does_not_carry_quota_summary_into_success() {
+    let mut store = SessionStore::default();
+    let mut old = ended(
+        "a",
+        Some("01a27824-c311-71f2-bfc7-e35f9b7dd187"),
+        None,
+        "failed",
+    );
+    old.summary = Some("额度已达上限".into());
+    store.apply(&old);
+    let new = Some("01a2782b-538b-7442-9968-68ec1dbccafd");
+    store.apply(&started("b", new, Some(32)));
+    let session = &store.snapshot().sessions[0];
+    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.summary, None);
+    store.apply(&ended("c", new, Some(33), "completed"));
+    assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Ended);
+    assert_eq!(
+        store.snapshot().notifications[0].summary.as_deref(),
+        Some("额度已达上限")
+    );
+}
+
+#[test]
+fn codex_final_record_corrects_provisional_error_without_resurrecting_read_history() {
+    for clear in [false, true] {
+        let mut store = SessionStore::default();
+        let mut error = ended(
+            "reconcile:codex:error:local:s:t",
+            Some("t"),
+            Some(17),
+            "failed",
+        );
+        error.summary = Some("额度已达上限".into());
+        assert!(store.apply(&error).should_notify);
+        if clear {
+            store.clear_history();
+        } else {
+            store.mark_read(&key());
+        }
+        let end = ended("final", Some("t"), Some(17), "completed");
+        assert!(!store.apply(&end).should_notify);
+        let snap = store.snapshot();
+        assert_eq!(snap.sessions[0].status, SessionStatus::Ended);
+        assert!(snap.sessions[0].summary.is_none());
+        assert!(!snap.sessions[0].unread);
+        assert_eq!(snap.notifications.len(), usize::from(!clear));
+        if !clear {
+            assert!(snap.notifications[0].read);
+            assert_eq!(
+                snap.notifications[0].kind,
+                NotificationKind::TurnEnded {
+                    outcome: TurnOutcome::Completed
+                }
+            );
+        }
+        assert!(
+            !store
+                .apply(&ended("late", Some("t"), Some(17), "failed"))
+                .changed
+        );
+    }
+}
+
+#[test]
+fn antigravity_new_turn_clears_only_the_previous_projection_summary() {
+    let mut store = SessionStore::default();
+    let mut failure = ended("quota", Some("step-1"), Some(17), "failed");
+    failure.identity.source = Source::Antigravity;
+    failure.summary = Some("额度已达上限".into());
+    store.apply(&failure);
+    let mut next = started("retry", Some("step-4"), Some(64));
+    next.identity.source = Source::Antigravity;
+    store.apply(&next);
+    let snap = store.snapshot();
+    assert_eq!(snap.sessions[0].status, SessionStatus::Running);
+    assert_eq!(snap.sessions[0].summary, None);
+    assert_eq!(
+        snap.notifications[0].summary.as_deref(),
+        Some("额度已达上限")
+    );
+    assert!(!snap.notifications[0].read);
+}

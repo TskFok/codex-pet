@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-11-25",
+  "checkedAt": "2026-12-16",
   "supportScope": {
     "antigravity": "tiered_lifecycle_notifications_and_application_launch",
     "precisePendingSync": "unsupported_by_current_adapter",
@@ -20,22 +20,28 @@
   ],
   "normalization": {
     "SessionStart": "turn_started_optional_manual_hook",
-    "PreInvocation": "turn_started_when_invocation_num_is_1_or_omitted_skip_mid_turn_repeats",
+    "PreInvocation": "turn_started_when_invocation_num_is_at_most_1_or_omitted_skip_mid_turn_repeats",
     "Stop": {
-      "NO_TOOL_CALL": "turn_ended_completed",
+      "nonEmptyError": "failed_before_reason_mapping_static_quota_summary_only",
+      "NO_TOOL_CALL": "completed_candidate",
+      "MODEL_STOP": "completed_candidate",
       "USER_CANCELED": "turn_ended_interrupted",
       "ERROR": "turn_ended_failed",
-      "otherOrMissing": "turn_ended_unknown"
+      "quotaOrTokenBudgetExceeded": "turn_ended_failed_with_static_quota_summary",
+      "otherOrMissing": "turn_ended_unknown",
+      "fullyIdle": "optional_boolean_null_or_missing_accepted",
+      "completedWhileBusy": "turn_started_when_fullyIdle_false_or_regular_undelivered_json_except_read_json",
+      "otherOutcomes": "immediate_regardless_of_fullyIdle"
     },
     "PreToolUse_PostToolUse": "unsubscribed_to_avoid_interfering_with_host_permission_decisions"
   },
   "identity": {
     "installation": "persisted_uuid_in_hook_command_and_manifest",
     "sessionId": "conversationId",
-    "turnId": "execution-<executionNum>_on_Stop_omitted_on_PreInvocation",
+    "turnId": "step-<step_index>_fallback_execution-<executionNum>_only_for_terminal_stop",
     "fallbackInstance": "hook-session:<conversationId>",
     "projectContext": "basename_only_from_first_workspacePaths_entry_without_directory",
-    "sequence": null,
+    "sequence": "saturating_step_times_16_plus_0_for_start_1_to_15_for_stop_15_for_reconciled_end_or_absent_without_anchor",
     "snapshots": false,
     "disconnectionInference": false
   },
@@ -59,5 +65,41 @@
     "supportsSessionDeepLink": false,
     "applicationOnlyRequiresExplicitAction": true,
     "fallbackAction": "copy_conversation_id"
+  },
+  "completionConfirmation": {
+    "graceMs": 600,
+    "pollMs": 500,
+    "parentWakeMs": 1500,
+    "pending": "journal_before_ack_deduplicate_by_event_id_recover_after_restart",
+    "cancel": "newer_stop_or_new_transcript_step_or_anchor_or_superseding_session_event",
+    "sameTurn": "cancel_on_terminal_or_start_with_higher_sequence_or_occurrence_at_or_after_stop",
+    "differentTurn": "cancel_on_start_or_end_with_higher_sequence_or_missing_sequence_on_either_side",
+    "wait": "undelivered_messages_or_same_installation_running_or_needs_attention_descendant",
+    "offlineReplay": "elapsed_grace_counts_include_same_turn_steps_in_baseline_if_mtime_at_or_before_stop_plus_grace"
+  },
+  "reconciliation": {
+    "recentDays": 7,
+    "logGraceMs": 4000,
+    "sessions": "running_and_recent_unknown_including_restart",
+    "logSignals": [
+      "executor_error",
+      "quota_exceeded",
+      "codex-pet_Stop_with_stophooks.go_or_failed"
+    ],
+    "stopHookFailure": "unknown_only_after_progress_message_and_descendant_checks",
+    "continuation": "newer_transcript_anchor_recovers_missing_start_for_running_and_recent_unknown",
+    "terminalResumeWindowMs": 15000,
+    "terminalContinuation": "recent_terminal_session_requires_newer_anchor_and_transcript_mtime_within_window_and_at_or_after_last_event",
+    "errorMessageAloneIsTerminal": false,
+    "anchorTailBytes": 65536,
+    "anchorScanLimitBytes": 4194304
+  },
+  "reminders": {
+    "runningWithTurnId": "suppress_older_identified_unread_turn_ends_without_marking_read",
+    "newTurn": "clear_previous_projection_summary"
+  },
+  "verification": {
+    "evidence": "synthetic_fixtures_and_local_replay",
+    "liveMultiHookBackgroundAndSubagentTiming": "unverified"
   }
 }

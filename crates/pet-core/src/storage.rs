@@ -1,6 +1,7 @@
 //! 单写入者事件日志，按持久化顺序重放收件、已读、清空和重启边界。
 use crate::{
-    AppPaths, EventEnvelope, PetSnapshot, ProtocolError, SessionKey, SessionStore, decode_event,
+    AppPaths, EventEnvelope, EventKind, PetSnapshot, ProtocolError, SessionKey, SessionStore,
+    Source, TurnOutcome, decode_event,
     paths::{atomic_write, open_regular, regular_metadata, sync_directory, wall_clock_ms},
 };
 use serde::{Deserialize, Serialize};
@@ -65,13 +66,56 @@ pub struct IngestAck {
     pub revision: u64,
 }
 
+/// ACK 后 bridge 会删除 outbox。待确认的 Stop 必须与去重记录一起持久化，
+/// 在释放之前不送入 SessionStore，也不创建回合结束通知。
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PendingAntigravityStop {
+    pub envelope: EventEnvelope,
+    pub step: Option<u64>,
+    pub waiting_for_child: bool,
+}
+
+impl PendingAntigravityStop {
+    fn superseded_by(&self, event: &EventEnvelope) -> bool {
+        let stop = &self.envelope;
+        let same_turn = event.turn_id == stop.turn_id;
+        let sequences = event.sequence.zip(stop.sequence);
+        match event.kind {
+            // 同回合续跑会复用开始序号。按发生时间区分续跑和 outbox 迟到的 PreInvocation。
+            EventKind::TurnStarted if same_turn => {
+                event.occurred_at_ms >= stop.occurred_at_ms
+                    || sequences.is_some_and(|(next, previous)| next > previous)
+            }
+            EventKind::TurnEnded { .. } if same_turn => true,
+            EventKind::TurnStarted | EventKind::TurnEnded { .. } => {
+                sequences.is_none_or(|(next, previous)| next > previous)
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Record {
-    Event { envelope: Box<EventEnvelope> },
-    MarkRead { key: SessionKey },
+    Event {
+        envelope: Box<EventEnvelope>,
+    },
+    DeferAntigravityStop {
+        pending: Box<PendingAntigravityStop>,
+    },
+    ResolveAntigravityStop {
+        event_id: String,
+        confirm: bool,
+    },
+    MarkRead {
+        key: SessionKey,
+    },
     ClearHistory,
-    Advance { now_ms: u64, restarted: bool },
+    Advance {
+        now_ms: u64,
+        restarted: bool,
+    },
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -79,6 +123,8 @@ struct DurableState {
     #[serde(with = "crate::state::SessionCheckpoint")]
     sessions: SessionStore,
     dedup: HashMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    antigravity_stops: Vec<PendingAntigravityStop>,
 }
 
 impl DurableState {
@@ -93,8 +139,48 @@ impl DurableState {
                 let received_at_ms = envelope
                     .received_at_ms
                     .ok_or(StorageError::InvalidData("日志事件缺少本地接收时间"))?;
+                if envelope.identity.source == Source::Antigravity {
+                    let key = envelope.session_key();
+                    self.antigravity_stops.retain(|stop| {
+                        stop.envelope.session_key() != key || !stop.superseded_by(&envelope)
+                    });
+                }
                 self.sessions.apply_event(&envelope);
                 self.dedup.insert(envelope.event_id, received_at_ms);
+            }
+            Record::DeferAntigravityStop { pending } => {
+                let event = &pending.envelope;
+                let received = event
+                    .received_at_ms
+                    .ok_or(StorageError::InvalidData("待确认事件缺少本地接收时间"))?;
+                self.dedup.insert(event.event_id.clone(), received);
+                let key = event.session_key();
+                if let Some(old) = self
+                    .antigravity_stops
+                    .iter_mut()
+                    .find(|s| s.envelope.session_key() == key)
+                {
+                    // 乱序补发的低水位 Stop 不能覆盖正在等待的更新回合。
+                    if (event.sequence, event.occurred_at_ms)
+                        >= (old.envelope.sequence, old.envelope.occurred_at_ms)
+                    {
+                        *old = *pending;
+                    }
+                } else {
+                    self.antigravity_stops.push(*pending);
+                }
+            }
+            Record::ResolveAntigravityStop { event_id, confirm } => {
+                if let Some(i) = self
+                    .antigravity_stops
+                    .iter()
+                    .position(|s| s.envelope.event_id == event_id)
+                {
+                    let stop = self.antigravity_stops.swap_remove(i);
+                    if confirm {
+                        self.sessions.apply_event(&stop.envelope);
+                    }
+                }
             }
             Record::MarkRead { key } => {
                 self.sessions.mark_read(&key);
@@ -186,7 +272,48 @@ impl JournalStore {
         })
     }
 
-    pub fn ingest(&mut self, mut event: EventEnvelope) -> Result<IngestAck, StorageError> {
+    pub fn ingest(&mut self, event: EventEnvelope) -> Result<IngestAck, StorageError> {
+        self.ingest_inner(event, None)
+    }
+
+    pub fn defer_antigravity_stop(
+        &mut self,
+        event: EventEnvelope,
+        step: Option<u64>,
+        waiting_for_child: bool,
+    ) -> Result<IngestAck, StorageError> {
+        if event.identity.source != Source::Antigravity
+            || !matches!(
+                event.kind,
+                EventKind::TurnEnded {
+                    outcome: TurnOutcome::Completed
+                }
+            )
+        {
+            return Err(StorageError::InvalidData(
+                "只能暂缓 Antigravity 正常结束事件",
+            ));
+        }
+        self.ingest_inner(event, Some((step, waiting_for_child)))
+    }
+
+    pub fn antigravity_stops(&self) -> &[PendingAntigravityStop] {
+        &self.state.antigravity_stops
+    }
+
+    pub fn resolve_antigravity_stop(
+        &mut self,
+        event_id: String,
+        confirm: bool,
+    ) -> Result<(), StorageError> {
+        self.commit(Record::ResolveAntigravityStop { event_id, confirm })
+    }
+
+    fn ingest_inner(
+        &mut self,
+        mut event: EventEnvelope,
+        deferred: Option<(Option<u64>, bool)>,
+    ) -> Result<IngestAck, StorageError> {
         decode_event(&serde_json::to_vec(&event)?)?;
         // 不信任事件附带的接收时间，将本机时间绑定到落盘记录。
         let now = (self.clock)().max(self.state.sessions.time());
@@ -197,10 +324,24 @@ impl JournalStore {
             .state
             .dedup
             .get(&event_id)
-            .is_some_and(|received| now.saturating_sub(*received) <= RETAIN_DEDUP_MS);
+            .is_some_and(|received| now.saturating_sub(*received) <= RETAIN_DEDUP_MS)
+            || self
+                .state
+                .antigravity_stops
+                .iter()
+                .any(|s| s.envelope.event_id == event_id);
         if !duplicate {
-            self.commit(Record::Event {
-                envelope: Box::new(event),
+            self.commit(match deferred {
+                Some((step, waiting_for_child)) => Record::DeferAntigravityStop {
+                    pending: Box::new(PendingAntigravityStop {
+                        envelope: event,
+                        step,
+                        waiting_for_child,
+                    }),
+                },
+                None => Record::Event {
+                    envelope: Box::new(event),
+                },
             })?;
         }
         Ok(IngestAck {
@@ -218,6 +359,11 @@ impl JournalStore {
             self.recovered = true;
         }
         Ok(self.snapshot())
+    }
+
+    /// 校准时查询内存归约结果，不依赖可能已裁剪或清空的通知列表。
+    pub fn codex_turn_state(&self, key: &SessionKey, turn: &str) -> crate::codex::TurnState {
+        self.state.sessions.codex_turn_state(key, turn)
     }
 
     pub fn snapshot(&self) -> PetSnapshot {

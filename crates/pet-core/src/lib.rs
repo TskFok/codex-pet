@@ -1,3 +1,4 @@
+pub mod codex;
 pub mod paths;
 pub mod pet_package;
 pub mod protocol;

@@ -293,3 +293,143 @@ fn stop_failure_maps_to_failed_and_sets_safe_quota_summary_without_leaking_error
             .contains("secret-token-xyz")
     );
 }
+
+#[test]
+fn subagent_stop_without_child_rollout_ignores_root_rollout() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("root-session.jsonl");
+    let meta = r#"{"type":"session_meta","payload":{"id":"root-session"}}"#;
+    std::fs::write(&root, format!("{meta}\n")).unwrap();
+    let mut input = fixture("thread-spawn-stop-alpha11");
+    input["transcript_path"] = json!(root);
+    input["agent_transcript_path"] = Value::Null;
+
+    let events = normalize_codex(&input, &identity(), 1).unwrap();
+    assert_eq!(
+        events[0].kind,
+        EventKind::TurnEnded {
+            outcome: TurnOutcome::Unknown
+        }
+    );
+}
+
+#[test]
+fn subagent_stop_with_child_rollout_waits_for_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("child-thread.jsonl");
+    let started =
+        r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"child-turn"}}"#;
+    std::fs::write(&child, format!("{started}\n")).unwrap();
+    let mut input = fixture("thread-spawn-stop-alpha11");
+    input["agent_transcript_path"] = json!(child);
+
+    let events = normalize_codex(&input, &identity(), 1).unwrap();
+    assert_eq!(events[0].kind, EventKind::TurnStarted);
+    assert_eq!(events[0].sequence, Some(16));
+}
+
+#[test]
+fn persistent_stop_only_reaffirms_activity_until_a_real_terminal() {
+    use pet_core::{SessionStatus, SessionStore};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("test-session.jsonl");
+    let mut input = fixture("start");
+    input["transcript_path"] = json!(path);
+    let send = |input: &Value| normalize_codex(input, &identity(), 1).unwrap().remove(0);
+    let mut store = SessionStore::default();
+    let start = send(&input);
+    assert_eq!(start.sequence, Some(16));
+    store.apply(&start);
+    let first = r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"test-turn"}}"#;
+    std::fs::write(&path, format!("{first}\n{first}\n")).unwrap();
+    input["hook_event_name"] = json!("Stop");
+    for active in [false, true] {
+        input["stop_hook_active"] = json!(active);
+        let stop = send(&input);
+        assert_eq!(stop.kind, EventKind::TurnStarted);
+        assert_eq!(stop.sequence, start.sequence);
+        assert!(!store.apply(&stop).should_notify);
+        assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Running);
+        assert!(
+            !serde_json::to_string(&stop)
+                .unwrap()
+                .contains(path.to_str().unwrap())
+        );
+    }
+    input["hook_event_name"] = json!("UserPromptSubmit");
+    input["turn_id"] = json!("second");
+    assert_eq!(send(&input).sequence, Some(32));
+    let second = r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"second"}}"#;
+    std::fs::write(&path, format!("{first}\n{second}\n")).unwrap();
+    let next = send(&input);
+    assert_eq!(next.sequence, Some(32));
+    store.apply(&next);
+    assert_eq!(
+        store.snapshot().sessions[0].turn_id.as_deref(),
+        Some("second")
+    );
+    input["hook_event_name"] = json!("Interrupt");
+    assert_eq!(send(&input).sequence, Some(33));
+}
+
+#[test]
+fn ephemeral_uuid_turns_advance_even_with_same_millisecond_and_late_replay() {
+    use pet_core::{SessionStatus, SessionStore};
+    let mut store = SessionStore::default();
+    let mut input = fixture("start");
+    input["transcript_path"] = Value::Null;
+    for turn in [
+        "01a27824-c311-71f2-bfc7-e35f9b7dd187",
+        "01a27824-c311-71f2-bfc7-e35f9b7dd188",
+    ] {
+        input["turn_id"] = json!(turn);
+        input["hook_event_name"] = json!("UserPromptSubmit");
+        let start = normalize_codex(&input, &identity(), 1).unwrap().remove(0);
+        assert!(start.sequence.is_some());
+        store.apply(&start);
+        assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Running);
+        assert_eq!(store.snapshot().sessions[0].turn_id.as_deref(), Some(turn));
+        input["hook_event_name"] = json!("Stop");
+        let end = normalize_codex(&input, &identity(), 2).unwrap().remove(0);
+        assert!(store.apply(&end).should_notify);
+        assert_eq!(store.snapshot().sessions[0].status, SessionStatus::Unknown);
+    }
+    assert_eq!(store.snapshot().notifications.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_transcript_rejects_linked_files_directories_and_traversal() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let path = base.join("test-session.jsonl");
+    std::fs::write(&path, b"{}\n").unwrap();
+    symlink(&path, base.join("link.jsonl")).unwrap();
+    symlink(&base, base.join("linked")).unwrap();
+    std::fs::create_dir(base.join("child")).unwrap();
+    for path in [
+        base.join("link.jsonl"),
+        base.join("linked/test-session.jsonl"),
+        base.join("child/../test-session.jsonl"),
+    ] {
+        let mut input = fixture("start");
+        input["transcript_path"] = json!(path);
+        assert_eq!(
+            normalize_codex(&input, &identity(), 1).unwrap()[0].sequence,
+            None
+        );
+    }
+}

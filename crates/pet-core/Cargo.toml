@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 image-webp = "=0.2.4"
 png = "=0.18.1"
+uuid = "1.23.1"
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3.26.0"

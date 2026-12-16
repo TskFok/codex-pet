@@ -170,6 +170,20 @@ impl SessionEntry {
         if self.instance_id != event.identity.instance_id {
             return None;
         }
+        // 旧版 Hook 没有序号。仅在新版 Codex 提供水位时，使用宿主的完整
+        // UUIDv7 比较跨回合先后，也处理同一毫秒内前一轮已结束的情况。
+        if event.identity.source == Source::Codex
+            && event.sequence.is_some()
+            && self.projection.turn_id != event.turn_id
+            && let Some(next) = event.turn_id.as_deref().and_then(crate::codex::turn_uuid)
+            && let Some(previous) = self
+                .projection
+                .turn_id
+                .as_deref()
+                .and_then(crate::codex::turn_uuid)
+        {
+            return Some(next.cmp(&previous));
+        }
         Some(event.sequence?.cmp(&self.sequence?))
     }
 
@@ -206,6 +220,7 @@ pub struct SessionStore {
     resolved: HashSet<(SessionKey, Option<String>, String)>,
     // 明确回合的结束事实独立于当前投影和可见历史，裁剪历史不能使它复活。
     confirmed_turn_ends: HashSet<(SessionKey, String)>,
+    provisional_codex_errors: HashSet<(SessionKey, String)>,
     scoped_resolved: HashSet<(SessionKey, String, Option<String>, String)>,
     direct_resolved: HashSet<(SessionKey, DirectQuestionRef)>,
     notification_epochs: BTreeMap<String, String>,
@@ -224,6 +239,8 @@ pub(crate) struct SessionCheckpoint {
     resolved: HashSet<(SessionKey, Option<String>, String)>,
     confirmed_turn_ends: HashSet<(SessionKey, String)>,
     #[serde(default)]
+    provisional_codex_errors: HashSet<(SessionKey, String)>,
+    #[serde(default)]
     scoped_resolved: HashSet<(SessionKey, String, Option<String>, String)>,
     #[serde(default)]
     direct_resolved: HashSet<(SessionKey, DirectQuestionRef)>,
@@ -233,6 +250,24 @@ pub(crate) struct SessionCheckpoint {
 }
 
 impl SessionStore {
+    pub(crate) fn codex_turn_state(&self, key: &SessionKey, turn: &str) -> crate::codex::TurnState {
+        use crate::codex::TurnState;
+        let id = (key.clone(), turn.to_owned());
+        if self.provisional_codex_errors.contains(&id) {
+            TurnState::Provisional
+        } else if self.confirmed_turn_ends.contains(&id) {
+            TurnState::Confirmed
+        } else if self
+            .sessions
+            .get(key)
+            .is_some_and(|entry| entry.known_turns.contains(&Some(id.1)))
+        {
+            TurnState::Started
+        } else {
+            TurnState::Unseen
+        }
+    }
+
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -727,6 +762,32 @@ impl SessionStore {
             self.sessions.insert(key, entry);
             return notify;
         }
+        // 不可重试的 error 可以先通知。最终记录只订正同一条通知，保留已读、
+        // 清空和历史回合的语义，绝不重开已经确认的回合。
+        if key.source == Source::Codex
+            && let (Some(turn), EventKind::TurnEnded { outcome }) = (&event.turn_id, &event.kind)
+            && *outcome != TurnOutcome::Unknown
+            && event.event_id != crate::codex::error_id(&key, turn)
+            && self
+                .provisional_codex_errors
+                .remove(&(key.clone(), turn.clone()))
+        {
+            if !different_turn {
+                entry.terminal_status = Some(status_for_outcome(*outcome));
+                entry.projection.summary.clone_from(&event.summary);
+                restore_entry_status(&mut entry);
+            }
+            if let Some(note) = self.notifications.iter_mut().find(|note| {
+                note.key == key
+                    && note.turn_id == event.turn_id
+                    && matches!(note.kind, NotificationKind::TurnEnded { .. })
+            }) {
+                note.kind = NotificationKind::TurnEnded { outcome: *outcome };
+                note.summary.clone_from(&event.summary);
+            }
+            self.sessions.insert(key, entry);
+            return false;
+        }
         if event.turn_id.as_ref().is_some_and(|turn| {
             if let Some(generation) = &entry.observation {
                 generation.confirmed_ends.contains(turn)
@@ -753,6 +814,13 @@ impl SessionStore {
                 generation.confirmed_ends.insert(turn.clone());
             } else {
                 self.confirmed_turn_ends.insert((key.clone(), turn.clone()));
+                if key.source == Source::Codex
+                    && *outcome == TurnOutcome::Failed
+                    && event.event_id == crate::codex::error_id(&key, turn)
+                {
+                    self.provisional_codex_errors
+                        .insert((key.clone(), turn.clone()));
+                }
             }
             entry.projection.pending.retain(|pending| {
                 pending.lifetime == RequestLifetime::UntilResolved
@@ -794,6 +862,12 @@ impl SessionStore {
                 .pending
                 .retain(|pending| pending.lifetime == RequestLifetime::UntilResolved);
             entry.projection.turn_id.clone_from(&event.turn_id);
+            if matches!(event.identity.source, Source::Codex | Source::Antigravity) {
+                entry.projection.summary = None;
+            }
+            if event.identity.source == Source::Codex {
+                entry.sequence = None;
+            }
             entry.known_turns.insert(event.turn_id.clone());
             entry.terminal = false;
             entry.terminal_status = None;
