@@ -153,7 +153,7 @@ export function formatActivitySpeed(speed: number): string {
 
 export type SettingsTab = 'general' | Source;
 
-const SOURCES: readonly Source[] = ['codex', 'deepseek', 'antigravity'];
+const SOURCES: readonly Source[] = ['codex', 'deepseek', 'antigravity', 'claude_code'];
 
 const TAB_META: Record<SettingsTab, { title: string; subtitle: string }> = {
   general: {
@@ -171,6 +171,10 @@ const TAB_META: Record<SettingsTab, { title: string; subtitle: string }> = {
   antigravity: {
     title: sourceName.antigravity,
     subtitle: 'Antigravity 桌面端 / IDE / CLI 接入与通知静音',
+  },
+  claude_code: {
+    title: sourceName.claude_code,
+    subtitle: 'Claude Code CLI / IDE / 桌面端 Hooks 接入与通知静音',
   },
 };
 
@@ -203,6 +207,8 @@ function createNavIcon(doc: Document, tab: SettingsTab): SVGSVGElement {
   } else if (tab === 'deepseek') {
     add('path', { d: 'M10 3l6.25 3.5L10 10 3.75 6.5 10 3z' });
     add('path', { d: 'M3.75 10.25L10 13.75l6.25-3.5M3.75 13.75L10 17.25l6.25-3.5' });
+  } else if (tab === 'claude_code') {
+    add('path', { d: 'M10 2.75v14.5M2.75 10h14.5M4.9 4.9l10.2 10.2M15.1 4.9L4.9 15.1' });
   } else {
     add('circle', { cx: '10', cy: '10', r: '6.5' });
     add('path', { d: 'M7.5 12.5l1.6-4.1 4.1-1.6-1.6 4.1-4.1 1.6z' });
@@ -512,6 +518,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
       codex: toggle(),
       deepseek: toggle(),
       antigravity: toggle(),
+      claude_code: toggle(),
     };
   sound.name = 'sound';
   interactionSound.name = 'interactionSound';
@@ -616,6 +623,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     codex: el('div', '', 'source-list'),
     deepseek: el('div', '', 'source-list'),
     antigravity: el('div', '', 'source-list'),
+    claude_code: el('div', '', 'source-list'),
   };
   const navStatusDots: Partial<Record<Source, HTMLSpanElement>> = {};
 
@@ -1150,6 +1158,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     codex: programPanels.codex,
     deepseek: programPanels.deepseek,
     antigravity: programPanels.antigravity,
+    claude_code: programPanels.claude_code,
   };
   const tabButtons: Record<SettingsTab, HTMLButtonElement> = {} as Record<
     SettingsTab,
@@ -1214,7 +1223,13 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
   for (const s of SOURCES) nav.append(createNavTab(s));
 
   sidebar.append(brand, nav);
-  form.append(generalPanel, programPanels.codex, programPanels.deepseek, programPanels.antigravity);
+  form.append(
+    generalPanel,
+    programPanels.codex,
+    programPanels.deepseek,
+    programPanels.antigravity,
+    programPanels.claude_code,
+  );
   content.append(errors, report, form);
   shell.append(sidebar, content);
 
@@ -1232,6 +1247,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
       codex: [],
       deepseek: [],
       antigravity: [],
+      claude_code: [],
     };
     for (const item of values) {
       if (grouped[item.source]) grouped[item.source].push(item);
@@ -1255,7 +1271,8 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
             status,
             (source, action) => {
               void work(async () => {
-                const hookSource = source === 'codex' || source === 'antigravity';
+                const hookSource =
+                  source === 'codex' || source === 'antigravity' || source === 'claude_code';
                 if (
                   hookSource &&
                   !(await confirmChange(

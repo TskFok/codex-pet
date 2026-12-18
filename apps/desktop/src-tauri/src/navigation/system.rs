@@ -17,6 +17,7 @@ mod native {
             Source::Codex => (Some("codex://threads"), &["com.openai.codex"]),
             Source::Deepseek => (Some("dsh://open"), &["com.deepseek.harness"]),
             Source::Antigravity => (None, &["com.google.antigravity", "com.google.GeminiMacOS"]),
+            Source::ClaudeCode => (None, &["com.anthropic.claudefordesktop"]),
         };
         let workspace = NSWorkspace::sharedWorkspace();
         let matches_bundle = |url: &NSURL, expected_id: &str| {
@@ -36,15 +37,18 @@ mod native {
             .filter(|url| ids.iter().any(|id| matches_bundle(url, id)));
         let registered = handler.is_some();
         let app = handler.or_else(|| {
-            matches!(source, Source::Codex | Source::Antigravity)
-                .then(|| {
-                    ids.iter().find_map(|id| {
-                        workspace
-                            .URLForApplicationWithBundleIdentifier(&NSString::from_str(id))
-                            .filter(|url| matches_bundle(url, id))
-                    })
+            matches!(
+                source,
+                Source::Codex | Source::Antigravity | Source::ClaudeCode
+            )
+            .then(|| {
+                ids.iter().find_map(|id| {
+                    workspace
+                        .URLForApplicationWithBundleIdentifier(&NSString::from_str(id))
+                        .filter(|url| matches_bundle(url, id))
                 })
-                .flatten()
+            })
+            .flatten()
         })?;
         let path = PathBuf::from(app.path()?.to_string()).canonicalize().ok()?;
         if !valid_path(&path) {
@@ -65,7 +69,7 @@ mod native {
             Source::Deepseek => {
                 super::super::harness::archive_support(&path.join("Contents/Resources/app.asar"))?
             }
-            Source::Antigravity => false,
+            Source::Antigravity | Source::ClaudeCode => false,
         };
         Some(Desktop {
             path,
@@ -207,6 +211,7 @@ mod native {
             Source::Codex => "codex",
             Source::Deepseek => "dsh",
             Source::Antigravity => "antigravity",
+            Source::ClaudeCode => "claude",
         };
         let path = PathBuf::from(association(scheme, ASSOCSTR_EXECUTABLE)?);
         if !valid_path(&path) || !path.is_file() {
@@ -227,7 +232,7 @@ mod native {
                 }
                 super::super::harness::archive_support(&path.parent()?.join("resources/app.asar"))?
             }
-            Source::Antigravity => false,
+            Source::Antigravity | Source::ClaudeCode => false,
         };
         Some(Desktop {
             path,
@@ -239,8 +244,11 @@ mod native {
         if !path.is_file() {
             return Err(io::Error::other("来源应用已卸载"));
         }
-        if matches!(source, Source::Deepseek | Source::Antigravity) {
-            // Windows Electron cold/second-instance 接收单独的 URL 参数；Antigravity 仅唤起应用。
+        if matches!(
+            source,
+            Source::Deepseek | Source::Antigravity | Source::ClaudeCode
+        ) {
+            // Windows Electron cold/second-instance 接收单独的 URL 参数；Antigravity 与 Claude 仅唤起应用。
             Command::new(path).args(url).spawn()?;
             return Ok(());
         }

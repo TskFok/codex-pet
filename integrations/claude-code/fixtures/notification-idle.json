@@ -1,0 +1,14 @@
+{
+  "fixtureVersion": 1,
+  "evidence": "synthetic_documented_shape_not_live",
+  "input": {
+    "session_id": "0b3f6a52-7f4e-4a8e-9a39-3c1d2b4e5f60",
+    "transcript_path": "/测试/.claude/projects/示例/session.jsonl",
+    "cwd": "/测试/示例项目",
+    "permission_mode": "default",
+    "prompt_id": "prompt-1",
+    "hook_event_name": "Notification",
+    "notification_type": "idle_prompt",
+    "message": "仅测试空闲提示"
+  }
+}

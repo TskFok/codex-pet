@@ -5,6 +5,10 @@ use pet_bridge::{
     antigravity_install::{
         apply_antigravity_patch, plan_antigravity_install, plan_antigravity_remove,
     },
+    claude_code::{hook_session_id as claude_code_session_id, normalize_claude_code},
+    claude_code_install::{
+        apply_claude_code_patch, plan_claude_code_install, plan_claude_code_remove,
+    },
     codex::{MAX_HOOK_BYTES, hook_session_id, normalize_codex},
     delivery::deliver,
     hook_install::{HookPatch, apply_hook_patch, plan_hook_install, plan_hook_remove},
@@ -40,6 +44,12 @@ fn main() {
             antigravity_fallback_response(&arg_list)
         });
         println!("{response}");
+    } else if command.as_deref() == Some("claude-code") {
+        // 空 stdout + 退出码 0 对所有 Claude Code 事件都是无决定；UserPromptSubmit 的
+        // 文本输出会被注入上下文，因此成功与失败都不写 stdout。诊断绝不包含原始 JSON。
+        if let Err(error) = run_claude_code_hook(args.collect()) {
+            eprintln!("pet-bridge：{error}");
+        }
     } else {
         let all: Vec<_> = std::env::args().skip(1).collect();
         if let Err(error) = run_install(&all) {
@@ -285,6 +295,70 @@ fn run_antigravity_hook(args: &[String]) -> Result<&'static str, String> {
     }
     Ok(event.stdout_response())
 }
+fn run_claude_code_hook(args: Vec<String>) -> Result<(), String> {
+    let options = options(
+        &args,
+        &["--probe-dir", "--installation-id", "--instance-id"],
+    )?;
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .take(MAX_HOOK_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "无法读取 Hook 输入")?;
+    if bytes.len() as u64 > MAX_HOOK_BYTES {
+        return Err("Hook 输入超过 8 MiB，已忽略".into());
+    }
+    let input: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| "Hook 输入不是完整有效 JSON")?;
+    let probe = options.get("--probe-dir").map(PathBuf::from);
+    let installation_id = match options.get("--installation-id") {
+        Some(id) => {
+            if let Some(path) = &probe {
+                let _ = probe_identity(path)?;
+            }
+            uuid(id)?
+        }
+        None => probe_identity(
+            probe
+                .as_deref()
+                .ok_or("缺少安装 ID；探测请显式指定 --probe-dir")?,
+        )?,
+    };
+    let session = claude_code_session_id(&input)?;
+    let instance_id = options
+        .get("--instance-id")
+        .cloned()
+        .unwrap_or_else(|| format!("hook-session:{session}"));
+    let identity = SourceIdentity {
+        source: Source::ClaudeCode,
+        installation_id,
+        instance_id,
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "系统时间无效")?
+        .as_millis()
+        .try_into()
+        .map_err(|_| "系统时间溢出")?;
+    if let Some(directory) = probe {
+        let events =
+            normalize_claude_code(&input, &identity, now, &directory.join(".claude-code"))?;
+        for event in events {
+            let encoded = serde_json::to_vec(&event).map_err(|_| "事件序列化失败")?;
+            private_write(
+                &directory.join(format!("{}.json", event.event_id)),
+                &encoded,
+            )?;
+        }
+        return Ok(());
+    }
+    let paths = AppPaths::for_user().map_err(|_| "无法定位桌宠数据目录")?;
+    for event in normalize_claude_code(&input, &identity, now, &paths.root.join("claude-code"))? {
+        deliver(&event, &paths).map_err(|_| "无法投递 Claude Code 事件")?;
+    }
+    Ok(())
+}
+
 enum HarnessFailure {
     InvalidEvent(&'static str),
     Operation(String),
@@ -377,11 +451,18 @@ fn read_patch(path: &str) -> Result<HookPatch, String> {
         .map_err(|_| "计划清单不是有效 HookPatch".into())
 }
 fn run_install(args: &[String]) -> Result<(), String> {
-    let antigravity = match args.first().map(String::as_str) {
-        Some("hooks") => false,
-        Some("antigravity-hooks") => true,
+    #[derive(PartialEq)]
+    enum Host {
+        Codex,
+        Antigravity,
+        ClaudeCode,
+    }
+    let host = match args.first().map(String::as_str) {
+        Some("hooks") => Host::Codex,
+        Some("antigravity-hooks") => Host::Antigravity,
+        Some("claude-code-hooks") => Host::ClaudeCode,
         _ => {
-            return Err("用法：pet-bridge codex|antigravity …；或 pet-bridge hooks|antigravity-hooks plan-install|plan-remove|apply --config 路径 …".into());
+            return Err("用法：pet-bridge codex|antigravity|claude-code …；或 pet-bridge hooks|antigravity-hooks|claude-code-hooks plan-install|plan-remove|apply --config 路径 …".into());
         }
     };
     let action = args.get(1).map(String::as_str).ok_or("缺少安装操作")?;
@@ -399,29 +480,36 @@ fn run_install(args: &[String]) -> Result<(), String> {
     let plan = required(&options, "--plan")?;
     if action == "apply" {
         let patch = read_patch(plan)?;
-        if antigravity {
-            apply_antigravity_patch(config, &patch)?;
-            println!("已应用显式 Antigravity Hook 计划；新会话启动后将自动生效。");
-        } else {
-            apply_hook_patch(config, &patch)?;
-            println!("已应用显式 Hook 计划；请在 Codex 中检查并信任配置。");
+        match host {
+            Host::Antigravity => {
+                apply_antigravity_patch(config, &patch)?;
+                println!("已应用显式 Antigravity Hook 计划；新会话启动后将自动生效。");
+            }
+            Host::ClaudeCode => {
+                apply_claude_code_patch(config, &patch)?;
+                println!("已应用显式 Claude Code Hook 计划；新会话启动后将自动生效。");
+            }
+            Host::Codex => {
+                apply_hook_patch(config, &patch)?;
+                println!("已应用显式 Hook 计划；请在 Codex 中检查并信任配置。");
+            }
         }
         return Ok(());
     }
     let existing = read_config(config)?;
     let patch = if action == "plan-install" {
         let bridge = Path::new(required(&options, "--bridge")?);
-        if antigravity {
-            plan_antigravity_install(&existing, bridge)?
-        } else {
-            plan_hook_install(&existing, bridge)?
+        match host {
+            Host::Antigravity => plan_antigravity_install(&existing, bridge)?,
+            Host::ClaudeCode => plan_claude_code_install(&existing, bridge)?,
+            Host::Codex => plan_hook_install(&existing, bridge)?,
         }
     } else {
         let manifest = read_patch(required(&options, "--manifest")?)?;
-        if antigravity {
-            plan_antigravity_remove(&existing, &manifest)?
-        } else {
-            plan_hook_remove(&existing, &manifest)?
+        match host {
+            Host::Antigravity => plan_antigravity_remove(&existing, &manifest)?,
+            Host::ClaudeCode => plan_claude_code_remove(&existing, &manifest)?,
+            Host::Codex => plan_hook_remove(&existing, &manifest)?,
         }
     };
     private_write(

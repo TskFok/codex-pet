@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-18",
+  "supportScope": {
+    "claudeCode": "tiered_lifecycle_and_notification_attention_with_application_launch",
+    "precisePendingSync": "notification_prompt_resolved_by_next_tool_or_elicitation_result",
+    "preciseSessionDeepLink": "unsupported_fallback_to_claude_desktop_application_and_copy_session_id"
+  },
+  "hosts": [
+    {
+      "kind": "user_settings_hooks",
+      "surfaces": ["claude_code_cli", "claude_code_ide_extensions", "claude_desktop_code"],
+      "configPath": "${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json",
+      "liveHookExecution": "unverified"
+    }
+  ],
+  "normalization": {
+    "UserPromptSubmit": "turn_started_turn_id_prompt_id",
+    "Stop": {
+      "noRunningBackgroundTasks": "turn_ended_completed",
+      "runningBackgroundTasks": "turn_started_reaffirm_same_prompt_id",
+      "backgroundTaskWithoutStatus": "treated_as_running"
+    },
+    "StopFailure": "turn_ended_failed_static_quota_summary_for_rate_limit_or_billing_error",
+    "Interrupt": "turn_ended_interrupted",
+    "Notification": {
+      "permission_prompt": "attention_requested_approval",
+      "elicitation_dialog": "attention_requested_answer",
+      "elicitation_url_dialog": "attention_requested_answer",
+      "other": "ignored_by_matcher"
+    },
+    "PostToolUse_PostToolUseFailure_PermissionDenied_ElicitationResult": "attention_resolved_only_when_marker_exists_otherwise_no_event",
+    "subagentLifecycle": "events_with_agent_id_ignored_for_start_and_end",
+    "PreToolUse_PermissionRequest": "unsubscribed_to_avoid_interfering_with_host_permission_decisions",
+    "stdout": "always_empty"
+  },
+  "identity": {
+    "installation": "persisted_uuid_in_hook_command_and_manifest",
+    "sessionId": "session_id",
+    "turnId": "prompt_id_or_absent",
+    "fallbackInstance": "hook-session:<session_id>",
+    "projectContext": "basename_only_from_cwd_without_directory",
+    "sequence": "occurred_ms_times_4_plus_phase_start0_attention1_resolved2_end3",
+    "attentionMarker": "app_data/claude-code/<sha256(installation_id,session_id)>.json_opaque_ids_only",
+    "snapshots": false,
+    "disconnectionInference": false
+  },
+  "installation": {
+    "defaultEvents": [
+      "UserPromptSubmit",
+      "Stop",
+      "StopFailure",
+      "Interrupt",
+      "Notification",
+      "PostToolUse",
+      "PostToolUseFailure",
+      "PermissionDenied",
+      "ElicitationResult"
+    ],
+    "notificationMatcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog",
+    "timeoutSeconds": 1,
+    "ownedGroupIdentification": "single_command_handler_matching_quoted_bridge_claude_code_installation_id",
+    "installationUuid": "preserved_across_path_upgrade",
+    "changedOwnedGroup": "conflict_error_without_overwriting",
+    "uninstall": "use_latest_applied_manifest_preserve_other_settings_and_third_party_hooks"
+  },
+  "eventSchemaVersion": 2,
+  "navigation": {
+    "macosOfficialBundleIds": ["com.anthropic.claudefordesktop"],
+    "windowsProtocolScheme": "claude",
+    "supportsSessionDeepLink": false,
+    "applicationOnlyRequiresExplicitAction": true,
+    "fallbackAction": "copy_session_id"
+  },
+  "verification": {
+    "evidence": "synthetic_fixtures_temp_directory_and_cli_probe_tests",
+    "liveHookExecution": "unverified",
+    "windowsGitBashCommand": "unverified"
+  },
+  "sources": [
+    "https://code.claude.com/docs/en/hooks",
+    "https://code.claude.com/docs/en/env-vars"
+  ]
+}

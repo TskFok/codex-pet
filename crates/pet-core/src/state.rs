@@ -862,7 +862,10 @@ impl SessionStore {
                 .pending
                 .retain(|pending| pending.lifetime == RequestLifetime::UntilResolved);
             entry.projection.turn_id.clone_from(&event.turn_id);
-            if matches!(event.identity.source, Source::Codex | Source::Antigravity) {
+            if matches!(
+                event.identity.source,
+                Source::Codex | Source::Antigravity | Source::ClaudeCode
+            ) {
                 entry.projection.summary = None;
             }
             if event.identity.source == Source::Codex {

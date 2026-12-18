@@ -1,0 +1,105 @@
+{
+  "description": "仅供结构审阅；请用 pet-bridge claude-code-hooks plan-install 生成实际路径与安装 ID，不直接安装此模板",
+  "hooks": {
+    "ElicitationResult": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ],
+        "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog"
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "'/替换为绝对路径/pet-bridge' claude-code --installation-id 00000000-0000-4000-8000-000000000000",
+            "timeout": 1,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

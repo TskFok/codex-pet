@@ -37,7 +37,10 @@ export function presentation(
   const runningTurns = new Map<string, string>();
   for (const s of snap.sessions) {
     if (
-      (s.key.source === 'deepseek' || s.key.source === 'codex' || s.key.source === 'antigravity') &&
+      (s.key.source === 'deepseek' ||
+        s.key.source === 'codex' ||
+        s.key.source === 'antigravity' ||
+        s.key.source === 'claude_code') &&
       s.status === 'running' && s.turnId !== undefined
     ) {
       runningTurns.set(keyId(s.key), s.turnId);

@@ -8,6 +8,10 @@ use pet_bridge::{
         apply_antigravity_patch_with_backup, inspect_antigravity_hooks, plan_antigravity_install,
         plan_antigravity_remove,
     },
+    claude_code_install::{
+        apply_claude_code_patch_with_backup, inspect_claude_code_hooks, plan_claude_code_install,
+        plan_claude_code_remove,
+    },
     hook_install::{
         HookPatch, apply_hook_patch_with_backup, inspect_hook_entries, plan_hook_install,
         plan_hook_remove,
@@ -74,6 +78,7 @@ struct Locations {
     paths: AppPaths,
     config: PathBuf,
     antigravity_config: PathBuf,
+    claude_config: PathBuf,
     dsh_home: PathBuf,
     profiles_dir: PathBuf,
     bridge: PathBuf,
@@ -99,9 +104,14 @@ impl Locations {
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".gemini").join("config"))
             .join("hooks.json");
+        let claude_config = profile_home("CLAUDE_CONFIG_DIR", ".claude").join("settings.json");
         let dsh_home = profile_home("DSH_HOME", ".dsh");
         let profiles_dir = dsh_home.join("profiles");
-        if !config.is_absolute() || !antigravity_config.is_absolute() || !dsh_home.is_absolute() {
+        if !config.is_absolute()
+            || !antigravity_config.is_absolute()
+            || !claude_config.is_absolute()
+            || !dsh_home.is_absolute()
+        {
             return Err(failure("来源配置根目录必须是绝对路径"));
         }
         let exe = env::current_exe().map_err(failure)?;
@@ -126,6 +136,7 @@ impl Locations {
             paths: notification_paths()?,
             config,
             antigravity_config,
+            claude_config,
             dsh_home,
             profiles_dir,
             bridge,
@@ -266,6 +277,53 @@ fn antigravity_cli_version() -> Option<String> {
         env::split_paths(&p)
             .filter(|d| d.is_absolute())
             .map(|d| d.join(if cfg!(windows) { "agy.exe" } else { "agy" }))
+            .find(|p| p.is_file())
+    })?;
+    let mut cmd = Command::new(&exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(15)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut data = String::new();
+    child
+        .stdout
+        .take()?
+        .take(256)
+        .read_to_string(&mut data)
+        .ok()?;
+    parse_cli_version(&data)
+}
+fn claude_code_version() -> Option<String> {
+    let exe = env::var_os("PATH").and_then(|p| {
+        env::split_paths(&p)
+            .filter(|d| d.is_absolute())
+            .map(|d| {
+                d.join(if cfg!(windows) {
+                    "claude.exe"
+                } else {
+                    "claude"
+                })
+            })
             .find(|p| p.is_file())
     })?;
     let mut cmd = Command::new(&exe);
@@ -746,40 +804,7 @@ fn antigravity_apply(loc: &Locations, action: Action) -> Result<InstallReport> {
             if owned.is_empty() {
                 return Ok(InstallReport::default());
             }
-            let parent = loc
-                .antigravity_config
-                .parent()
-                .ok_or_else(|| failure("配置路径无父目录"))?;
-            let mut verified = Vec::new();
-            for entry in fs::read_dir(parent).map_err(failure)? {
-                let entry = entry.map_err(failure)?;
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if !name.starts_with(".hooks.json.pet-bridge.")
-                    || !name.ends_with(".manifest.json")
-                    || !entry.file_type().map_err(failure)?.is_file()
-                {
-                    continue;
-                }
-                let Some(data) = read_optional(&entry.path())? else {
-                    continue;
-                };
-                if let Ok(receipt) = serde_json::from_slice::<HookPatch>(&data) {
-                    for hash in receipt.owned_entry_ids {
-                        if owned.contains(&hash) && !verified.contains(&hash) {
-                            verified.push(hash);
-                        }
-                    }
-                }
-            }
-            if verified.len() != owned.len() {
-                return Err(failure("自有配置缺少对应安装清单，请检查备份与来源设置"));
-            }
-            let receipt = HookPatch {
-                before_hash: String::new(),
-                after_bytes: vec![],
-                owned_entry_ids: verified,
-            };
+            let receipt = verified_receipt(&loc.antigravity_config, &owned)?;
             plan_antigravity_remove(&bytes, &receipt).map_err(failure)?
         }
     };
@@ -798,6 +823,150 @@ fn antigravity_apply(loc: &Locations, action: Action) -> Result<InstallReport> {
     })
 }
 
+fn claude_code_evidence(loc: &Locations) -> Result<(Option<String>, usize, bool)> {
+    read_optional(&loc.claude_config).and_then(|bytes| {
+        let bytes = bytes.unwrap_or_default();
+        let (id, mut rows) = inspect_claude_code_hooks(&bytes).map_err(failure)?;
+        let complete = if id.is_some() {
+            let mut expected = plan_claude_code_install(&bytes, &loc.bridge)
+                .map_err(failure)?
+                .owned_entry_ids;
+            expected.sort();
+            rows.sort();
+            rows == expected
+        } else {
+            false
+        };
+        Ok((id, rows.len(), complete))
+    })
+}
+fn claude_code_status(loc: &Locations, version: Option<String>) -> IntegrationStatus {
+    let (id, count, complete, problem) = match claude_code_evidence(loc) {
+        Ok((id, count, complete)) => (id, count, complete, None),
+        Err(e) => (None, 0, false, Some(e.message)),
+    };
+    let problem = problem.or_else(|| {
+        let mut notes = Vec::new();
+        if !loc.claude_config.parent().is_some_and(Path::is_dir) {
+            notes.push("尚未发现 Claude Code 配置目录，安装时将自动创建。");
+        }
+        if version.is_none() {
+            notes.push("未在 PATH 中识别到 claude CLI 版本。");
+        }
+        if !loc.bridge.is_file() {
+            notes.push("缺少配套 pet-bridge。");
+        }
+        if count > 0 && !complete {
+            notes.push("配置中只有部分或旧路径自有条目，请检查后重新安装。");
+        }
+        notes.push(
+            "写入用户级 settings.json，由 Claude Code CLI、IDE 扩展与 Claude 桌面端 Code 共用。",
+        );
+        Some(notes.join(""))
+    });
+    IntegrationStatus {
+        source: Source::ClaudeCode,
+        host: "Claude Code（CLI / IDE / 桌面端）",
+        installation_id: id,
+        installed: complete,
+        target: loc.claude_config.clone(),
+        problem,
+        capabilities: caps(&[
+            ("回合开始", Level::Unverified),
+            ("回合结束 / 中断 / 失败", Level::Unverified),
+            ("权限确认与提问提醒", Level::Unverified),
+            ("项目目录识别", Level::Unverified),
+            ("精确会话跳转（支持打开应用与复制 ID）", Level::Unsupported),
+        ]),
+        version,
+    }
+}
+/// 从同目录的安装清单中核对自有条目，缺少清单时拒绝撤销。
+fn verified_receipt(config: &Path, owned: &[String]) -> Result<HookPatch> {
+    let parent = config.parent().ok_or_else(|| failure("配置路径无父目录"))?;
+    let prefix = format!(
+        ".{}.pet-bridge.",
+        config
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| failure("配置文件名无效"))?
+    );
+    let mut verified = Vec::new();
+    for entry in fs::read_dir(parent).map_err(failure)? {
+        let entry = entry.map_err(failure)?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(&prefix)
+            || !name.ends_with(".manifest.json")
+            || !entry.file_type().map_err(failure)?.is_file()
+        {
+            continue;
+        }
+        let Some(data) = read_optional(&entry.path())? else {
+            continue;
+        };
+        if let Ok(receipt) = serde_json::from_slice::<HookPatch>(&data) {
+            for hash in receipt.owned_entry_ids {
+                if owned.contains(&hash) && !verified.contains(&hash) {
+                    verified.push(hash);
+                }
+            }
+        }
+    }
+    if verified.len() != owned.len() {
+        return Err(failure("自有配置缺少对应安装清单，请检查备份与来源设置"));
+    }
+    Ok(HookPatch {
+        before_hash: String::new(),
+        after_bytes: vec![],
+        owned_entry_ids: verified,
+    })
+}
+fn claude_code_apply(loc: &Locations, action: Action) -> Result<InstallReport> {
+    let bytes = read_optional(&loc.claude_config)?.unwrap_or_default();
+    let (_id, owned) = inspect_claude_code_hooks(&bytes).map_err(failure)?;
+    let patch = match action {
+        Action::Install => {
+            if !loc.bridge.is_file() {
+                return Err(failure("缺少配套 pet-bridge，请修复桌宠安装"));
+            }
+            if let Some(parent) = loc.claude_config.parent() {
+                match fs::symlink_metadata(parent) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() || !meta.is_dir() {
+                            return Err(failure("Claude Code 配置目录无效"));
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        fs::create_dir_all(parent).map_err(failure)?;
+                    }
+                    Err(e) => return Err(failure(e)),
+                }
+            }
+            plan_claude_code_install(&bytes, &loc.bridge).map_err(failure)?
+        }
+        Action::Remove => {
+            if owned.is_empty() {
+                return Ok(InstallReport::default());
+            }
+            let receipt = verified_receipt(&loc.claude_config, &owned)?;
+            plan_claude_code_remove(&bytes, &receipt).map_err(failure)?
+        }
+    };
+    let backup =
+        apply_claude_code_patch_with_backup(&loc.claude_config, &patch).map_err(failure)?;
+    Ok(InstallReport {
+        changed: backup.is_some(),
+        backup_path: backup,
+        owned_entry_ids: patch.owned_entry_ids,
+        warnings: if matches!(action, Action::Install) {
+            vec!["已写入 Claude Code 用户设置，将在新会话中自动生效；已运行的会话可在 /hooks 中查看。".into()]
+        } else {
+            Vec::new()
+        },
+        ..Default::default()
+    })
+}
 fn harness_apply(loc: &Locations, action: Action) -> Result<InstallReport> {
     if matches!(action, Action::Remove) {
         return Ok(InstallReport {
@@ -945,6 +1114,18 @@ fn navigation_target_for_locations(
                 source,
             })))
         }
+        Source::ClaudeCode => {
+            let (id, _, complete) = claude_code_evidence(loc)?;
+            Ok(id
+                .filter(|id| complete && id == expected_id)
+                .map(|installation_id| {
+                    navigation::Target::Desktop(Registration {
+                        desktop: system::desktop(source),
+                        installation_id,
+                        source,
+                    })
+                }))
+        }
         Source::Antigravity => {
             let (id, _, complete) = antigravity_evidence(loc)?;
             Ok(id
@@ -989,6 +1170,7 @@ pub async fn integration_status(app: tauri::AppHandle) -> Result<Vec<Integration
             }),
         );
         statuses.push(antigravity_status(&loc, antigravity_version()));
+        statuses.push(claude_code_status(&loc, claude_code_version()));
         Ok(statuses)
     })
     .await
@@ -1008,6 +1190,7 @@ pub async fn apply_integration(
             Source::Codex => codex_apply(&loc, action),
             Source::Deepseek => harness_apply(&loc, action),
             Source::Antigravity => antigravity_apply(&loc, action),
+            Source::ClaudeCode => claude_code_apply(&loc, action),
         }
     })
     .await
@@ -1025,6 +1208,7 @@ mod tests {
         let config = root.join("codex/hooks.json");
         fs::create_dir(config.parent().unwrap()).unwrap();
         let antigravity_config = root.join("gemini/config/hooks.json");
+        let claude_config = root.join("claude/settings.json");
         let bridge = root.join("真实路径 pet-bridge");
         fs::write(&bridge, b"test").unwrap();
         let dsh_home = root.join("dsh");
@@ -1032,6 +1216,7 @@ mod tests {
             paths: AppPaths::under(&root.join("app")),
             config,
             antigravity_config,
+            claude_config,
             bridge,
             profiles_dir: dsh_home.join("profiles"),
             dsh_home,
@@ -1364,5 +1549,50 @@ mod tests {
         let final_config = read_json(&loc.antigravity_config).unwrap().unwrap();
         assert_eq!(final_config, foreign);
         assert!(!antigravity_status(&loc, None).installed);
+    }
+    #[test]
+    fn claude_code_install_keeps_other_settings_registers_identity_and_removes_cleanly() {
+        let temp = tempfile::tempdir().unwrap();
+        let loc = locations(&temp);
+        fs::create_dir_all(loc.claude_config.parent().unwrap()).unwrap();
+        let foreign = json!({"type": "command", "command": "echo 第三方"});
+        fs::write(
+            &loc.claude_config,
+            serde_json::to_vec(&json!({
+                "model": "opus",
+                "permissions": {"allow": ["Bash(ls)"]},
+                "hooks": {"Stop": [{"hooks": [foreign.clone()]}]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!claude_code_status(&loc, Some("2.1.0".into())).installed);
+        let report = claude_code_apply(&loc, Action::Install).unwrap();
+        assert!(report.changed);
+        assert!(!claude_code_apply(&loc, Action::Install).unwrap().changed);
+        let status = claude_code_status(&loc, None);
+        assert!(status.installed);
+        let id = status.installation_id.clone().unwrap();
+        assert!(matches!(
+            navigation_target_for_locations(&loc, Source::ClaudeCode, &id).unwrap(),
+            Some(navigation::Target::Desktop(Registration {
+                source: Source::ClaudeCode,
+                ..
+            }))
+        ));
+        let installed = read_json(&loc.claude_config).unwrap().unwrap();
+        assert_eq!(installed["model"], "opus");
+        assert_eq!(installed["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        assert!(claude_code_apply(&loc, Action::Remove).unwrap().changed);
+        let removed = read_json(&loc.claude_config).unwrap().unwrap();
+        assert_eq!(
+            removed,
+            json!({
+                "model": "opus",
+                "permissions": {"allow": ["Bash(ls)"]},
+                "hooks": {"Stop": [{"hooks": [foreign]}]}
+            })
+        );
+        assert!(!claude_code_status(&loc, None).installed);
     }
 }

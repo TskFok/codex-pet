@@ -395,7 +395,7 @@ it('在同级结束提醒中按会话时间选中中断或完成，且中断通�
   expect(presentation(snap, [])).toMatchObject({ state: 'interrupted', animationKey: result.animationKey });
 });
 
-it.each(['deepseek', 'codex', 'antigravity'] as const)('%s 新回合运行时隐藏上一回合未读结束，新回合结束后展示本轮提醒', source => {
+it.each(['deepseek', 'codex', 'antigravity', 'claude_code'] as const)('%s 新回合运行时隐藏上一回合未读结束，新回合结束后展示本轮提醒', source => {
   const key = { source, installationId: 'local', sessionId: 's' };
   const snap: PetSnapshot = {
     revision: 1,

@@ -82,7 +82,7 @@ pub fn open_session(
     let url = match intent {
         OpenIntent::Session => session_url(key)?,
         OpenIntent::Application => match key.source {
-            Source::Codex | Source::Antigravity => None,
+            Source::Codex | Source::Antigravity | Source::ClaudeCode => None,
             Source::Deepseek => Some("dsh://open".into()),
         },
     };
@@ -201,7 +201,7 @@ fn session_url(key: &SessionKey) -> Result<Option<String>, NavigationError> {
             "dsh://session/{}",
             encode_harness_session_id(id)?
         ))),
-        Source::Antigravity => {
+        Source::Antigravity | Source::ClaudeCode => {
             encode_harness_session_id(id)?;
             Ok(None)
         }

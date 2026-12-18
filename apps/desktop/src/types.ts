@@ -85,7 +85,7 @@ export interface PetManifest {
   helmetFx?: HelmetFxConfig;
 }
 
-export type Source = 'codex' | 'deepseek' | 'antigravity';
+export type Source = 'codex' | 'deepseek' | 'antigravity' | 'claude_code';
 export interface SessionKey {
   source: Source;
   installationId: string;

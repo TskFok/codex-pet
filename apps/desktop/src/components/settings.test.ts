@@ -231,7 +231,7 @@ it('设置页将常规配置与各程序配置分标签展示，并在对应程�
   const stop = await mountSettings(root);
   try {
     const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.map((t) => t.dataset.tab)).toEqual(['general', 'codex', 'deepseek', 'antigravity']);
+    expect(tabs.map((t) => t.dataset.tab)).toEqual(['general', 'codex', 'deepseek', 'antigravity', 'claude_code']);
     expect(tabs[0].textContent).toContain('常规');
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
 
