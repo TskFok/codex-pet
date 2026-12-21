@@ -7,6 +7,9 @@ macOS / Windows 双平台独立桌宠（基于 Tauri 2、Rust 与 TypeScript/Can
 - Rust 1.93.1（`rust-toolchain.toml`）
 - Node.js `>=24.9.0`（CI 通过 `.node-version` 固定使用 `24.11.1` LTS）
 - pnpm 10.28.2（根 `package.json`）
+- [Git LFS](https://git-lfs.com/)：`*.vrm`、`*.glb`、`*.blend`、`*.vrma` 均由 LFS 管理（见 `.gitattributes`），克隆前先执行一次 `git lfs install`。只需构建、不改模型时可跳过 Blender 源工程：`git lfs pull --exclude="*.blend,pet-output/*/*-rigged.glb"`。
+
+> 2026-12-21 起仓库历史已用 `git lfs migrate` 改写，此前的本地克隆无法直接 `pull`，请重新克隆（或 `git fetch && git reset --hard origin/main`）。
 
 从仓库根目录执行常规检查：
 

@@ -24,6 +24,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # 模型走 Git LFS：只拉取运行时与测试用到的文件，跳过 pet-output 下的 Blender 源工程与中间 .glb，
+      # 并按对象清单缓存 .git/lfs/objects，避免每次构建都消耗 LFS 带宽。
+      - name: 生成 LFS 对象清单
+        shell: bash
+        run: git lfs ls-files --long --exclude="*.blend,pet-output/*/*-rigged.glb" | cut -d' ' -f1 | sort > .lfs-assets-id
+      - uses: actions/cache@v4
+        with:
+          path: .git/lfs/objects
+          key: lfs-${{ hashFiles('.lfs-assets-id') }}
+          enableCrossOsArchive: true
+      - name: 拉取 LFS 模型
+        shell: bash
+        run: git lfs pull --exclude="*.blend,pet-output/*/*-rigged.glb"
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.2
