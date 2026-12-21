@@ -12,6 +12,7 @@ mod tray;
 mod windows;
 
 use broker::{BrokerHandle, BrokerStartup, BrokerView};
+use parking_lot::{Mutex, RwLock};
 use pet_core::{AppPaths, PetSnapshot, StorageError};
 use platform::{Playback, PlaybackSignal};
 use serde::Serialize;
@@ -19,7 +20,7 @@ use std::{
     fs,
     io::Write,
     sync::{
-        Mutex, OnceLock, RwLock,
+        OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -74,7 +75,7 @@ impl NotificationRuntime {
 
     pub(crate) fn has_urgent_attention(&self) -> bool {
         let allow_subagents = self.notify_subagents.load(Ordering::Relaxed);
-        match &*self.connection.read().unwrap() {
+        match &*self.connection.read() {
             NotificationConnection::Ready(view) => view.snapshot().sessions.iter().any(|session| {
                 session.status == pet_core::SessionStatus::NeedsAttention
                     && (allow_subagents || !session.is_subagent_session())
@@ -84,7 +85,7 @@ impl NotificationRuntime {
     }
 
     fn status(&self) -> NotificationService {
-        match &*self.connection.read().unwrap() {
+        match &*self.connection.read() {
             NotificationConnection::Starting => NotificationService::Starting,
             NotificationConnection::Ready(view) => match view.fault() {
                 Some(message) => NotificationService::Unavailable { message },
@@ -132,7 +133,7 @@ impl NotificationRuntime {
             let (pending, result) = match started {
                 Ok(result) => result,
                 Err(error) => {
-                    *self.connection.write().unwrap() = NotificationConnection::Unavailable;
+                    *self.connection.write() = NotificationConnection::Unavailable;
                     eprintln!("桌宠通知：通知启动任务中断，{error}");
                     return None;
                 }
@@ -142,7 +143,7 @@ impl NotificationRuntime {
                 Ok(broker) => return Some(broker),
                 Err(error) => format!("无法启动本机通知服务，{error}"),
             };
-            *self.connection.write().unwrap() = NotificationConnection::Unavailable;
+            *self.connection.write() = NotificationConnection::Unavailable;
             if last_failure.as_ref() != Some(&failure) {
                 eprintln!("桌宠通知：{failure}，将在后台重试");
                 last_failure = Some(failure);
@@ -159,7 +160,7 @@ impl NotificationRuntime {
 
 #[tauri::command]
 fn pet_snapshot(state: tauri::State<'_, NotificationRuntime>) -> Option<PetSnapshot> {
-    match &*state.connection.read().unwrap() {
+    match &*state.connection.read() {
         NotificationConnection::Ready(view) => Some(view.snapshot()),
         _ => None,
     }
@@ -187,7 +188,7 @@ fn start_notifications(app: tauri::AppHandle) {
             Ok(paths) => paths,
             Err(error) => {
                 eprintln!("桌宠通知：无法定位本机应用数据目录，{error}");
-                *state.connection.write().unwrap() = NotificationConnection::Unavailable;
+                *state.connection.write() = NotificationConnection::Unavailable;
                 return;
             }
         };
@@ -196,7 +197,7 @@ fn start_notifications(app: tauri::AppHandle) {
         };
         let mut updates = broker.subscribe();
         let mut exit = state.exit.subscribe();
-        *state.connection.write().unwrap() = NotificationConnection::Ready(broker.view());
+        *state.connection.write() = NotificationConnection::Ready(broker.view());
         let initial = broker.snapshot();
         let mut last_revision = initial.revision;
         let _ = app.emit("pet:snapshot", initial);
@@ -219,7 +220,7 @@ fn start_notifications(app: tauri::AppHandle) {
             .await
             .ok();
     });
-    *target.state::<NotificationRuntime>().worker.lock().unwrap() = Some(worker);
+    *target.state::<NotificationRuntime>().worker.lock() = Some(worker);
 }
 
 #[derive(Serialize)]
@@ -317,7 +318,7 @@ fn record_diagnostic(
         return Err("诊断报告超过 1 MiB".into());
     }
     if let Some(directory) = std::env::var_os("PET_DIAGNOSTICS_DIR") {
-        let _guard = state.0.lock().map_err(|e| e.to_string())?;
+        let _guard = state.0.lock();
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         let path = std::path::PathBuf::from(directory).join("runtime.jsonl");
         let mut file = fs::OpenOptions::new()
@@ -512,7 +513,7 @@ pub fn run() {
             autonomy::shutdown(app);
             let state = app.state::<NotificationRuntime>();
             state.exit.send_replace(true);
-            let worker = state.worker.lock().unwrap().take();
+            let worker = state.worker.lock().take();
             if let Some(worker) = worker {
                 let _ = tauri::async_runtime::block_on(worker);
             }

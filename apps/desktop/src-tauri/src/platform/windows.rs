@@ -5,7 +5,8 @@ use crate::{
     },
     windows::{AlphaMask, BubbleInput, PointerPosition, PointerSample},
 };
-use std::{ffi::c_void, io, sync::Mutex};
+use parking_lot::Mutex;
+use std::{ffi::c_void, io};
 use tauri::{Manager, PhysicalPosition, PhysicalSize};
 
 #[repr(C)]
@@ -85,7 +86,7 @@ fn refresh_region(window: &tauri::WebviewWindow, input: Option<InputRegion>) -> 
     let handle = window.hwnd()?.0;
     let state = window.state::<Mutex<InputRegion>>();
     // SetWindowRgn 会同步产生新的 Resized，忽略此递归通知。
-    let Ok(mut state) = state.try_lock() else {
+    let Some(mut state) = state.try_lock() else {
         if input.is_some() {
             return Err(io::Error::other("桌宠区域正在更新").into());
         }
@@ -157,7 +158,7 @@ pub(super) fn update_hit_region(
 pub(super) fn sample_pointer(window: &tauri::WebviewWindow) -> Option<PointerSample> {
     let hwnd = window.hwnd().ok()?.0;
     let state = window.state::<Mutex<InputRegion>>();
-    let state = state.try_lock().ok()?;
+    let state = state.try_lock()?;
     let mask = state.pet_mask.as_ref().unwrap_or(&state.mask);
     if mask.width == 0 {
         return None;

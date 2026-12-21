@@ -8,6 +8,7 @@ use axum::{
     routing::post,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use parking_lot::RwLock;
 use pet_bridge::{
     delivery::{Discovery, EVENTS_ROUTE},
     outbox::Outbox,
@@ -20,7 +21,7 @@ use std::{
     fs, io,
     net::{Ipv4Addr, TcpListener},
     sync::{
-        Arc, RwLock,
+        Arc,
         mpsc::{self, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -86,7 +87,7 @@ impl BrokerView {
     }
 
     pub(crate) fn snapshot(&self) -> PetSnapshot {
-        self.0.latest.read().unwrap().clone()
+        self.0.latest.read().clone()
     }
 
     pub(crate) async fn history(&self, action: HistoryAction) -> Result<PetSnapshot, BrokerError> {
@@ -104,14 +105,13 @@ impl BrokerView {
         self.0
             .faults
             .read()
-            .unwrap()
             .first()
             .copied()
             .map(FaultStage::message)
     }
 
     fn set_fault(&self, stage: FaultStage, _error: &BrokerError) {
-        let mut faults = self.0.faults.write().unwrap();
+        let mut faults = self.0.faults.write();
         if !faults.contains(&stage) {
             faults.push(stage);
             drop(faults);
@@ -125,19 +125,14 @@ impl BrokerView {
         result: Result<T, BrokerError>,
     ) -> Result<T, BrokerError> {
         match &result {
-            Ok(_) => self
-                .0
-                .faults
-                .write()
-                .unwrap()
-                .retain(|fault| *fault != stage),
+            Ok(_) => self.0.faults.write().retain(|fault| *fault != stage),
             Err(error) => self.set_fault(stage, error),
         }
         result
     }
 
     fn publish(&self, snapshot: PetSnapshot) {
-        let mut latest = self.0.latest.write().unwrap();
+        let mut latest = self.0.latest.write();
         if latest.revision != snapshot.revision {
             *latest = snapshot;
             let _ = self.0.updates.send(latest.clone());
@@ -186,7 +181,7 @@ impl BrokerStartup {
         writer.drain(None, &view)?;
         writer.sync_cursors();
         writer.reconcile(&view);
-        *view.0.latest.write().unwrap() = writer.journal.snapshot();
+        *view.0.latest.write() = writer.journal.snapshot();
 
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
@@ -704,7 +699,8 @@ mod tests {
 
     #[test]
     fn interrupted_confirmation_retries_its_ids_even_after_another_scan_finished_cleanup() {
-        use std::{path::PathBuf, sync::Mutex};
+        use parking_lot::Mutex;
+        use std::path::PathBuf;
 
         let (_root, paths, mut writer, view) = writer();
         let hold = Arc::new(Mutex::new(None::<PathBuf>));
@@ -712,7 +708,7 @@ mod tests {
         let backup = paths.root.join("blocked-queue-item");
         let clock_backup = backup.clone();
         writer.outbox = Outbox::with_clock(paths.clone(), move || {
-            if let Some(slot) = from_clock.lock().unwrap().take() {
+            if let Some(slot) = from_clock.lock().take() {
                 // acknowledge_many 已读入这批槽位。阻塞后一个删除，保留原计划。
                 fs::rename(&slot, &clock_backup).unwrap();
                 fs::create_dir(slot).unwrap();
@@ -723,7 +719,7 @@ mod tests {
         writer.outbox.enqueue(&event("first-confirm")).unwrap();
         writer.outbox.enqueue(&event("second-confirm")).unwrap();
         let pending = writer.outbox.pending(wall_clock_ms()).unwrap();
-        *hold.lock().unwrap() = Some(pending[1].path.clone());
+        *hold.lock() = Some(pending[1].path.clone());
 
         assert!(writer.process(None, &view).is_err());
         assert_eq!(view.fault(), Some("待发送区确认失败"));

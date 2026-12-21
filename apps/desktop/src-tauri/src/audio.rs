@@ -4,11 +4,12 @@
 //! 支持多种音色主题（治愈萌音、复古像素、极简自然）与按宠物身份自动微调的专属声线。
 
 use crate::settings::SoundPack;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     f32::consts::TAU,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -1035,7 +1036,7 @@ impl AudioRuntime {
             return Ok(());
         }
         let wav = {
-            let mut guard = self.inner.lock().unwrap();
+            let mut guard = self.inner.lock();
             if !bypass_cooldown && !guard.check_and_record(cue, Instant::now()) {
                 return Ok(());
             }
@@ -1179,10 +1180,11 @@ mod macos_player {
 
 #[cfg(windows)]
 mod windows_player {
+    use parking_lot::Mutex;
     use std::{
         collections::VecDeque,
         ffi::c_void,
-        sync::{Arc, Mutex, OnceLock},
+        sync::{Arc, OnceLock},
     };
 
     const SND_ASYNC: u32 = 0x0001;
@@ -1202,7 +1204,7 @@ mod windows_player {
             BUFFERS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_RETAINED_BUFFERS)));
         let ptr = wav_bytes.as_ptr();
         {
-            let mut guard = store.lock().unwrap();
+            let mut guard = store.lock();
             if guard.len() >= MAX_RETAINED_BUFFERS {
                 guard.pop_front();
             }
@@ -1224,7 +1226,7 @@ mod windows_player {
             let _ = PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0);
         }
         if let Some(store) = BUFFERS.get() {
-            store.lock().unwrap().clear();
+            store.lock().clear();
         }
     }
 }

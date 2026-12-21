@@ -12,14 +12,12 @@ use crate::{
         MIN_ACTIVITY_SPEED, Preferences, builtin_pet_name, valid_deepseek_model,
     },
 };
+use parking_lot::{Mutex, RwLock};
 use pet_core::{AppPaths, paths::wall_clock_ms};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
-    sync::{
-        Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager};
@@ -1166,12 +1164,12 @@ impl Default for AutonomyRuntime {
 
 impl AutonomyRuntime {
     pub fn status(&self) -> DeepSeekActivityStatus {
-        self.status.read().unwrap().clone()
+        self.status.read().clone()
     }
 
     fn set_status(&self, app: &tauri::AppHandle, next: DeepSeekActivityStatus) {
         let changed = {
-            let mut current = self.status.write().unwrap();
+            let mut current = self.status.write();
             if *current == next {
                 false
             } else {
@@ -1240,7 +1238,7 @@ fn edge_blocks_activity(app: &tauri::AppHandle) -> bool {
 pub(crate) fn shutdown(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<AutonomyRuntime>() {
         state.stop();
-        let worker = state.worker.lock().unwrap().take();
+        let worker = state.worker.lock().take();
         if let Some(worker) = worker {
             let _ = tauri::async_runtime::block_on(worker);
         }
@@ -1257,7 +1255,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
     let worker = tauri::async_runtime::spawn(async move {
         run_loop(app).await;
     });
-    *target.state::<AutonomyRuntime>().worker.lock().unwrap() = Some(worker);
+    *target.state::<AutonomyRuntime>().worker.lock() = Some(worker);
 }
 
 fn load_preferences_and_pet_name() -> (Preferences, String) {
@@ -2627,9 +2625,9 @@ mod tests {
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_owned();
-        state.captured.lock().unwrap().push((auth, body));
-        let status = *state.next_status.lock().unwrap();
-        let content = state.next_body.lock().unwrap().clone();
+        state.captured.lock().push((auth, body));
+        let status = *state.next_status.lock();
+        let content = state.next_body.lock().clone();
         if status != 200 {
             return (
                 StatusCode::from_u16(status).unwrap(),
@@ -2688,7 +2686,7 @@ mod tests {
         assert_eq!(plan.thought.as_deref(), Some("跳一跳活动筋骨！"));
 
         // 2. deepseek-reasoner 请求不发送 temperature 和 json response_format，可解析 <think> 输出
-        *mock.next_body.lock().unwrap() =
+        *mock.next_body.lock() =
             "<think>先想想去哪儿</think>{\"action\":\"wave\",\"targetX\":0.4,\"targetY\":0.7,\"pauseMs\":20000,\"effect\":\"heart\",\"thought\":\"嗨，休息一下吧\"}".into();
         let plan2 = client
             .plan_activity("sk-test-secret-1234", "deepseek-reasoner", &input)
@@ -2698,7 +2696,7 @@ mod tests {
         assert_eq!(plan2.thought.as_deref(), Some("嗨，休息一下吧"));
 
         // 3. 401 标记为 fatal_auth 且绝不回显 API Key
-        *mock.next_status.lock().unwrap() = 401;
+        *mock.next_status.lock() = 401;
         let err = client
             .test_connection("sk-test-secret-1234", "deepseek-chat")
             .await
@@ -2708,7 +2706,7 @@ mod tests {
         assert!(!err.message.contains("sk-test-secret-1234"));
 
         // 验证发送的请求格式
-        let captured = mock.captured.lock().unwrap();
+        let captured = mock.captured.lock();
         assert_eq!(captured.len(), 3);
         assert_eq!(captured[0].0, "Bearer sk-test-secret-1234");
         assert_eq!(captured[0].1["model"], "deepseek-chat");

@@ -11,12 +11,13 @@ use crate::{
         is_builtin_pet,
     },
 };
+use parking_lot::Mutex;
 use pet_core::{
     AppPaths, PetSnapshot, SessionKey, StorageError, paths,
     pet_package::{self, PetManifest},
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
+use std::{collections::BTreeMap, path::PathBuf};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -65,7 +66,7 @@ pub async fn reposition_pet_edge(app: tauri::AppHandle, delta_y: f64) -> Result<
 #[derive(Default)]
 pub struct SettingsLock(Mutex<()>);
 fn broker(state: &NotificationRuntime) -> Result<BrokerView> {
-    match &*state.connection.read().unwrap() {
+    match &*state.connection.read() {
         NotificationConnection::Ready(view) => Ok(view.clone()),
         _ => Err(CommandError::new(
             "broker_unavailable",
@@ -210,7 +211,7 @@ fn settings(host: &impl SettingsHost, mut prefs: Preferences) -> Result<Settings
 }
 #[tauri::command]
 pub fn get_settings(app: tauri::AppHandle, gate: State<'_, SettingsLock>) -> Result<Settings> {
-    let _guard = gate.0.lock().unwrap();
+    let _guard = gate.0.lock();
     let prefs = Preferences::load(&notification_paths()?)?;
     settings(&app, prefs)
 }
@@ -242,7 +243,7 @@ pub fn update_settings(
     gate: State<'_, SettingsLock>,
     patch: SettingsPatch,
 ) -> Result<Settings> {
-    let _guard = gate.0.lock().unwrap();
+    let _guard = gate.0.lock();
     commit_settings(&app, &notification_paths()?, patch)
 }
 
@@ -251,7 +252,7 @@ pub fn get_deepseek_activity_status(
     gate: State<'_, SettingsLock>,
     runtime: State<'_, AutonomyRuntime>,
 ) -> Result<DeepSeekActivityStatus> {
-    let _guard = gate.0.lock().unwrap();
+    let _guard = gate.0.lock();
     let prefs = Preferences::load(&notification_paths()?)?;
     let mut status = runtime.status();
     status.configured = !prefs.deepseek_api_key.trim().is_empty();
@@ -270,7 +271,7 @@ pub async fn test_deepseek_connection(
     model: Option<String>,
 ) -> Result<DeepSeekTestResult> {
     let (resolved_key, resolved_model) = {
-        let _guard = gate.0.lock().unwrap();
+        let _guard = gate.0.lock();
         let prefs = Preferences::load(&notification_paths()?)?;
         let key = api_key
             .map(|k| k.trim().to_owned())
@@ -294,7 +295,7 @@ pub fn trigger_pet_activity(
     gate: State<'_, SettingsLock>,
     runtime: State<'_, AutonomyRuntime>,
 ) -> Result<()> {
-    let _guard = gate.0.lock().unwrap();
+    let _guard = gate.0.lock();
     let prefs = Preferences::load(&notification_paths()?)?;
     if prefs.deepseek_api_key.trim().is_empty() {
         return Err(CommandError::new(
@@ -319,7 +320,7 @@ pub(crate) fn apply_settings_patch(
     patch: SettingsPatch,
 ) -> Result<Settings> {
     let gate = app.state::<SettingsLock>();
-    let _guard = gate.0.lock().unwrap();
+    let _guard = gate.0.lock();
     commit_settings(app, &notification_paths()?, patch)
 }
 
@@ -462,7 +463,7 @@ fn delete_pet_in_library(
 pub async fn delete_pet_package(app: tauri::AppHandle, id: String) -> Result<DeletePetResult> {
     tauri::async_runtime::spawn_blocking(move || {
         let gate = app.state::<SettingsLock>();
-        let _guard = gate.0.lock().unwrap();
+        let _guard = gate.0.lock();
         delete_pet_in_library(&app, &notification_paths()?, &id)
     })
     .await

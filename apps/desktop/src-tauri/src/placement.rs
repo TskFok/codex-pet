@@ -236,7 +236,7 @@ struct StoredPlacement {
     current: SavedPlacement,
     dirty: bool,
 }
-pub(crate) struct PlacementState(std::sync::Mutex<StoredPlacement>);
+pub(crate) struct PlacementState(parking_lot::Mutex<StoredPlacement>);
 
 fn persist(value: &SavedPlacement) -> Result<(), StorageError> {
     crate::notification_paths().and_then(|paths| save(&paths, value))
@@ -244,16 +244,16 @@ fn persist(value: &SavedPlacement) -> Result<(), StorageError> {
 
 impl PlacementState {
     pub fn new(value: SavedPlacement) -> Self {
-        Self(std::sync::Mutex::new(StoredPlacement {
+        Self(parking_lot::Mutex::new(StoredPlacement {
             current: value,
             dirty: false,
         }))
     }
     pub fn current(&self) -> WindowPlacement {
-        self.0.lock().unwrap().current.position.clone()
+        self.0.lock().current.position.clone()
     }
     pub fn dock(&self) -> (WindowPlacement, Option<EdgeSide>) {
-        let state = self.0.lock().unwrap();
+        let state = self.0.lock();
         (state.current.position.clone(), state.current.edge)
     }
     pub fn remember(&self, position: WindowPlacement, edge: Option<EdgeSide>) {
@@ -264,7 +264,7 @@ impl PlacementState {
         value: SavedPlacement,
         write: impl FnOnce(&SavedPlacement) -> Result<(), StorageError>,
     ) {
-        let mut placement = self.0.lock().unwrap();
+        let mut placement = self.0.lock();
         if placement.current != value {
             placement.current = value;
             placement.dirty = true;
@@ -272,7 +272,7 @@ impl PlacementState {
         placement.flush(write);
     }
     pub fn retry_write(&self) {
-        self.0.lock().unwrap().flush(persist);
+        self.0.lock().flush(persist);
     }
 }
 

@@ -233,10 +233,10 @@ fn request_panel(
     #[cfg(target_os = "windows")]
     {
         // WebView2 不允许在同步窗口或托盘回调里建窗。同一标签的连续点击共享一个窗口。
-        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static OPENING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let _guard = OPENING.lock().unwrap();
+            let _guard = OPENING.lock();
             if let Err(error) = open_panel(&app, label, title) {
                 eprintln!("打开{title}失败：{error}");
             }

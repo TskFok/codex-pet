@@ -78,13 +78,13 @@ impl DragMotionTracker {
 
 #[derive(Default)]
 pub(crate) struct EdgeRuntime {
-    state: std::sync::Mutex<EdgePeekState>,
+    state: parking_lot::Mutex<EdgePeekState>,
     #[cfg(any(test, target_os = "macos", target_os = "windows"))]
-    drag: std::sync::Mutex<DragMotionTracker>,
+    drag: parking_lot::Mutex<DragMotionTracker>,
 }
 
 pub(crate) fn edge_state(app: &tauri::AppHandle) -> EdgePeekState {
-    *app.state::<EdgeRuntime>().state.lock().unwrap()
+    *app.state::<EdgeRuntime>().state.lock()
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -92,7 +92,7 @@ fn set_edge_state(app: &tauri::AppHandle, side: Option<EdgeSide>, dragging: bool
     let next = EdgePeekState { side, dragging };
     let changed = {
         let state = app.state::<EdgeRuntime>();
-        let mut current = state.state.lock().unwrap();
+        let mut current = state.state.lock();
         std::mem::replace(&mut *current, next) != next
     };
     if changed {
@@ -162,7 +162,7 @@ pub fn set_pet_visible(app: &tauri::AppHandle, visible: bool) -> tauri::Result<(
         restore_placement(app)?;
     } else {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        app.state::<EdgeRuntime>().drag.lock().unwrap().reset();
+        app.state::<EdgeRuntime>().drag.lock().reset();
     }
     #[cfg(target_os = "macos")]
     {
@@ -191,7 +191,7 @@ pub fn set_pet_visible(app: &tauri::AppHandle, visible: bool) -> tauri::Result<(
 pub(crate) fn shutdown_input(_app: &tauri::AppHandle) {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(sampler) = _app.try_state::<PointerSampler>() {
-        let worker = sampler.0.lock().unwrap().take();
+        let worker = sampler.0.lock().take();
         if let Some(worker) = worker {
             worker.abort();
             let _ = tauri::async_runtime::block_on(worker);
@@ -205,7 +205,7 @@ pub(crate) fn shutdown_input(_app: &tauri::AppHandle) {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-struct PointerSampler(std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
+struct PointerSampler(parking_lot::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn start_pointer_sampling(app: &tauri::AppHandle) {
@@ -278,7 +278,7 @@ fn start_pointer_sampling(app: &tauri::AppHandle) {
             }
         }
     });
-    app.manage(PointerSampler(std::sync::Mutex::new(Some(worker))));
+    app.manage(PointerSampler(parking_lot::Mutex::new(Some(worker))));
 }
 
 pub(crate) fn flush_placement(app: &tauri::AppHandle) {
@@ -526,7 +526,6 @@ pub(super) fn preview_drag(app: &tauri::AppHandle) {
         app.state::<EdgeRuntime>()
             .drag
             .lock()
-            .unwrap()
             .record(raw, std::time::Instant::now())
     });
     let side = captured
@@ -542,7 +541,7 @@ pub(super) fn preview_drag(app: &tauri::AppHandle) {
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn finish_drag(app: &tauri::AppHandle) -> Option<EdgeSide> {
-    app.state::<EdgeRuntime>().drag.lock().unwrap().reset();
+    app.state::<EdgeRuntime>().drag.lock().reset();
     let result = (|| {
         if let Some((raw, area)) = capture_drag(app)? {
             let (side, target) = crate::placement::snap_edge_placement(raw.clone(), &area)

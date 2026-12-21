@@ -3,6 +3,7 @@ use crate::{
     navigation::{self, Registration, harness, system},
     notification_paths,
 };
+use parking_lot::Mutex;
 use pet_bridge::{
     antigravity_install::{
         apply_antigravity_patch_with_backup, inspect_antigravity_hooks, plan_antigravity_install,
@@ -25,7 +26,6 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
     time::{Duration, Instant},
 };
 use tauri::Manager;
@@ -1148,7 +1148,7 @@ pub(crate) fn navigation_registration(
     expected_id: &str,
 ) -> Result<Option<navigation::Target>> {
     let lock = app.state::<IntegrationLock>();
-    let _guard = lock.0.lock().unwrap();
+    let _guard = lock.0.lock();
     let loc = Locations::new(app)?;
     navigation_target_for_locations(&loc, source, expected_id)
 }
@@ -1184,7 +1184,7 @@ pub async fn apply_integration(
 ) -> Result<InstallReport> {
     tauri::async_runtime::spawn_blocking(move || {
         let gate = app.state::<IntegrationLock>();
-        let _guard = gate.0.lock().unwrap();
+        let _guard = gate.0.lock();
         let loc = Locations::new(&app)?;
         match source {
             Source::Codex => codex_apply(&loc, action),
