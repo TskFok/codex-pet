@@ -154,7 +154,9 @@ export function isVrmClipId(value: string): value is VrmClipId {
 }
 
 export function isVrmClipAvailable(value: string, petId?: string): value is VrmClipId {
-  return isVrmClipId(value)
-    && (!value.startsWith('deep-') || petId === 'deep-3d')
-    && (!value.startsWith('mio-') || petId === 'mio-3d');
+  return (
+    isVrmClipId(value) &&
+    (!value.startsWith('deep-') || petId === 'deep-3d') &&
+    (!value.startsWith('mio-') || petId === 'mio-3d')
+  );
 }

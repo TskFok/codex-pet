@@ -5,7 +5,6 @@ import { PetEffects } from './effects';
 import { IDENTITY_TRANSFORM } from './idle-actions';
 import { WorkScene3D } from './vrm/work-scene-3d';
 import {
-  WORK_CONFIRM_MS,
   WORK_CYCLE_MS,
   WORK_ENTER_MS,
   WORK_EXIT_MS,
@@ -15,19 +14,48 @@ import {
   WorkChoreographer,
 } from './work-action';
 
-const v1 = { hasLookDirections: false, availableStates: new Set(['idle', 'waiting', 'review', 'running']) };
+const v1 = {
+  hasLookDirections: false,
+  availableStates: new Set(['idle', 'waiting', 'review', 'running']),
+};
 const v2 = { ...v1, hasLookDirections: true };
 
 function canvasContext() {
   const methods = [
-    'save', 'restore', 'translate', 'scale', 'transform', 'rotate', 'beginPath', 'moveTo', 'lineTo',
-    'quadraticCurveTo', 'bezierCurveTo', 'closePath', 'rect', 'clip', 'fill', 'stroke', 'fillRect', 'ellipse', 'fillText', 'strokeText',
+    'save',
+    'restore',
+    'translate',
+    'scale',
+    'transform',
+    'rotate',
+    'beginPath',
+    'moveTo',
+    'lineTo',
+    'quadraticCurveTo',
+    'bezierCurveTo',
+    'closePath',
+    'rect',
+    'clip',
+    'fill',
+    'stroke',
+    'fillRect',
+    'ellipse',
+    'fillText',
+    'strokeText',
   ] as const;
-  const mock = Object.fromEntries(methods.map((method) => [method, vi.fn()])) as Record<typeof methods[number], ReturnType<typeof vi.fn>>;
+  const mock = Object.fromEntries(methods.map((method) => [method, vi.fn()])) as Record<
+    (typeof methods)[number],
+    ReturnType<typeof vi.fn>
+  >;
   const gradient = { addColorStop: vi.fn() };
   const context = {
-    ...mock, globalAlpha: 1, globalCompositeOperation: 'source-over', fillStyle: '', strokeStyle: '',
-    createRadialGradient: vi.fn(() => gradient), createLinearGradient: vi.fn(() => gradient),
+    ...mock,
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    fillStyle: '',
+    strokeStyle: '',
+    createRadialGradient: vi.fn(() => gradient),
+    createLinearGradient: vi.fn(() => gradient),
   };
   return { context: context as unknown as CanvasRenderingContext2D, mock, gradient };
 }
@@ -38,7 +66,13 @@ it('按六段式完整生命周期运转：enter -> typing -> sprint -> thinking
   const at = (ms: number) => work.update(ms + 1000, v2);
 
   // 1. work-enter (0 ~ 450ms)
-  expect(at(0)).toMatchObject({ phase: 'enter', phaseMs: 0, entrance: 0, lookTarget: 'user', transform: IDENTITY_TRANSFORM });
+  expect(at(0)).toMatchObject({
+    phase: 'enter',
+    phaseMs: 0,
+    entrance: 0,
+    lookTarget: 'user',
+    transform: IDENTITY_TRANSFORM,
+  });
   expect(at(225).entrance).toBeCloseTo(0.875, 3);
   expect(at(225).lookTarget).toBe('screen');
 
@@ -54,26 +88,53 @@ it('按六段式完整生命周期运转：enter -> typing -> sprint -> thinking
   const sprintLate = at(sprintAt + 1500);
   expect(sprintStart).toMatchObject({ phase: 'sprint', phaseMs: 0, expression: 'confused' });
   expect(sprintLate.expression).toBe('excited');
-  expect(sprintMid.scroll - sprintStart.scroll).toBeGreaterThan(sprintStart.scroll - typingLate.scroll);
+  expect(sprintMid.scroll - sprintStart.scroll).toBeGreaterThan(
+    sprintStart.scroll - typingLate.scroll,
+  );
 
   // 4. work-think (6050 ~ 8450ms)，前段认真抿嘴看 R1 副卡，末段灵光一现 surprised
   const thinkAt = sprintAt + WORK_SPRINT_MS;
   const thinking = at(thinkAt);
-  expect(thinking).toMatchObject({ phase: 'thinking', phaseMs: 0, keyGlow: 0, lookTarget: 'thought', expression: 'confused' });
-  expect(at(thinkAt + 2000)).toMatchObject({ phase: 'thinking', lookTarget: 'screen', expression: 'surprised' });
+  expect(thinking).toMatchObject({
+    phase: 'thinking',
+    phaseMs: 0,
+    keyGlow: 0,
+    lookTarget: 'thought',
+    expression: 'confused',
+  });
+  expect(at(thinkAt + 2000)).toMatchObject({
+    phase: 'thinking',
+    lookTarget: 'screen',
+    expression: 'surprised',
+  });
   expect(at(thinkAt + 2200).scroll).toBe(thinking.scroll);
 
   // 5. work-confirm (8450 ~ 9550ms)，偶数轮 smug -> wink，奇数轮 excited
   const confirmAt = thinkAt + WORK_THINKING_MS;
   expect(at(confirmAt)).toMatchObject({ phase: 'confirm', phaseMs: 0, lookTarget: 'keyboard' });
-  expect(at(confirmAt + 300)).toMatchObject({ keyIndex: 23, completion: 1, lookTarget: 'user', expression: 'smug' });
+  expect(at(confirmAt + 300)).toMatchObject({
+    keyIndex: 23,
+    completion: 1,
+    lookTarget: 'user',
+    expression: 'smug',
+  });
   expect(at(confirmAt + 900)).toMatchObject({ expression: 'wink' });
 
   // 第二轮无缝切回 typing（不重复播放 enter），且奇数轮 confirm 切为 excited
   const cycle1Start = WORK_ENTER_MS + WORK_CYCLE_MS;
-  expect(at(cycle1Start)).toMatchObject({ phase: 'typing', phaseMs: 0, cycle: 1, entrance: 1, scroll: thinking.scroll });
+  expect(at(cycle1Start)).toMatchObject({
+    phase: 'typing',
+    phaseMs: 0,
+    cycle: 1,
+    entrance: 1,
+    scroll: thinking.scroll,
+  });
   const cycle1Confirm = cycle1Start + WORK_TYPING_MS + WORK_SPRINT_MS + WORK_THINKING_MS;
-  expect(at(cycle1Confirm + 300)).toMatchObject({ phase: 'confirm', cycle: 1, expression: 'excited' });
+  expect(at(cycle1Confirm + 300)).toMatchObject({
+    phase: 'confirm',
+    cycle: 1,
+    expression: 'excited',
+  });
 
   // 6. work-exit (380ms)，entrance 从 1 平滑回落至 0 后自动结束
   const exitAt = 1000 + cycle1Confirm + 400;
@@ -91,7 +152,9 @@ it('各阶段按语义 3D 锚点触发粒子，跳过过期脉冲且重置后从
   const at = (ms: number) => work.update(ms, v1);
 
   expect(at(0).effects).toEqual([]);
-  expect(at(WORK_ENTER_MS + 840).effects).toEqual([expect.objectContaining({ kind: 'sparkle', anchor: 'keyboard' })]);
+  expect(at(WORK_ENTER_MS + 840).effects).toEqual([
+    expect.objectContaining({ kind: 'sparkle', anchor: 'keyboard' }),
+  ]);
 
   const sprintAt = WORK_ENTER_MS + WORK_TYPING_MS;
   const [code] = at(sprintAt + 400).effects;
@@ -101,8 +164,12 @@ it('各阶段按语义 3D 锚点触发粒子，跳过过期脉冲且重置后从
   expect(sweat).toMatchObject({ kind: 'sweat', anchor: 'head', bounce: 0 });
 
   const thinkAt = sprintAt + WORK_SPRINT_MS;
-  expect(at(thinkAt + 500).effects).toEqual([expect.objectContaining({ kind: 'bubble', anchor: 'thought' })]);
-  expect(at(thinkAt + 1960).effects).toEqual([expect.objectContaining({ kind: 'sparkle', anchor: 'thought' })]);
+  expect(at(thinkAt + 500).effects).toEqual([
+    expect.objectContaining({ kind: 'bubble', anchor: 'thought' }),
+  ]);
+  expect(at(thinkAt + 1960).effects).toEqual([
+    expect.objectContaining({ kind: 'sparkle', anchor: 'thought' }),
+  ]);
 
   const confirmAt = thinkAt + WORK_THINKING_MS;
   const confirmation = at(confirmAt + 330).effects;
@@ -185,7 +252,12 @@ it('长裙无坐姿校正时抬高角色和全息道具，并将坐垫、支柱�
       shinLen: 0.115,
     };
     const base = scene.calibrate(metrics);
-    const garment = { ...metrics, lowerGarmentDrop: 0.193, lowerGarmentRadius: 0.158, hasTail: true };
+    const garment = {
+      ...metrics,
+      lowerGarmentDrop: 0.193,
+      lowerGarmentRadius: 0.158,
+      hasTail: true,
+    };
     expect(scene.calibrate(garment, { hasPoseCorrectives: true })).toEqual(base);
     expect(scene.calibrate({ ...garment, lowerGarmentDrop: 0.06 })).toEqual(base);
     expect(scene.calibrate({ ...garment, shinLen: 0.28 }).seatPosition.y).toBeLessThanOrEqual(0.14);
@@ -193,10 +265,15 @@ it('长裙无坐姿校正时抬高角色和全息道具，并将坐垫、支柱�
     const supported = scene.calibrate(garment);
     const stool = scene.group.getObjectByName('work-stool')!;
     const seat = stool.children.find((child) => child instanceof THREE.Group)!;
-    const stem = stool.children.find((child) =>
-      child instanceof THREE.Mesh && child.geometry instanceof THREE.CylinderGeometry && child.geometry.parameters.height === 1)!;
-    const footRing = stool.children.find((child) =>
-      child instanceof THREE.Mesh && child.geometry instanceof THREE.TorusGeometry)!;
+    const stem = stool.children.find(
+      (child) =>
+        child instanceof THREE.Mesh &&
+        child.geometry instanceof THREE.CylinderGeometry &&
+        child.geometry.parameters.height === 1,
+    )!;
+    const footRing = stool.children.find(
+      (child) => child instanceof THREE.Mesh && child.geometry instanceof THREE.TorusGeometry,
+    )!;
     const seatBox = new THREE.Box3().setFromObject(seat);
     const stemBox = new THREE.Box3().setFromObject(stem);
     const ringBox = new THREE.Box3().setFromObject(footRing);
@@ -246,8 +323,12 @@ it('低髋宽躯干的高脚凳低于坐姿躯干，同时为贴近髋部的胸�
     const keyboard = scene.group.getObjectByName('work-holo-keyboard')!;
 
     expect(supported.seatPosition.y).toBeGreaterThan(base.seatPosition.y);
-    expect(new THREE.Box3().setFromObject(stool).max.y).toBeLessThan(supported.seatedHipsY - compact.lowerTorso.drop);
-    expect(new THREE.Box3().setFromObject(keyboard).max.y).toBeLessThanOrEqual(supported.keyboardTopY);
+    expect(new THREE.Box3().setFromObject(stool).max.y).toBeLessThan(
+      supported.seatedHipsY - compact.lowerTorso.drop,
+    );
+    expect(new THREE.Box3().setFromObject(keyboard).max.y).toBeLessThanOrEqual(
+      supported.keyboardTopY,
+    );
     expect(supported.keyboardTopY).toBeLessThanOrEqual(supported.seatedChestY - 0.04);
     expect(supported.screenCenter.x).toBeLessThan(supported.seatPosition.x - 0.35);
     expect(scene.calibrate(compact, { hasPoseCorrectives: true })).toEqual(base);

@@ -1,7 +1,12 @@
 import { readFile, readdir } from 'node:fs/promises';
 import * as THREE from 'three';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { isVrmClipAvailable, SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
+import {
+  isVrmClipAvailable,
+  SHARED_VRMA_CLIPS,
+  VRM_CLIP_IDS,
+  type VrmClipId,
+} from '../../assets/animations';
 import { builtinPets, defaultPet } from '../../assets/builtin-pets';
 import type { PetExpressionId, PetManifest } from '../../types';
 import { IDLE_ACTIONS, petExclusiveIdleActions } from '../idle-actions';
@@ -28,12 +33,41 @@ const deepActions = petExclusiveIdleActions(deepManifest.id);
 const deepClipIds = VRM_CLIP_IDS.filter((id) => deepActions.some((action) => action === id));
 const transitionTargets: VrmClipId[] = [
   ...sharedClipIds.filter((id) => id !== 'idle').flatMap((id) => [id, 'idle'] as const),
-  'sit-enter', 'sit-idle', 'sit-doze', 'sleep-curl', 'sit-exit', 'idle',
-  'work-enter', 'work-typing', 'work-sprint', 'work-think', 'work-confirm', 'work-exit', 'idle',
-  'work-enter', 'work-typing', 'work-exit', 'failed', 'failed-loop', 'failed-recover', 'idle',
-  'ask-call', 'waiting', 'ask-nudge', 'waiting', 'idle',
-  'ask-call', 'review', 'ask-nudge', 'review', 'idle',
-  'edge-hide-left', 'edge-peek-left', 'edge-recoil-left', 'edge-caught-left', 'idle',
+  'sit-enter',
+  'sit-idle',
+  'sit-doze',
+  'sleep-curl',
+  'sit-exit',
+  'idle',
+  'work-enter',
+  'work-typing',
+  'work-sprint',
+  'work-think',
+  'work-confirm',
+  'work-exit',
+  'idle',
+  'work-enter',
+  'work-typing',
+  'work-exit',
+  'failed',
+  'failed-loop',
+  'failed-recover',
+  'idle',
+  'ask-call',
+  'waiting',
+  'ask-nudge',
+  'waiting',
+  'idle',
+  'ask-call',
+  'review',
+  'ask-nudge',
+  'review',
+  'idle',
+  'edge-hide-left',
+  'edge-peek-left',
+  'edge-recoil-left',
+  'edge-caught-left',
+  'idle',
 ];
 
 beforeAll(() => mockVrmAssetFetch(baseline));
@@ -90,25 +124,30 @@ class SkinnedSurface {
     this.mesh = mesh;
     this.hips = hips;
     const { humanoid } = asset.vrm;
-    this.armProbes = sampleArmMesh ? sides.flatMap((side) => selectForearmProbes(
-      asset.vrm,
-      humanoid.getRawBoneNode(`${side}LowerArm`)!,
-      humanoid.getRawBoneNode(`${side}Hand`)!,
-    )) : [];
+    this.armProbes = sampleArmMesh
+      ? sides.flatMap((side) =>
+          selectForearmProbes(
+            asset.vrm,
+            humanoid.getRawBoneNode(`${side}LowerArm`)!,
+            humanoid.getRawBoneNode(`${side}Hand`)!,
+          ),
+        )
+      : [];
     if (sampleArmMesh) expect(this.armProbes.length).toBeGreaterThan(0);
 
     const indices = mesh.geometry.getIndex()!;
     const positionAttr = mesh.geometry.getAttribute('position');
     const joints = mesh.geometry.getAttribute('skinIndex');
     const weights = mesh.geometry.getAttribute('skinWeight');
-    const surfaceJoints = new Set(mesh.skeleton.bones.flatMap((bone, index) =>
-      jointPattern.test(bone.name) ? [index] : [],
-    ));
+    const surfaceJoints = new Set(
+      mesh.skeleton.bones.flatMap((bone, index) => (jointPattern.test(bone.name) ? [index] : [])),
+    );
     const surfaceVertices = new Set<number>();
     for (let i = 0; i < joints.count; i++) {
       let surfaceWeight = 0;
       for (let j = 0; j < 4; j++) {
-        if (surfaceJoints.has(joints.getComponent(i, j))) surfaceWeight += weights.getComponent(i, j);
+        if (surfaceJoints.has(joints.getComponent(i, j)))
+          surfaceWeight += weights.getComponent(i, j);
       }
       if (surfaceWeight >= minSurfaceWeight) surfaceVertices.add(i);
     }
@@ -185,9 +224,9 @@ class SkinnedSurface {
         for (let i = 0; i < vertexCount; i++) {
           const v = vertexIds[i];
           const p = i * 3;
-          const dx = attr.getX(v) - (relative ? 0 : this.basePositions[p]);
-          const dy = attr.getY(v) - (relative ? 0 : this.basePositions[p + 1]);
-          const dz = attr.getZ(v) - (relative ? 0 : this.basePositions[p + 2]);
+          const dx = attr.getX(v) - (relative ? 0 : this.basePositions[p]!);
+          const dy = attr.getY(v) - (relative ? 0 : this.basePositions[p + 1]!);
+          const dz = attr.getZ(v) - (relative ? 0 : this.basePositions[p + 2]!);
           if (dx !== 0 || dy !== 0 || dz !== 0) {
             affected.push(i);
             deltas.push(dx, dy, dz);
@@ -211,30 +250,40 @@ class SkinnedSurface {
     this.toHipsFromBindInv.multiplyMatrices(this.toHips, this.mesh.bindMatrixInverse);
     const arms = sides.map((side): Record<string, THREE.Vector3> => {
       const { humanoid } = asset.vrm;
-      const position = (bone: THREE.Object3D) => new THREE.Vector3()
-        .setFromMatrixPosition(bone.matrixWorld)
-        .applyMatrix4(this.inverse);
+      const position = (bone: THREE.Object3D) =>
+        new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld).applyMatrix4(this.inverse);
       const elbow = position(humanoid.getRawBoneNode(`${side}LowerArm`)!);
       const wrist = position(humanoid.getRawBoneNode(`${side}Hand`)!);
       const middle = elbow.clone().lerp(wrist, 0.5);
       const palm = humanoid.getRawBoneNode(`${side}MiddleProximal`);
       const tip = wrist.clone().sub(elbow).setLength(0.07).add(wrist);
-      return palm ? { elbow, middle, wrist, palm: position(palm), tip } : { elbow, middle, wrist, tip };
+      return palm
+        ? { elbow, middle, wrist, palm: position(palm), tip }
+        : { elbow, middle, wrist, tip };
     });
 
     // 复用骨骼矩阵（按骨骼而非按顶点计算），与 SkinnedMesh.getVertexPosition 数学等价。
     const { bones, boneInverses } = this.mesh.skeleton;
     const bm = this.boneMatrices;
     for (let u = 0; u < this.usedBones.length; u++) {
-      const boneIndex = this.usedBones[u];
+      const boneIndex = this.usedBones[u]!;
       this.boneMatrix
-        .multiplyMatrices(bones[boneIndex].matrixWorld, boneInverses[boneIndex])
+        .multiplyMatrices(bones[boneIndex]!.matrixWorld, boneInverses[boneIndex]!)
         .multiply(this.mesh.bindMatrix);
       const e = this.boneMatrix.elements;
       const o = u * 12;
-      bm[o] = e[0]; bm[o + 1] = e[4]; bm[o + 2] = e[8]; bm[o + 3] = e[12];
-      bm[o + 4] = e[1]; bm[o + 5] = e[5]; bm[o + 6] = e[9]; bm[o + 7] = e[13];
-      bm[o + 8] = e[2]; bm[o + 9] = e[6]; bm[o + 10] = e[10]; bm[o + 11] = e[14];
+      bm[o] = e[0];
+      bm[o + 1] = e[4];
+      bm[o + 2] = e[8];
+      bm[o + 3] = e[12];
+      bm[o + 4] = e[1];
+      bm[o + 5] = e[5];
+      bm[o + 6] = e[9];
+      bm[o + 7] = e[13];
+      bm[o + 8] = e[2];
+      bm[o + 9] = e[6];
+      bm[o + 10] = e[10];
+      bm[o + 11] = e[14];
     }
 
     let source = this.basePositions;
@@ -251,19 +300,28 @@ class SkinnedSurface {
         }
         const { vertices, deltas } = morph;
         for (let j = 0; j < vertices.length; j++) {
-          const p = vertices[j] * 3;
+          const p = vertices[j]! * 3;
           const d = j * 3;
-          this.workPositions[p] += deltas[d] * influence;
-          this.workPositions[p + 1] += deltas[d + 1] * influence;
-          this.workPositions[p + 2] += deltas[d + 2] * influence;
+          this.workPositions[p]! += deltas[d]! * influence;
+          this.workPositions[p + 1]! += deltas[d + 1]! * influence;
+          this.workPositions[p + 2]! += deltas[d + 2]! * influence;
         }
       }
     }
 
     const fe = this.toHipsFromBindInv.elements;
-    const f0 = fe[0], f4 = fe[4], f8 = fe[8], f12 = fe[12];
-    const f1 = fe[1], f5 = fe[5], f9 = fe[9], f13 = fe[13];
-    const f2 = fe[2], f6 = fe[6], f10 = fe[10], f14 = fe[14];
+    const f0 = fe[0],
+      f4 = fe[4],
+      f8 = fe[8],
+      f12 = fe[12];
+    const f1 = fe[1],
+      f5 = fe[5],
+      f9 = fe[9],
+      f13 = fe[13];
+    const f2 = fe[2],
+      f6 = fe[6],
+      f10 = fe[10],
+      f14 = fe[14];
     const out = this.positions;
     const vertexCount = this.skinCounts.length;
     let minY = Infinity;
@@ -271,20 +329,20 @@ class SkinnedSurface {
     let maxR2 = 0;
     for (let i = 0; i < vertexCount; i++) {
       const p = i * 3;
-      const px = source[p];
-      const py = source[p + 1];
-      const pz = source[p + 2];
+      const px = source[p]!;
+      const py = source[p + 1]!;
+      const pz = source[p + 2]!;
       let sx = 0;
       let sy = 0;
       let sz = 0;
       const skinOffset = i * 4;
-      const count = this.skinCounts[i];
+      const count = this.skinCounts[i]!;
       for (let k = 0; k < count; k++) {
-        const w = this.skinWeights[skinOffset + k];
-        const m = this.skinBones[skinOffset + k] * 12;
-        sx += (bm[m] * px + bm[m + 1] * py + bm[m + 2] * pz + bm[m + 3]) * w;
-        sy += (bm[m + 4] * px + bm[m + 5] * py + bm[m + 6] * pz + bm[m + 7]) * w;
-        sz += (bm[m + 8] * px + bm[m + 9] * py + bm[m + 10] * pz + bm[m + 11]) * w;
+        const w = this.skinWeights[skinOffset + k]!;
+        const m = this.skinBones[skinOffset + k]! * 12;
+        sx += (bm[m]! * px + bm[m + 1]! * py + bm[m + 2]! * pz + bm[m + 3]!) * w;
+        sy += (bm[m + 4]! * px + bm[m + 5]! * py + bm[m + 6]! * pz + bm[m + 7]!) * w;
+        sz += (bm[m + 8]! * px + bm[m + 9]! * py + bm[m + 10]! * pz + bm[m + 11]!) * w;
       }
       const ox = f0 * sx + f4 * sy + f8 * sz + f12;
       const oy = f1 * sx + f5 * sy + f9 * sz + f13;
@@ -306,7 +364,8 @@ class SkinnedSurface {
 
   *sampleArmPoints(asset: LoadedVrmAsset) {
     for (const [index, arm] of this.sample(asset).entries()) {
-      for (const [name, point] of Object.entries(arm)) yield [`${sides[index]} ${name}`, point] as const;
+      for (const [name, point] of Object.entries(arm))
+        yield [`${sides[index]} ${name}`, point] as const;
     }
     for (const probe of this.armProbes) {
       sampleMeshProbe(probe, this.inverse);
@@ -316,7 +375,9 @@ class SkinnedSurface {
 
   private heightBucket(y: number): number {
     const span = this.maxY - this.minY;
-    return span > 0 ? Math.min(heightBuckets - 1, Math.floor((y - this.minY) / span * heightBuckets)) : 0;
+    return span > 0
+      ? Math.min(heightBuckets - 1, Math.floor(((y - this.minY) / span) * heightBuckets))
+      : 0;
   }
 
   /** 按高度登记三角面覆盖的区间。分桶函数随高度单调，跨过采样高度的面必在对应桶内，不会漏检。 */
@@ -324,19 +385,20 @@ class SkinnedSurface {
     const { faceIndices: faces, faceBuckets, bucketStarts: starts, positions: pos } = this;
     starts.fill(0);
     for (let f = 0, r = 0; f < faces.length; f += 3, r += 2) {
-      const ay = pos[faces[f] * 3 + 1];
-      const by = pos[faces[f + 1] * 3 + 1];
-      const cy = pos[faces[f + 2] * 3 + 1];
-      const low = faceBuckets[r] = this.heightBucket(Math.min(ay, by, cy));
-      const high = faceBuckets[r + 1] = this.heightBucket(Math.max(ay, by, cy));
-      for (let bucket = low; bucket <= high; bucket++) starts[bucket + 1]++;
+      const ay = pos[faces[f]! * 3 + 1]!;
+      const by = pos[faces[f + 1]! * 3 + 1]!;
+      const cy = pos[faces[f + 2]! * 3 + 1]!;
+      const low = (faceBuckets[r] = this.heightBucket(Math.min(ay, by, cy)));
+      const high = (faceBuckets[r + 1] = this.heightBucket(Math.max(ay, by, cy)));
+      for (let bucket = low; bucket <= high; bucket++) starts[bucket + 1]!++;
     }
-    for (let bucket = 0; bucket < heightBuckets; bucket++) starts[bucket + 1] += starts[bucket];
-    const total = starts[heightBuckets];
+    for (let bucket = 0; bucket < heightBuckets; bucket++) starts[bucket + 1]! += starts[bucket]!;
+    const total = starts[heightBuckets]!;
     if (this.bucketFaces.length < total) this.bucketFaces = new Uint32Array(total * 2);
     const next = starts.slice(0, heightBuckets);
     for (let f = 0, r = 0; f < faces.length; f += 3, r += 2) {
-      for (let bucket = faceBuckets[r]; bucket <= faceBuckets[r + 1]; bucket++) this.bucketFaces[next[bucket]++] = f;
+      for (let bucket = faceBuckets[r]!; bucket <= faceBuckets[r + 1]!; bucket++)
+        this.bucketFaces[next[bucket]!++] = f;
     }
     this.bucketsReady = true;
   }
@@ -358,28 +420,29 @@ class SkinnedSurface {
     const faces = this.faceIndices;
     if (!this.bucketsReady) this.buildHeightBuckets();
     const bucket = this.heightBucket(py);
-    const end = this.bucketStarts[bucket + 1];
-    for (let entry = this.bucketStarts[bucket]; entry < end; entry++) {
-      const f = this.bucketFaces[entry];
-      const ia = faces[f] * 3;
-      const ib = faces[f + 1] * 3;
-      const ic = faces[f + 2] * 3;
-      const ay = pos[ia + 1];
-      const by = pos[ib + 1];
-      const cy = pos[ic + 1];
+    const end = this.bucketStarts[bucket + 1]!;
+    for (let entry = this.bucketStarts[bucket]!; entry < end; entry++) {
+      const f = this.bucketFaces[entry]!;
+      const ia = faces[f]! * 3;
+      const ib = faces[f + 1]! * 3;
+      const ic = faces[f + 2]! * 3;
+      const ay = pos[ia + 1]!;
+      const by = pos[ib + 1]!;
+      const cy = pos[ic + 1]!;
       if ((ay < py && by < py && cy < py) || (ay > py && by > py && cy > py)) continue;
 
-      const ax = pos[ia];
-      const az = pos[ia + 2];
-      const bx = pos[ib];
-      const bz = pos[ib + 2];
-      const cx = pos[ic];
-      const cz = pos[ic + 2];
+      const ax = pos[ia]!;
+      const az = pos[ia + 2]!;
+      const bx = pos[ib]!;
+      const bz = pos[ib + 2]!;
+      const cx = pos[ic]!;
+      const cz = pos[ic + 2]!;
 
       const sa = dx * az - dz * ax;
       const sb = dx * bz - dz * bx;
       const sc = dx * cz - dz * cx;
-      if ((sa < -1e-7 && sb < -1e-7 && sc < -1e-7) || (sa > 1e-7 && sb > 1e-7 && sc > 1e-7)) continue;
+      if ((sa < -1e-7 && sb < -1e-7 && sc < -1e-7) || (sa > 1e-7 && sb > 1e-7 && sc > 1e-7))
+        continue;
 
       const ua = dx * ax + dz * az;
       const ub = dx * bx + dz * bz;
@@ -426,20 +489,33 @@ function expectSharedClipsClearArms(
     const { scene, animator } = createAnimator(asset, manifest);
     try {
       for (let frame = 0; frame <= Math.ceil(duration / dt); frame++) {
-        const progress = Math.min(1, frame * dt / duration);
-        const pose = action ? IDLE_ACTIONS[action].pose(progress, {
-          petId: manifest.id, hasLookDirections: true, availableStates, side: 1,
-        }) : undefined;
+        const progress = Math.min(1, (frame * dt) / duration);
+        const pose = action
+          ? IDLE_ACTIONS[action].pose(progress, {
+              petId: manifest.id,
+              hasLookDirections: true,
+              availableStates,
+              side: 1,
+            })
+          : undefined;
         animator.update(frame === 0 ? 0 : dt, {
-          clipId, clipProgress: pose ? progress : undefined,
-          expression: pose?.expression ?? 'happy', inertiaX: pose?.inertiaX, inertiaY: pose?.inertiaY,
-          lookX: pose?.lookX, lookY: pose?.lookY, lookActive: pose?.lookY !== undefined,
+          clipId,
+          clipProgress: pose ? progress : undefined,
+          expression: pose?.expression ?? 'happy',
+          inertiaX: pose?.inertiaX,
+          inertiaY: pose?.inertiaY,
+          lookX: pose?.lookX,
+          lookY: pose?.lookY,
+          lookActive: pose?.lookY !== undefined,
         });
         if (frame % frameStride !== 0) continue;
         for (const [name, point] of surface.sampleArmPoints(asset)) {
           const depth = surface.penetration(point);
           if (depth > depthTolerance) {
-            expect(depth, `${clipId} 帧 ${frame} ${name} (${point.toArray().join(', ')})`).toBeLessThanOrEqual(depthTolerance);
+            expect(
+              depth,
+              `${clipId} 帧 ${frame} ${name} (${point.toArray().join(', ')})`,
+            ).toBeLessThanOrEqual(depthTolerance);
           }
         }
       }
@@ -450,14 +526,17 @@ function expectSharedClipsClearArms(
 }
 
 function trackArms(asset: LoadedVrmAsset) {
-  const rotations = sides.flatMap((side) => (['UpperArm', 'LowerArm'] as const)
-    .map((bone) => asset.vrm.humanoid.getNormalizedBoneNode(`${side}${bone}`)!.quaternion));
+  const rotations = sides.flatMap((side) =>
+    (['UpperArm', 'LowerArm'] as const).map(
+      (bone) => asset.vrm.humanoid.getNormalizedBoneNode(`${side}${bone}`)!.quaternion,
+    ),
+  );
   const previous = rotations.map((rotation) => rotation.clone());
   return (label: string) => {
     if (baseline) return;
     rotations.forEach((rotation, index) => {
-      expect(rotation.angleTo(previous[index]), label).toBeLessThan(Math.PI / 3);
-      previous[index].copy(rotation);
+      expect(rotation.angleTo(previous[index]!), label).toBeLessThan(Math.PI / 3);
+      previous[index]!.copy(rotation);
     });
   };
 }
@@ -465,31 +544,40 @@ function trackArms(asset: LoadedVrmAsset) {
 it.each([
   { manifest: dragonManifest, expectedJoints: 18 },
   { manifest: deepManifest, expectedJoints: 16 },
-])('$manifest.name 仅柔化配置匹配的侧裙弹簧骨，并在销毁时恢复设置', async ({ manifest, expectedJoints }) => {
-  const asset = await loadPet(manifest);
-  const settings = Array.from(asset.vrm.springBoneManager!.joints, (joint) => ({
-    joint, stiffness: joint.settings.stiffness, hitRadius: joint.settings.hitRadius,
-  }));
-  const { scene, animator } = createAnimator(asset, manifest);
-  try {
-    const spring = manifest.armClearance!.skirtSpring!;
-    let softened = 0;
-    for (const { joint, stiffness, hitRadius } of settings) {
-      const matches = spring.jointPrefixes.some((prefix) => joint.bone.name.startsWith(prefix));
-      if (matches) softened++;
-      expect(joint.settings.stiffness).toBe(matches ? stiffness * spring.stiffnessScale : stiffness);
-      expect(joint.settings.hitRadius).toBe(matches ? Math.max(hitRadius, spring.minHitRadius) : hitRadius);
+])(
+  '$manifest.name 仅柔化配置匹配的侧裙弹簧骨，并在销毁时恢复设置',
+  async ({ manifest, expectedJoints }) => {
+    const asset = await loadPet(manifest);
+    const settings = Array.from(asset.vrm.springBoneManager!.joints, (joint) => ({
+      joint,
+      stiffness: joint.settings.stiffness,
+      hitRadius: joint.settings.hitRadius,
+    }));
+    const { scene, animator } = createAnimator(asset, manifest);
+    try {
+      const spring = manifest.armClearance!.skirtSpring!;
+      let softened = 0;
+      for (const { joint, stiffness, hitRadius } of settings) {
+        const matches = spring.jointPrefixes.some((prefix) => joint.bone.name.startsWith(prefix));
+        if (matches) softened++;
+        expect(joint.settings.stiffness).toBe(
+          matches ? stiffness * spring.stiffnessScale : stiffness,
+        );
+        expect(joint.settings.hitRadius).toBe(
+          matches ? Math.max(hitRadius, spring.minHitRadius) : hitRadius,
+        );
+      }
+      expect(softened).toBe(expectedJoints);
+    } finally {
+      animator.dispose(scene);
+      asset.dispose();
     }
-    expect(softened).toBe(expectedJoints);
-  } finally {
-    animator.dispose(scene);
-    asset.dispose();
-  }
-  for (const { joint, stiffness, hitRadius } of settings) {
-    expect(joint.settings.stiffness).toBe(stiffness);
-    expect(joint.settings.hitRadius).toBe(hitRadius);
-  }
-});
+    for (const { joint, stiffness, hitRadius } of settings) {
+      expect(joint.settings.stiffness).toBe(stiffness);
+      expect(joint.settings.hitRadius).toBe(hitRadius);
+    }
+  },
+);
 
 it('加载真实 ChatGPT 娘 VRM，播放共享动作并避让裙摆', async () => {
   const asset = await loadPet(dragonManifest);
@@ -538,7 +626,9 @@ it('加载真实 ChatGPT 娘 VRM，播放共享动作并避让裙摆', async () 
 }, 90_000);
 
 it('真实 deepseek VRM 的十一种表情、自动眨眼和四向视线驱动实际形态键', async () => {
-  const bytes = await readFile(new URL('../../../../../pet-output/deep-3d/package/model.vrm', import.meta.url));
+  const bytes = await readFile(
+    new URL('../../../../../pet-output/deep-3d/package/model.vrm', import.meta.url),
+  );
   const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
   expect(gltf.extensionsUsed).toContain('VRMC_vrm');
   expect(gltf.extensions.VRMC_vrm.specVersion).toBe('1.0');
@@ -554,7 +644,9 @@ it('真实 deepseek VRM 的十一种表情、自动眨眼和四向视线驱动�
     expect(bounds.min.y).toBeCloseTo(manifest.model.yOffset);
     expect(bounds.max.y).toBeCloseTo(manifest.model.yOffset + manifest.model.scale);
     const body = asset.vrm.scene.getObjectByName(deepBodyMesh) as THREE.SkinnedMesh;
-    const overlay = asset.vrm.scene.getObjectByName('FacialExpressionsOverlay') as THREE.SkinnedMesh;
+    const overlay = asset.vrm.scene.getObjectByName(
+      'FacialExpressionsOverlay',
+    ) as THREE.SkinnedMesh;
     expect(body).toBeInstanceOf(THREE.SkinnedMesh);
     expect(overlay).toBeInstanceOf(THREE.SkinnedMesh);
     const manager = asset.vrm.expressionManager!;
@@ -571,23 +663,26 @@ it('真实 deepseek VRM 的十一种表情、自动眨眼和四向视线驱动�
     }
 
     expect(manager.getExpression('blink')?.isBinary).toBe(true);
-    const blink = overlay.morphTargetDictionary!['Art.blink.R'];
+    const blink = overlay.morphTargetDictionary!['Art.blink.R']!;
     let blinkPeak = 0;
     for (let frame = 0; frame < 180; frame++) {
       animator.update(dt, { clipId: 'idle' });
-      blinkPeak = Math.max(blinkPeak, overlay.morphTargetInfluences![blink]);
+      blinkPeak = Math.max(blinkPeak, overlay.morphTargetInfluences![blink]!);
     }
     expect(blinkPeak).toBe(1);
 
     for (const [lookX, lookY, target] of [
-      [1, 0, 'lookLeft'], [-1, 0, 'lookRight'], [0, -1, 'lookUp'], [0, 1, 'lookDown'],
+      [1, 0, 'lookLeft'],
+      [-1, 0, 'lookRight'],
+      [0, -1, 'lookUp'],
+      [0, 1, 'lookDown'],
     ] as const) {
       // 随机眨眼会短暂屏蔽视线形态键，取整段峰值，避免恰好在闭眼那一帧检查。
-      const lookMorph = body.morphTargetDictionary![`Face.${target}`];
+      const lookMorph = body.morphTargetDictionary![`Face.${target}`]!;
       let lookPeak = 0;
       for (let frame = 0; frame < 40; frame++) {
         animator.update(dt, { clipId: 'idle', lookActive: true, lookX, lookY });
-        lookPeak = Math.max(lookPeak, body.morphTargetInfluences![lookMorph]);
+        lookPeak = Math.max(lookPeak, body.morphTargetInfluences![lookMorph]!);
       }
       expect(manager.getValue(target), target).toBeGreaterThan(0.1);
       expect(lookPeak, target).toBeGreaterThan(0.1);
@@ -598,34 +693,38 @@ it('真实 deepseek VRM 的十一种表情、自动眨眼和四向视线驱动�
   }
 }, 30_000);
 
-it.each([30, 60])('真实 deepseek 以 %i FPS 待机时双手连续移动并避开裙摆', async (fps) => {
-  const asset = await loadPet(deepManifest);
-  const { scene, animator } = createAnimator(asset, deepManifest);
-  try {
-    const surface = new SkinnedSurface(asset, deepBodyMesh, /^skirt_/, 0.15, true);
-    const hands = sides.map((side) => asset.vrm.humanoid.getRawBoneNode(`${side}Hand`)!);
-    animator.update(0, { clipId: 'idle' });
-    const previous = hands.map((hand) => hand.getWorldQuaternion(new THREE.Quaternion()));
-    const current = new THREE.Quaternion();
-    const frames = Math.ceil(asset.clips.get('idle')!.duration * fps * 2);
+it.each([30, 60])(
+  '真实 deepseek 以 %i FPS 待机时双手连续移动并避开裙摆',
+  async (fps) => {
+    const asset = await loadPet(deepManifest);
+    const { scene, animator } = createAnimator(asset, deepManifest);
+    try {
+      const surface = new SkinnedSurface(asset, deepBodyMesh, /^skirt_/, 0.15, true);
+      const hands = sides.map((side) => asset.vrm.humanoid.getRawBoneNode(`${side}Hand`)!);
+      animator.update(0, { clipId: 'idle' });
+      const previous = hands.map((hand) => hand.getWorldQuaternion(new THREE.Quaternion()));
+      const current = new THREE.Quaternion();
+      const frames = Math.ceil(asset.clips.get('idle')!.duration * fps * 2);
 
-    for (let frame = 1; frame <= frames; frame++) {
-      animator.update(1 / fps, { clipId: 'idle' });
-      for (const [name, point] of surface.sampleArmPoints(asset)) {
-        expect(surface.penetration(point), `帧 ${frame} ${name}`).toBe(0);
+      for (let frame = 1; frame <= frames; frame++) {
+        animator.update(1 / fps, { clipId: 'idle' });
+        for (const [name, point] of surface.sampleArmPoints(asset)) {
+          expect(surface.penetration(point), `帧 ${frame} ${name}`).toBe(0);
+        }
+        hands.forEach((hand, index) => {
+          hand.getWorldQuaternion(current);
+          const step = THREE.MathUtils.radToDeg(current.angleTo(previous[index]!));
+          expect(step, `帧 ${frame} ${sides[index]} 手腕`).toBeLessThan(60 / fps);
+          previous[index]!.copy(current);
+        });
       }
-      hands.forEach((hand, index) => {
-        hand.getWorldQuaternion(current);
-        const step = THREE.MathUtils.radToDeg(current.angleTo(previous[index]));
-        expect(step, `帧 ${frame} ${sides[index]} 手腕`).toBeLessThan(60 / fps);
-        previous[index].copy(current);
-      });
+    } finally {
+      animator.dispose(scene);
+      asset.dispose();
     }
-  } finally {
-    animator.dispose(scene);
-    asset.dispose();
-  }
-}, 30_000);
+  },
+  30_000,
+);
 
 it('真实 deepseek 从右边缘缩回切到待机时左手不会突然大幅转动', async () => {
   const asset = await loadPet(deepManifest);
@@ -657,7 +756,10 @@ it('真实 deepseek 的所有共享动作和交叉淡化逐帧避开裙摆', asy
   try {
     expect(asset.clips.size).toBe(deepClipIds.length + sharedClipIds.length);
     for (const clipId of [...sharedClipIds, ...deepClipIds]) {
-      expect(asset.clips.get(clipId)!.duration * 1000).toBeCloseTo(SHARED_VRMA_CLIPS[clipId].durationMs, 2);
+      expect(asset.clips.get(clipId)!.duration * 1000).toBeCloseTo(
+        SHARED_VRMA_CLIPS[clipId].durationMs,
+        2,
+      );
     }
     const surface = new SkinnedSurface(asset, deepBodyMesh, /^skirt_/, 0.15, true);
     expectSharedClipsClearArms(asset, manifest, surface, { frameStride: 1, depthTolerance: 0 });
@@ -667,8 +769,13 @@ it('真实 deepseek 的所有共享动作和交叉淡化逐帧避开裙摆', asy
     try {
       animator.update(0, { clipId: 'idle' });
       const targets = [
-        ...transitionTargets, ...deepClipIds.flatMap((id) => [id, 'idle'] as const),
-        'edge-hide-right', 'edge-peek-right', 'edge-recoil-right', 'edge-caught-right', 'idle',
+        ...transitionTargets,
+        ...deepClipIds.flatMap((id) => [id, 'idle'] as const),
+        'edge-hide-right',
+        'edge-peek-right',
+        'edge-recoil-right',
+        'edge-caught-right',
+        'idle',
       ] as const;
       for (const target of targets) {
         const transition = `${animator.activeClip} → ${target}`;
@@ -679,7 +786,7 @@ it('真实 deepseek 的所有共享动作和交叉淡化逐帧避开裙摆', asy
             expect(surface.penetration(point), `${transition} 帧 ${frame} ${name}`).toBe(0);
           }
         }
-        const middle = Math.floor(asset.clips.get(target)!.duration * 0.5 / dt);
+        const middle = Math.floor((asset.clips.get(target)!.duration * 0.5) / dt);
         for (let frame = steps; frame < middle; frame++) animator.update(dt, { clipId: target });
       }
     } finally {
@@ -696,7 +803,12 @@ it('加载真实圣诞尼禄 VRM，校验表情叠层、眨眼与全部共享动
     expect(asset.vrm.meta.metaVersion).toBe('1');
     expect(asset.vrm.springBoneManager?.joints.size).toBe(13);
     const manager = asset.vrm.expressionManager!;
-    for (const target of [...Object.values(neroManifest.expressionMap ?? {}), 'blink', 'blinkLeft', 'blinkRight']) {
+    for (const target of [
+      ...Object.values(neroManifest.expressionMap ?? {}),
+      'blink',
+      'blinkLeft',
+      'blinkRight',
+    ]) {
       expect(manager.getExpression(target)?.isBinary, target).toBe(true);
     }
     const facialOverlay = asset.vrm.scene.getObjectByName('FacialExpressionsOverlay');
@@ -733,10 +845,13 @@ it('真实 ChatGPT 娘的所有共享动作在首帧、多个相位及交叉淡�
   const files = (await readdir(animations)).filter((name) => name.endsWith('.vrma'));
   expect(files.sort()).toEqual(VRM_CLIP_IDS.map((id) => `${id}.vrma`).sort());
   if (baseline) {
-    expect((await readdir(baseline)).filter((name) => name.endsWith('.vrma')).sort())
-      .toEqual(sharedClipIds.map((id) => `${id}.vrma`).sort());
+    expect((await readdir(baseline)).filter((name) => name.endsWith('.vrma')).sort()).toEqual(
+      sharedClipIds.map((id) => `${id}.vrma`).sort(),
+    );
   }
-  const manifest = baseline ? { ...defaultPet.manifest, armClearance: undefined } : defaultPet.manifest;
+  const manifest = baseline
+    ? { ...defaultPet.manifest, armClearance: undefined }
+    : defaultPet.manifest;
   const asset = await loadPet(manifest, Boolean(baseline));
   const surface = new SkinnedSurface(asset, 'ChatGPT_Character', /^skirt_/);
   const results: { clip: VrmClipId; depth: number; phase: string }[] = [];
@@ -767,15 +882,18 @@ it('真实 ChatGPT 娘的所有共享动作在首帧、多个相位及交叉淡�
           track(`${clipId} @ ${phase}`);
           const arms = surface.sample(asset);
           if (report && phase === 0.5) {
-            halfPoses.set(clipId, arms.flatMap(({ elbow, wrist }) => [elbow.toArray(), wrist.toArray()]));
+            halfPoses.set(
+              clipId,
+              arms.flatMap(({ elbow, wrist }) => [elbow!.toArray(), wrist!.toArray()]),
+            );
           }
           for (const [i, arm] of arms.entries()) {
             for (const [point, position] of Object.entries(arm)) {
               const depth = surface.penetration(position);
-              if (depth > result.depth) Object.assign(result, { depth, phase: `${phase} ${sides[i]} ${point}` });
+              if (depth > result.depth)
+                Object.assign(result, { depth, phase: `${phase} ${sides[i]} ${point}` });
             }
           }
-
         }
       } finally {
         animator.dispose(scene);
@@ -796,11 +914,12 @@ it('真实 ChatGPT 娘的所有共享动作在首帧、多个相位及交叉淡�
           animator.update(step === 0 ? 0 : dt, { clipId: target });
           track(`${result.phase} @ ${step}`);
           for (const arm of surface.sample(asset)) {
-            for (const point of Object.values(arm)) result.depth = Math.max(result.depth, surface.penetration(point));
+            for (const point of Object.values(arm))
+              result.depth = Math.max(result.depth, surface.penetration(point));
           }
         }
         // 在动作中段再开始下一次淡化，覆盖抬手、俯身等与首帧差异较大的姿态。
-        const middleStep = Math.floor(asset.clips.get(target)!.duration * 0.5 / dt);
+        const middleStep = Math.floor((asset.clips.get(target)!.duration * 0.5) / dt);
         for (let step = fadeSteps; step < middleStep; step++) {
           animator.update(dt, { clipId: target });
           track(`${target} @ ${step * dt}s`);
@@ -811,7 +930,14 @@ it('真实 ChatGPT 娘的所有共享动作在首帧、多个相位及交叉淡�
     }
 
     if (report) {
-      console.log(JSON.stringify({ baseline: Boolean(baseline), results, transitions, halfPoses: Object.fromEntries(halfPoses) }));
+      console.log(
+        JSON.stringify({
+          baseline: Boolean(baseline),
+          results,
+          transitions,
+          halfPoses: Object.fromEntries(halfPoses),
+        }),
+      );
     }
     if (!baseline) {
       for (const { clip, depth, phase } of [...results, ...transitions]) {
@@ -834,7 +960,7 @@ it('缺少避裙配置时保持 Mixer 的手臂姿态', async () => {
       const action = mixer.clipAction(reference.clips.get(id)!).play();
       const { scene: testScene, animator: testAnimator } = createAnimator(asset, manifest);
       try {
-        const frames = Math.ceil(action.getClip().duration * 0.5 / dt);
+        const frames = Math.ceil((action.getClip().duration * 0.5) / dt);
         for (let frame = 0; frame <= frames; frame++) {
           const delta = frame === 0 ? 0 : dt;
           testAnimator.update(delta, { clipId: id });

@@ -20,7 +20,8 @@ const session = { seq: 5, firstLiveSeq: 0 } as unknown as Session;
 const births: QuestionBirths = {
   turn: () => 2,
   hasUnsettledPtcDispatch: () => false,
-  birth: (_session, id) => (id === 'call-1' ? { turn: 2, seq: 3, time: 1000, timed: true } : undefined),
+  birth: (_session, id) =>
+    id === 'call-1' ? { turn: 2, seq: 3, time: 1000, timed: true } : undefined,
   closed: () => undefined,
 };
 

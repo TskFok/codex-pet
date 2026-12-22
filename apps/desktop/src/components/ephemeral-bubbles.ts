@@ -43,7 +43,7 @@ export class EphemeralBubbleQueue {
   remove(id: string): boolean {
     const index = this.entries.findIndex((entry) => entry.id === id);
     if (index === -1) return false;
-    this.clearTimer(this.entries[index]);
+    this.clearTimer(this.entries[index]!);
     this.entries.splice(index, 1);
     return true;
   }
@@ -72,10 +72,11 @@ export class EphemeralBubbleQueue {
     }
     if (existingIndex === -1 && options?.replaceRecentInteraction) {
       for (let i = this.entries.length - 1; i >= 0; i--) {
-        const candidate = this.entries[i];
+        const candidate = this.entries[i]!;
         if (
           candidate.kind === 'interaction' &&
-          (bubble.actions.length > 0 || nowMs - candidate.createdAtMs <= INTERACTION_REPLACE_WINDOW_MS)
+          (bubble.actions.length > 0 ||
+            nowMs - candidate.createdAtMs <= INTERACTION_REPLACE_WINDOW_MS)
         ) {
           existingIndex = i;
           break;
@@ -93,7 +94,7 @@ export class EphemeralBubbleQueue {
       order,
     });
     if (existingIndex >= 0) {
-      const previous = this.entries[existingIndex];
+      const previous = this.entries[existingIndex]!;
       this.clearTimer(previous);
       const updated = next(previous.order);
       this.entries[existingIndex] = updated;
@@ -115,7 +116,7 @@ export class EphemeralBubbleQueue {
       existingIndex = this.entries.findIndex((entry) => entry.kind === 'activity');
     }
     if (existingIndex >= 0) {
-      const previous = this.entries[existingIndex];
+      const previous = this.entries[existingIndex]!;
       this.clearTimer(previous);
       const updated: EphemeralBubble = {
         ...previous,
@@ -153,20 +154,23 @@ export class EphemeralBubbleQueue {
 
   private scheduleExpiry(entry: EphemeralBubble, delayMs: number) {
     this.clearTimer(entry);
-    entry.timer = setTimeout(() => {
-      entry.timer = undefined;
-      if (this.options.isStopped()) return;
-      if (this.remove(entry.id)) {
-        this.options.onExpired();
-      }
-    }, Math.max(0, delayMs));
+    entry.timer = setTimeout(
+      () => {
+        entry.timer = undefined;
+        if (this.options.isStopped()) return;
+        if (this.remove(entry.id)) {
+          this.options.onExpired();
+        }
+      },
+      Math.max(0, delayMs),
+    );
   }
 
   private trim() {
     while (this.entries.length > MAX_EPHEMERAL_BUBBLES) {
       const dropIndex = this.entries.findIndex((entry) => entry.actions.length === 0);
       const index = dropIndex >= 0 ? dropIndex : 0;
-      this.clearTimer(this.entries[index]);
+      this.clearTimer(this.entries[index]!);
       this.entries.splice(index, 1);
     }
   }

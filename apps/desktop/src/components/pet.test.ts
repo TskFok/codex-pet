@@ -14,14 +14,35 @@ import {
 it('内置共享动作库包含各类桌宠动作', () => {
   expect(VRM_CLIP_IDS.length).toBeGreaterThanOrEqual(30);
   for (const required of [
-    'idle', 'running-right', 'running-left', 'waving', 'jumping', 'failed', 'waiting', 'review',
-    'stretch', 'sit-enter', 'sit-idle', 'sit-doze', 'sit-exit', 'sleep-curl',
-    'work-enter', 'work-typing', 'work-sprint', 'work-think', 'work-confirm', 'work-exit',
+    'idle',
+    'running-right',
+    'running-left',
+    'waving',
+    'jumping',
+    'failed',
+    'waiting',
+    'review',
+    'stretch',
+    'sit-enter',
+    'sit-idle',
+    'sit-doze',
+    'sit-exit',
+    'sleep-curl',
+    'work-enter',
+    'work-typing',
+    'work-sprint',
+    'work-think',
+    'work-confirm',
+    'work-exit',
     'drag-dangle',
-    'edge-hide-left', 'edge-hide-right',
-    'edge-peek-left', 'edge-peek-right',
-    'edge-recoil-left', 'edge-recoil-right',
-    'edge-caught-left', 'edge-caught-right',
+    'edge-hide-left',
+    'edge-hide-right',
+    'edge-peek-left',
+    'edge-peek-right',
+    'edge-recoil-left',
+    'edge-recoil-right',
+    'edge-caught-left',
+    'edge-caught-right',
   ] as const) {
     expect(SHARED_VRMA_CLIPS[required].url).toBeTruthy();
     expect(SHARED_VRMA_CLIPS[required].durationMs).toBeGreaterThan(0);
@@ -41,7 +62,11 @@ it('拒绝晚到的旧可见状态，跨过休眠恢复事件也会重开动作�
   lifecycle.setDocumentVisible(true, 4100);
   lifecycle.update({ ...signal, revision: 4 }, 5000);
   expect(setVisible.mock.calls).toEqual([
-    [true, 0], [false, 3000], [true, 3000], [false, 3002], [true, 5000],
+    [true, 0],
+    [false, 3000],
+    [true, 3000],
+    [false, 3002],
+    [true, 5000],
   ]);
   expect(breakContinuity).toHaveBeenCalledTimes(2);
 });
@@ -72,7 +97,12 @@ it('Windows 左键拖动触发原生拖动，单击与双击触发互动，右�
 
   // 轻微抖动后抬起：判定为单击互动，不启动窗口拖动
   canvas.dispatchEvent(
-    Object.assign(new Event('pointerdown'), { button: 0, pointerId: 1, clientX: 120, clientY: 160 }),
+    Object.assign(new Event('pointerdown'), {
+      button: 0,
+      pointerId: 1,
+      clientX: 120,
+      clientY: 160,
+    }),
   );
   target.dispatchEvent(
     Object.assign(new Event('pointermove'), { pointerId: 1, clientX: 121, clientY: 161 }),
@@ -92,7 +122,13 @@ it('Windows 左键拖动触发原生拖动，单击与双击触发互动，右�
 
   // 紧接着再次点击：判定为双击
   canvas.dispatchEvent(
-    Object.assign(new Event('pointerdown'), { button: 0, pointerId: 2, clientX: 122, clientY: 162, shiftKey: true }),
+    Object.assign(new Event('pointerdown'), {
+      button: 0,
+      pointerId: 2,
+      clientX: 122,
+      clientY: 162,
+      shiftKey: true,
+    }),
   );
   target.dispatchEvent(
     Object.assign(new Event('pointerup'), { pointerId: 2, clientX: 122, clientY: 162 }),
@@ -108,7 +144,12 @@ it('Windows 左键拖动触发原生拖动，单击与双击触发互动，右�
 
   // 按住移动超过阈值：触发原生窗口拖动，不再触发点击互动
   canvas.dispatchEvent(
-    Object.assign(new Event('pointerdown'), { button: 0, pointerId: 3, clientX: 120, clientY: 200 }),
+    Object.assign(new Event('pointerdown'), {
+      button: 0,
+      pointerId: 3,
+      clientX: 120,
+      clientY: 200,
+    }),
   );
   target.dispatchEvent(
     Object.assign(new Event('pointermove'), { pointerId: 3, clientX: 130, clientY: 205 }),

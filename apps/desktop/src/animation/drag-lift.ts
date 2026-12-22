@@ -141,11 +141,7 @@ export class DragLift {
       MAX_ANGULAR_VEL,
     );
     // 向上快提时身体略微下坠拉长，向下快移时略微上浮减压。
-    this.verticalVelocity = clamp(
-      this.verticalVelocity - clampedDy * 0.009,
-      -1.8,
-      1.8,
-    );
+    this.verticalVelocity = clamp(this.verticalVelocity - clampedDy * 0.009, -1.8, 1.8);
     this.targetHandTilt = clamp(clampedDx * 0.006, -0.14, 0.14);
   }
 
@@ -192,12 +188,11 @@ export class DragLift {
     const wavePeriodMs = 125;
     const waveStep: 0 | 1 = (Math.floor(heldMs / wavePeriodMs) % 2) as 0 | 1;
     const strugglePhase = Math.sin((heldMs / wavePeriodMs) * Math.PI);
-    const struggleAngle = struggleWeight * burstEnvelope * (
-      0.068 * strugglePhase + 0.024 * Math.sin(heldSec * 5.1)
-    );
-    const floatBobY = struggleWeight * (
-      0.014 * Math.sin(heldSec * 4.2) + 0.009 * Math.abs(strugglePhase) * burstEnvelope
-    );
+    const struggleAngle =
+      struggleWeight * burstEnvelope * (0.068 * strugglePhase + 0.024 * Math.sin(heldSec * 5.1));
+    const floatBobY =
+      struggleWeight *
+      (0.014 * Math.sin(heldSec * 4.2) + 0.009 * Math.abs(strugglePhase) * burstEnvelope);
     const stretchPulse = struggleWeight * 0.015 * Math.sin(heldSec * 8.4 + 0.4);
 
     const swingAngle = clamp(
@@ -205,9 +200,12 @@ export class DragLift {
       -MAX_SWING_RAD,
       MAX_SWING_RAD,
     );
-    const gravityStretch = (0.048 + clamp(this.verticalOffset * 0.55, -0.025, 0.032) + stretchPulse) * entrance;
+    const gravityStretch =
+      (0.048 + clamp(this.verticalOffset * 0.55, -0.025, 0.032) + stretchPulse) * entrance;
     const liftOffsetY = (-LIFT_HEIGHT_RATIO + this.verticalOffset * 0.65 + floatBobY) * entrance;
-    const pinch = this.dragging ? easeOutCubic(Math.min(1, entrance * 1.25)) : Math.max(0, entrance * 0.72);
+    const pinch = this.dragging
+      ? easeOutCubic(Math.min(1, entrance * 1.25))
+      : Math.max(0, entrance * 0.72);
     const handLift = (1 - entrance) * 20;
     const accentAlpha = this.dragging ? easeOutCubic(Math.min(1, entrance * 1.35)) : entrance * 0.5;
 
@@ -286,7 +284,11 @@ export function dragLiftGeometry(bounds: FrameRect, pose: DragLiftPose): DragLif
 }
 
 /** 拖拽提起期命中区域包含高位虚拟手、左上惊叹块与左右摆动包络，确保 Windows 异形裁剪不截断。 */
-export function dragLiftMaskBounds(bounds: FrameRect, canvasWidth: number, canvasHeight: number): FrameRect {
+export function dragLiftMaskBounds(
+  bounds: FrameRect,
+  canvasWidth: number,
+  canvasHeight: number,
+): FrameRect {
   const scale = bounds.width / 160;
   const left = Math.max(0, Math.floor(bounds.x - bounds.width * 0.4));
   const right = Math.min(canvasWidth, Math.ceil(bounds.x + bounds.width * 1.48));
@@ -301,30 +303,60 @@ export function dragLiftMaskBounds(bounds: FrameRect, canvasWidth: number, canva
 }
 
 export function canDrawDragHand(ctx: Context): boolean {
-  return typeof ctx.save === 'function' && typeof ctx.restore === 'function' &&
-    typeof ctx.translate === 'function' && typeof ctx.scale === 'function' &&
-    typeof ctx.rotate === 'function' && typeof ctx.beginPath === 'function' &&
-    typeof ctx.moveTo === 'function' && typeof ctx.lineTo === 'function' &&
-    typeof ctx.quadraticCurveTo === 'function' && typeof ctx.bezierCurveTo === 'function' &&
-    typeof ctx.closePath === 'function' && typeof ctx.fill === 'function' &&
-    typeof ctx.stroke === 'function' && typeof ctx.ellipse === 'function' &&
-    typeof ctx.createLinearGradient === 'function' && typeof ctx.createRadialGradient === 'function';
+  return (
+    typeof ctx.save === 'function' &&
+    typeof ctx.restore === 'function' &&
+    typeof ctx.translate === 'function' &&
+    typeof ctx.scale === 'function' &&
+    typeof ctx.rotate === 'function' &&
+    typeof ctx.beginPath === 'function' &&
+    typeof ctx.moveTo === 'function' &&
+    typeof ctx.lineTo === 'function' &&
+    typeof ctx.quadraticCurveTo === 'function' &&
+    typeof ctx.bezierCurveTo === 'function' &&
+    typeof ctx.closePath === 'function' &&
+    typeof ctx.fill === 'function' &&
+    typeof ctx.stroke === 'function' &&
+    typeof ctx.ellipse === 'function' &&
+    typeof ctx.createLinearGradient === 'function' &&
+    typeof ctx.createRadialGradient === 'function'
+  );
 }
 
-function linear(ctx: Context, x0: number, y0: number, x1: number, y1: number, ...colors: string[]): CanvasGradient {
+function linear(
+  ctx: Context,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  ...colors: string[]
+): CanvasGradient {
   const gradient = ctx.createLinearGradient(x0, y0, x1, y1);
   colors.forEach((color, index) => gradient.addColorStop(index / (colors.length - 1), color));
   return gradient;
 }
 
-function radial(ctx: Context, x: number, y: number, radius: number, center: string, edge: string): CanvasGradient {
+function radial(
+  ctx: Context,
+  x: number,
+  y: number,
+  radius: number,
+  center: string,
+  edge: string,
+): CanvasGradient {
   const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
   gradient.addColorStop(0, center);
   gradient.addColorStop(1, edge);
   return gradient;
 }
 
-function fillAndStroke(ctx: Context, fill: Paint, outline = OUTLINE, width = 1.45, halo = false): void {
+function fillAndStroke(
+  ctx: Context,
+  fill: Paint,
+  outline = OUTLINE,
+  width = 1.45,
+  halo = false,
+): void {
   if (halo) {
     ctx.strokeStyle = HALO;
     ctx.lineWidth = width + 2.2;
@@ -387,7 +419,13 @@ function drawLiftedBackCollar(ctx: Context, pose: DragLiftPose, style?: DragHand
   ctx.closePath();
 
   if (isYueying) {
-    fillAndStroke(ctx, linear(ctx, -18, 4, 14, 54, '#393746', '#21202b', '#17161e'), OUTLINE, 1.45, true);
+    fillAndStroke(
+      ctx,
+      linear(ctx, -18, 4, 14, 54, '#393746', '#21202b', '#17161e'),
+      OUTLINE,
+      1.45,
+      true,
+    );
     // 夏乌拉斗篷内侧橘金色衬里与金扣饰边
     ctx.beginPath();
     ctx.moveTo(-1.2, 3.0);
@@ -398,7 +436,13 @@ function drawLiftedBackCollar(ctx: Context, pose: DragLiftPose, style?: DragHand
     ctx.fillStyle = linear(ctx, -12, 8, 8, 50, '#f6a838', '#d9761c');
     ctx.fill();
   } else {
-    fillAndStroke(ctx, linear(ctx, -18, 4, 14, 54, '#586996', '#3d4c75', '#2c3759'), OUTLINE, 1.45, true);
+    fillAndStroke(
+      ctx,
+      linear(ctx, -18, 4, 14, 54, '#586996', '#3d4c75', '#2c3759'),
+      OUTLINE,
+      1.45,
+      true,
+    );
   }
 
   // 2. 捏起顶端的绷紧布料小皱褶线，强化“从后领提溜起来”的受力感
@@ -435,7 +479,13 @@ export function drawDragHandBack(
   ctx.bezierCurveTo(3.8 - open * 0.3, 4.6, 5.2 - open * 0.2, -2.4, 7.6, -9.8);
   ctx.quadraticCurveTo(9.8, -17.0, 8.5, -24.5);
   ctx.closePath();
-  fillAndStroke(ctx, linear(ctx, -7 - open, -18, 8, 5, '#ffe8d8', '#f5c7b0', '#e6b19a'), OUTLINE, 1.45, true);
+  fillAndStroke(
+    ctx,
+    linear(ctx, -7 - open, -18, 8, 5, '#ffe8d8', '#f5c7b0', '#e6b19a'),
+    OUTLINE,
+    1.45,
+    true,
+  );
 
   // 2. 掌底微露的蜷曲中指边缘
   ctx.beginPath();
@@ -458,7 +508,13 @@ export function drawDragHandBack(
   ctx.bezierCurveTo(34.6, -16.4, 38.4, -20.5, 41.2, -23.8);
   ctx.lineTo(29.5, -36.5);
   ctx.closePath();
-  fillAndStroke(ctx, linear(ctx, 6, -32, 38, -14, '#fff6ee', '#ffe2ce', '#f3c1aa'), OUTLINE, 1.48, true);
+  fillAndStroke(
+    ctx,
+    linear(ctx, 6, -32, 38, -14, '#fff6ee', '#ffe2ce', '#f3c1aa'),
+    OUTLINE,
+    1.48,
+    true,
+  );
 
   // 腕侧暖影
   ctx.beginPath();
@@ -506,7 +562,14 @@ export function drawDragHandBack(
   // 拇指指尖柔红与小指甲细节
   ctx.beginPath();
   ctx.ellipse(1.6 + open * 0.65, 3.0, 3.2, 2.4, -0.18, 0, TAU);
-  ctx.fillStyle = radial(ctx, 1.6 + open * 0.65, 3.0, 3.2, 'rgba(244, 150, 140, 0.38)', 'rgba(244, 150, 140, 0)');
+  ctx.fillStyle = radial(
+    ctx,
+    1.6 + open * 0.65,
+    3.0,
+    3.2,
+    'rgba(244, 150, 140, 0.38)',
+    'rgba(244, 150, 140, 0)',
+  );
   ctx.fill();
   ctx.beginPath();
   ctx.ellipse(1.2 + open * 0.65, 3.6, 1.75, 2.25, -0.1, 0, TAU);
@@ -539,7 +602,13 @@ export function drawDragHandBack(
   ctx.lineTo(-17.0, -5.4);
   ctx.quadraticCurveTo(-17.4, -8.6, -14.2, -9.2);
   ctx.closePath();
-  fillAndStroke(ctx, linear(ctx, -16, -11, 19, 11, '#445388', '#313d6c', '#242d52'), OUTLINE, 1.5, true);
+  fillAndStroke(
+    ctx,
+    linear(ctx, -16, -11, 19, 11, '#445388', '#313d6c', '#242d52'),
+    OUTLINE,
+    1.5,
+    true,
+  );
 
   ctx.beginPath();
   ctx.moveTo(-13.2, -7.0);
@@ -556,7 +625,12 @@ export function drawDragHandBack(
   ctx.stroke();
   ctx.beginPath();
   ctx.ellipse(3.0, 1.2, 2.2, 2.2, 0, 0, TAU);
-  fillAndStroke(ctx, linear(ctx, 1.3, -0.5, 4.7, 2.9, '#fff4c4', '#f2c55c', '#c68f32'), '#6e4e1f', 0.9);
+  fillAndStroke(
+    ctx,
+    linear(ctx, 1.3, -0.5, 4.7, 2.9, '#fff4c4', '#f2c55c', '#c68f32'),
+    '#6e4e1f',
+    0.9,
+  );
   ctx.restore();
 
   ctx.restore();
@@ -564,7 +638,10 @@ export function drawDragHandBack(
 
 function drawSurpriseWedges(ctx: Context, alpha: number, heldMs: number): void {
   if (alpha <= 0) return;
-  const pop = heldMs < 240 ? 0.72 + 0.34 * Math.sin((heldMs / 240) * Math.PI * 0.75) : 1 + 0.04 * Math.sin(heldMs / 260);
+  const pop =
+    heldMs < 240
+      ? 0.72 + 0.34 * Math.sin((heldMs / 240) * Math.PI * 0.75)
+      : 1 + 0.04 * Math.sin(heldMs / 260);
   const wedges: ReadonlyArray<readonly [number, number, number, number, number]> = [
     [-64, 16, -2.35, 13.5, 5.2],
     [-70, 30, -2.72, 14.8, 5.5],

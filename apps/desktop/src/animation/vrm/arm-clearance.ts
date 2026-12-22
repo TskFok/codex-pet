@@ -1,15 +1,23 @@
 import * as THREE from 'three';
 import type { VRM } from '@pixiv/three-vrm';
 import type { ArmClearanceConfig } from '../../types';
-import { sampleMeshProbe, selectForearmProbes, SkinnedTorsoEnvelope, TORSO_BONES, type MeshProbe } from './arm-clearance-mesh';
+import {
+  sampleMeshProbe,
+  selectForearmProbes,
+  SkinnedTorsoEnvelope,
+  TORSO_BONES,
+  type MeshProbe,
+} from './arm-clearance-mesh';
 
 const DEG = Math.PI / 180;
 const PALM_REACH = 0.07;
 const SEARCH_STEP = 4 * DEG;
 const MAX_UPPER_SWING = 70 * DEG;
-const FALLBACK_AXES = [-1, 0, 1].flatMap((x) => [-1, 0, 1].flatMap((y) =>
-  [-1, 0, 1].flatMap((z) => x || y || z ? [new THREE.Vector3(x, y, z).normalize()] : []),
-));
+const FALLBACK_AXES = [-1, 0, 1].flatMap((x) =>
+  [-1, 0, 1].flatMap((y) =>
+    [-1, 0, 1].flatMap((z) => (x || y || z ? [new THREE.Vector3(x, y, z).normalize()] : [])),
+  ),
+);
 
 class ArmPose {
   readonly upper = new THREE.Quaternion();
@@ -23,7 +31,8 @@ class ArmPose {
 
 class Arm {
   readonly shoulder = new THREE.Vector3();
-  readonly points: THREE.Vector3[];
+  /** 肘、前臂中点、腕、估算掌端，以及存在掌骨时的真实掌部。 */
+  readonly points: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, ...THREE.Vector3[]];
   readonly collisionPoints: THREE.Vector3[];
   contactIndex = 0;
   readonly upperBase = new THREE.Quaternion();
@@ -42,7 +51,13 @@ class Arm {
     readonly meshProbes: MeshProbe[],
   ) {
     this.outward = new THREE.Vector3(0, 0, side);
-    this.points = Array.from({ length: rawPalm ? 5 : 4 }, () => new THREE.Vector3());
+    this.points = [
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+    ];
+    if (rawPalm) this.points.push(new THREE.Vector3());
     this.collisionPoints = [...this.points, ...meshProbes.map(({ point }) => point)];
   }
 
@@ -54,7 +69,8 @@ class Arm {
     middle.lerpVectors(elbow, wrist, 0.5);
     tip.subVectors(wrist, elbow).setLength(PALM_REACH).add(wrist);
     // 手腕屈曲时，真实掌部可能偏离沿前臂延长的估算点。
-    if (this.rawPalm) palm.setFromMatrixPosition(this.rawPalm.matrixWorld).applyMatrix4(hipsInverse);
+    if (this.rawPalm && palm)
+      palm.setFromMatrixPosition(this.rawPalm.matrixWorld).applyMatrix4(hipsInverse);
     for (const probe of this.meshProbes) sampleMeshProbe(probe, hipsInverse);
   }
 }
@@ -107,12 +123,20 @@ export class ArmClearance {
     if (includeSkirtMesh && config.skirtSpring) {
       const { jointPrefixes } = config.skirtSpring;
       vrm.scene.traverse((node) => {
-        if (node instanceof THREE.Bone && jointPrefixes.some((prefix) => node.name.startsWith(prefix))) skirtBones.push(node);
+        if (
+          node instanceof THREE.Bone &&
+          jointPrefixes.some((prefix) => node.name.startsWith(prefix))
+        )
+          skirtBones.push(node);
       });
     }
     if (config.useMeshEnvelope && this.hips) {
       const envelope = new SkinnedTorsoEnvelope(
-        vrm, this.hips, config.sections[0].y, config.sections[config.sections.length - 1].y, skirtBones,
+        vrm,
+        this.hips,
+        config.sections[0]!.y,
+        config.sections[config.sections.length - 1]!.y,
+        skirtBones,
       );
       if (envelope.anchors.length > 0) this.meshEnvelope = envelope;
     }
@@ -125,7 +149,18 @@ export class ArmClearance {
       const lower = humanoid.getNormalizedBoneNode(`${side}LowerArm`);
       if (rawUpper && rawLower && rawHand && upper && lower) {
         const probes = this.meshEnvelope ? selectForearmProbes(vrm, rawLower, rawHand) : [];
-        this.arms.push(new Arm(side === 'left' ? 1 : -1, rawUpper, rawLower, rawHand, rawPalm, upper, lower, probes));
+        this.arms.push(
+          new Arm(
+            side === 'left' ? 1 : -1,
+            rawUpper,
+            rawLower,
+            rawHand,
+            rawPalm,
+            upper,
+            lower,
+            probes,
+          ),
+        );
       }
     }
 
@@ -138,9 +173,9 @@ export class ArmClearance {
         path.push(current);
         current = current.parent;
       }
-      for (let i = path.length - 1; i >= 0; i--) {
-        visited.add(path[i]);
-        this.matrixChain.push(path[i]);
+      for (const node of path.reverse()) {
+        visited.add(node);
+        this.matrixChain.push(node);
       }
     };
     addChain(this.hips);
@@ -164,7 +199,11 @@ export class ArmClearance {
       for (const joint of springBoneManager.joints) {
         if (spring.jointPrefixes.some((prefix) => joint.bone.name.startsWith(prefix))) {
           const { settings } = joint;
-          this.springSettings.push({ settings, stiffness: settings.stiffness, hitRadius: settings.hitRadius });
+          this.springSettings.push({
+            settings,
+            stiffness: settings.stiffness,
+            hitRadius: settings.hitRadius,
+          });
           settings.stiffness *= spring.stiffnessScale;
           settings.hitRadius = Math.max(settings.hitRadius, spring.minHitRadius);
         }
@@ -202,7 +241,8 @@ export class ArmClearance {
     this.hipsInverse.copy(this.hips.matrixWorld).invert();
     this.meshEnvelope?.sample(this.hipsInverse);
     this.modelInverse.copy(this.vrm.scene.matrixWorld).invert();
-    this.matrix.multiplyMatrices(this.modelInverse, this.hips.matrixWorld)
+    this.matrix
+      .multiplyMatrices(this.modelInverse, this.hips.matrixWorld)
       .decompose(this.position, this.hipsInverseRotation, this.scale);
     this.hipsInverseRotation.invert();
     const alpha = this.hasSample && dt > 0 ? -Math.expm1(-this.config.smoothingRate * dt) : 1;
@@ -221,7 +261,8 @@ export class ArmClearance {
   private applyInParentSpace(bone: THREE.Object3D, correction: THREE.Quaternion): void {
     if (!bone.parent || correction.w === 1) return;
     // 去掉根节点的缩放与摆动，再把 hips 局部旋转换算到 normalized 父骨空间。
-    this.matrix.multiplyMatrices(this.modelInverse, bone.parent.matrixWorld)
+    this.matrix
+      .multiplyMatrices(this.modelInverse, bone.parent.matrixWorld)
       .decompose(this.position, this.toParent, this.scale);
     this.toParent.premultiply(this.hipsInverseRotation);
     this.localCorrection.copy(this.toParent).invert().multiply(correction).multiply(this.toParent);
@@ -250,16 +291,28 @@ export class ArmClearance {
         // 接触点可能在相邻帧切换，保留上一帧的避让轴参与求解。
         const { upper, lower } = arm.correction;
         const rotation = upper.w < 1 - 1e-8 ? upper : lower;
-        this.previousAxis.set(rotation.x, rotation.y, rotation.z).normalize().multiplyScalar(swingSign);
+        this.previousAxis
+          .set(rotation.x, rotation.y, rotation.z)
+          .normalize()
+          .multiplyScalar(swingSign);
         axes.push([this.previousAxis, 1]);
       }
       const elbowAngles = this.meshEnvelope ? [0, 8, 16, 24, 36] : [0, 8, 16];
       if (this.meshEnvelope) {
         // 沿接触面法线把最深的采样点推出，保留俯身和前伸动作的主要方向。
-        this.shoulderEscape.subVectors(this.collisionPoint, arm.shoulder).cross(this.collisionNormal).normalize();
-        this.elbowEscape.subVectors(this.collisionPoint, elbow).cross(this.collisionNormal).normalize();
+        this.shoulderEscape
+          .subVectors(this.collisionPoint, arm.shoulder)
+          .cross(this.collisionNormal)
+          .normalize();
+        this.elbowEscape
+          .subVectors(this.collisionPoint, elbow)
+          .cross(this.collisionNormal)
+          .normalize();
         this.sampleNormal.set(this.collisionPoint.x, 0, this.collisionPoint.z);
-        this.radialEscape.subVectors(this.collisionPoint, arm.shoulder).cross(this.sampleNormal).normalize();
+        this.radialEscape
+          .subVectors(this.collisionPoint, arm.shoulder)
+          .cross(this.sampleNormal)
+          .normalize();
         axes.push(
           [this.shoulderEscape.multiplyScalar(swingSign), 1],
           [this.elbowEscape.multiplyScalar(swingSign), 1],
@@ -279,11 +332,20 @@ export class ArmClearance {
         for (const angle of elbowAngles) {
           const lower = angle * DEG;
           this.candidate.lower.setFromAxisAngle(axis, lower * swingSign);
-          for (let upper = angle === 0 ? SEARCH_STEP : 0; upper <= MAX_UPPER_SWING; upper += SEARCH_STEP) {
+          for (
+            let upper = angle === 0 ? SEARCH_STEP : 0;
+            upper <= MAX_UPPER_SWING;
+            upper += SEARCH_STEP
+          ) {
             const cost = (upper + lower * 1.35) * penalty;
             if (cost >= bestCost + SEARCH_STEP * penalty) break;
             this.candidate.upper.setFromAxisAngle(axis, upper * swingSign);
-            const depth = this.penetration(arm, this.candidate, false, bestDepth || Number.MIN_VALUE);
+            const depth = this.penetration(
+              arm,
+              this.candidate,
+              false,
+              bestDepth || Number.MIN_VALUE,
+            );
             if (depth < bestDepth) {
               bestDepth = depth;
               this.target.copy(this.candidate);
@@ -302,8 +364,9 @@ export class ArmClearance {
             this.candidate.upper.setFromAxisAngle(axis, hi * swingSign);
             let refinedCost = (hi + lower * 1.35) * penalty;
             if (preferContinuity) {
-              refinedCost += this.candidate.upper.angleTo(arm.correction.upper)
-                + this.candidate.lower.angleTo(arm.correction.lower);
+              refinedCost +=
+                this.candidate.upper.angleTo(arm.correction.upper) +
+                this.candidate.lower.angleTo(arm.correction.lower);
             }
             if (refinedCost < bestCost) {
               bestCost = refinedCost;
@@ -339,22 +402,33 @@ export class ArmClearance {
 
   private penetration(arm: Arm, pose: ArmPose, trackContact = false, stopAt = Infinity): number {
     const { sections, margin } = this.config;
-    const bottom = sections[0].y;
-    const top = sections[sections.length - 1].y;
+    const bottom = sections[0]!.y;
+    const top = sections[sections.length - 1]!.y;
     const elbow = arm.points[0];
     // 将绕肘和肩的两次旋转合成一次，供所有采样点复用。
     this.sampleRotation.multiplyQuaternions(pose.upper, pose.lower);
     this.rotatedElbow.copy(elbow).applyQuaternion(this.sampleRotation);
-    this.sampleOffset.copy(elbow).sub(arm.shoulder).applyQuaternion(pose.upper)
-      .add(arm.shoulder).sub(this.rotatedElbow);
+    this.sampleOffset
+      .copy(elbow)
+      .sub(arm.shoulder)
+      .applyQuaternion(pose.upper)
+      .add(arm.shoulder)
+      .sub(this.rotatedElbow);
     let depth = 0;
     const points = this.meshEnvelope ? arm.collisionPoints : arm.points;
     const first = this.meshEnvelope && !trackContact ? arm.contactIndex : 0;
     for (let sampleIndex = 0; sampleIndex < points.length; sampleIndex++) {
       const index = sampleIndex === 0 ? first : sampleIndex === first ? 0 : sampleIndex;
-      const point = this.point.copy(points[index]).applyQuaternion(this.sampleRotation).add(this.sampleOffset);
+      const point = this.point
+        .copy(points[index]!)
+        .applyQuaternion(this.sampleRotation)
+        .add(this.sampleOffset);
       if (this.meshEnvelope) {
-        const penetration = this.meshEnvelope.penetration(point, margin, trackContact ? this.sampleNormal : undefined);
+        const penetration = this.meshEnvelope.penetration(
+          point,
+          margin,
+          trackContact ? this.sampleNormal : undefined,
+        );
         if (penetration >= stopAt) return penetration;
         if (penetration > depth) {
           depth = penetration;
@@ -368,14 +442,17 @@ export class ArmClearance {
       }
       if (point.y <= bottom || point.y >= top) continue;
       let i = 1;
-      while (point.y > sections[i].y) i++;
-      const a = sections[i - 1];
-      const b = sections[i];
+      while (point.y > sections[i]!.y) i++;
+      const a = sections[i - 1]!;
+      const b = sections[i]!;
       const t = (point.y - a.y) / (b.y - a.y);
       const rx = THREE.MathUtils.lerp(a.radiusX, b.radiusX, t) + margin;
       const rz = THREE.MathUtils.lerp(a.radiusZ, b.radiusZ, t) + margin;
       const distance = Math.hypot(point.x / rx, point.z / rz);
-      depth = Math.max(depth, Math.min((1 - distance) * Math.min(rx, rz), point.y - bottom, top - point.y));
+      depth = Math.max(
+        depth,
+        Math.min((1 - distance) * Math.min(rx, rz), point.y - bottom, top - point.y),
+      );
       if (depth >= stopAt) return depth;
     }
     return depth;

@@ -1,7 +1,14 @@
 import type { AlphaMask } from '../animation/hit-mask';
 import { reasonName, sourceName, historyName } from '../locales/zh-CN';
 import { keyId } from './notifications';
-import type { FrameRect, NotificationRecord, PetSnapshot, SessionKey, SessionProjection, Source } from '../types';
+import type {
+  FrameRect,
+  NotificationRecord,
+  PetSnapshot,
+  SessionKey,
+  SessionProjection,
+  Source,
+} from '../types';
 
 export interface ReminderPresentation {
   reminderId: string;
@@ -41,7 +48,8 @@ export function presentation(
         s.key.source === 'codex' ||
         s.key.source === 'antigravity' ||
         s.key.source === 'claude_code') &&
-      s.status === 'running' && s.turnId !== undefined
+      s.status === 'running' &&
+      s.turnId !== undefined
     ) {
       runningTurns.set(keyId(s.key), s.turnId);
     }
@@ -79,14 +87,20 @@ export function presentation(
     if (s.status === 'running') hasRunning = true;
     const value = priority(s);
     if (!value) continue;
-    if (value > animationRank || (value === animationRank && s.lastEventAtMs > animation!.lastEventAtMs)) {
+    if (
+      value > animationRank ||
+      (value === animationRank && s.lastEventAtMs > animation!.lastEventAtMs)
+    ) {
       animation = s;
       animationRank = value;
     }
     if (!muted || muted.includes(s.key.source) || value < 3) continue;
     const sid = keyId(s.key);
     const end = ends.get(sid);
-    const title = [sourceName[s.key.source], s.project?.name || end?.project?.name || s.key.sessionId].join(' · ');
+    const title = [
+      sourceName[s.key.source],
+      s.project?.name || end?.project?.name || s.key.sessionId,
+    ].join(' · ');
     if (value === 5) {
       const only = s.pending.length === 1 ? s.pending[0] : undefined;
       const reason = only ? reasonName[only.reason] : '有待处理请求';
@@ -111,8 +125,13 @@ export function presentation(
       reminderId,
       title,
       detail: [
-        end ? historyName(end.kind) : value === 4 ? '回合失败'
-          : s.status === 'interrupted' ? '回合中断' : '收到回合结束提醒',
+        end
+          ? historyName(end.kind)
+          : value === 4
+            ? '回合失败'
+            : s.status === 'interrupted'
+              ? '回合中断'
+              : '收到回合结束提醒',
         end?.summary || (s.status === 'running' ? undefined : s.summary),
       ]
         .filter(Boolean)
@@ -123,20 +142,34 @@ export function presentation(
   }
   reminders.sort((a, b) => b.rank - a.rank || b.lastEventAtMs - a.lastEventAtMs);
   const defaultStates = ['idle', 'idle', 'running', 'waving', 'failed', 'waiting'];
-  const singleApproval = animation?.pending.length === 1 && animation.pending[0].reason === 'approval';
+  const singleApproval =
+    animation?.pending.length === 1 && animation.pending[0]!.reason === 'approval';
   const animId = animation && keyId(animation.key);
   const animEnd = animId === undefined ? undefined : ends.get(animId);
-  const interruptedEnd = animEnd?.kind.type === 'turn_ended' && animEnd.kind.outcome === 'interrupted'
-    ? animEnd : undefined;
+  const interruptedEnd =
+    animEnd?.kind.type === 'turn_ended' && animEnd.kind.outcome === 'interrupted'
+      ? animEnd
+      : undefined;
   const interrupted = animation?.status === 'interrupted' || interruptedEnd !== undefined;
-  const state = animationRank === 5 && singleApproval
-    ? 'review'
-    : animationRank === 3 && interrupted ? 'interrupted' : defaultStates[animationRank];
+  const state =
+    animationRank === 5 && singleApproval
+      ? 'review'
+      : animationRank === 3 && interrupted
+        ? 'interrupted'
+        : defaultStates[animationRank]!;
   const fallbackState = animationRank === 5 ? state : hasRunning ? 'running' : 'idle';
-  const attentionKey = animationRank === 5 && animation
-    ? JSON.stringify(['attention', animId, animation.pending.map((pending) =>
-        JSON.stringify([pending.turnId ?? animation.turnId ?? null, pending.id])).sort()])
-    : undefined;
+  const attentionKey =
+    animationRank === 5 && animation
+      ? JSON.stringify([
+          'attention',
+          animId,
+          animation.pending
+            .map((pending) =>
+              JSON.stringify([pending.turnId ?? animation.turnId ?? null, pending.id]),
+            )
+            .sort(),
+        ])
+      : undefined;
   let animationKey: string | undefined;
   if (animation && animId !== undefined && animationRank === 4) {
     animationKey =
@@ -149,14 +182,21 @@ export function presentation(
     if (interrupted) {
       const turn = animation.status === 'interrupted' ? animation.turnId : interruptedEnd?.turnId;
       animationKey = JSON.stringify([
-        'interrupted', animId, turn ?? interruptedEnd?.turnId ?? interruptedEnd?.id ?? animation.lastEventAtMs,
+        'interrupted',
+        animId,
+        turn ?? interruptedEnd?.turnId ?? interruptedEnd?.id ?? animation.lastEventAtMs,
       ]);
     } else {
       animationKey = animEnd
         ? JSON.stringify(['notification', animId, animEnd.id])
         : importedEnds.has(animId)
           ? JSON.stringify(['imported', animId])
-          : JSON.stringify(['session', animId, animation.status, animation.turnId ?? animation.lastEventAtMs]);
+          : JSON.stringify([
+              'session',
+              animId,
+              animation.status,
+              animation.turnId ?? animation.lastEventAtMs,
+            ]);
     }
   }
   const primary = reminders[0];
@@ -194,8 +234,8 @@ export function withBubble(mask: AlphaMask, rect: FrameRect): AlphaMask {
     let l = left,
       r = right,
       pending = y >= top && y < bottom;
-    while (i < mask.runs.length && mask.runs[i][0] === y) {
-      const span = mask.runs[i++];
+    while (i < mask.runs.length && mask.runs[i]![0] === y) {
+      const span = mask.runs[i++]!;
       if (pending && r < span[1]) {
         runs.push([y, l, r]);
         pending = false;

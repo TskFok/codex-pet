@@ -15,7 +15,12 @@ interface DirectQuestion {
 }
 type DirectChange =
   | { readonly kind: 'started'; readonly cursor: number; readonly request: DirectQuestion }
-  | { readonly kind: 'settled'; readonly cursor: number; readonly request: DirectQuestion; readonly settledAt: number };
+  | {
+      readonly kind: 'settled';
+      readonly cursor: number;
+      readonly request: DirectQuestion;
+      readonly settledAt: number;
+    };
 type Settled = Extract<DirectChange, { kind: 'settled' }>;
 interface DirectQuestionServiceV1 {
   readonly directQuestionObservationVersion: 1;
@@ -28,15 +33,20 @@ interface DirectQuestionServiceV1 {
       readonly active: readonly DirectQuestion[];
       readonly settled: readonly Settled[];
     };
-    dispose(): void;
+    readonly dispose: () => void;
   };
 }
 
 /** 用宿主公开能力版本协商，兼容没有恢复接口的正式 SDK。 */
 export function hasDirectQuestions(service: unknown): service is DirectQuestionServiceV1 {
-  return typeof service === 'object' && service !== null
-    && 'directQuestionObservationVersion' in service && service.directQuestionObservationVersion === 1
-    && 'observeDirectQuestions' in service && typeof service.observeDirectQuestions === 'function';
+  return (
+    typeof service === 'object' &&
+    service !== null &&
+    'directQuestionObservationVersion' in service &&
+    service.directQuestionObservationVersion === 1 &&
+    'observeDirectQuestions' in service &&
+    typeof service.observeDirectQuestions === 'function'
+  );
 }
 
 const LIVE_LIMIT = 2_000;
@@ -53,7 +63,11 @@ function* recover(snapshot: Snapshot, processedThrough?: number): Iterable<Harne
   for (const request of snapshot.active) yield observation(request, snapshot.ownerId);
 }
 
-function observation(request: DirectQuestion, ownerId: string | undefined, settledAt?: number): HarnessObservation {
+function observation(
+  request: DirectQuestion,
+  ownerId: string | undefined,
+  settledAt?: number,
+): HarnessObservation {
   const proof = observationOf(request);
   return {
     sessionId: request.sessionId,
@@ -70,7 +84,11 @@ function observation(request: DirectQuestion, ownerId: string | undefined, settl
   };
 }
 
-function pumpDirectQuestions(service: DirectQuestionServiceV1, send: ObservationSink, warn: (message: string) => void) {
+function pumpDirectQuestions(
+  service: DirectQuestionServiceV1,
+  send: ObservationSink,
+  warn: (message: string) => void,
+) {
   const pending: DirectChange[] = [];
   const stop = new AbortController();
   let task: Promise<void> | undefined;
@@ -83,7 +101,7 @@ function pumpDirectQuestions(service: DirectQuestionServiceV1, send: Observation
 
   function capture(after?: number): void {
     unsubscribe?.();
-    const { snapshot, dispose } = service.observeDirectQuestions(change => {
+    const { snapshot, dispose } = service.observeDirectQuestions((change) => {
       if (overflow || stop.signal.aborted) return;
       if (pending.length === LIVE_LIMIT) {
         overflow = true;
@@ -135,7 +153,7 @@ function pumpDirectQuestions(service: DirectQuestionServiceV1, send: Observation
       if (baseline !== undefined) {
         const next = baseline.next();
         if (!next.done) {
-          if (!await deliver(next.value)) return;
+          if (!(await deliver(next.value))) return;
           continue;
         }
         baseline = undefined;
@@ -143,7 +161,16 @@ function pumpDirectQuestions(service: DirectQuestionServiceV1, send: Observation
       }
       const change = pending.shift();
       if (change !== undefined) {
-        if (!await deliver(observation(change.request, ownerId, change.kind === 'settled' ? change.settledAt : undefined))) return;
+        if (
+          !(await deliver(
+            observation(
+              change.request,
+              ownerId,
+              change.kind === 'settled' ? change.settledAt : undefined,
+            ),
+          ))
+        )
+          return;
         processedThrough = change.cursor;
         continue;
       }
@@ -155,12 +182,15 @@ function pumpDirectQuestions(service: DirectQuestionServiceV1, send: Observation
 
   function schedule(): void {
     if (task !== undefined) return;
-    task = Promise.resolve().then(drain).catch((_error: unknown) => {
-      warn('桌宠直接提问观察中断，请重载观察器恢复');
-    }).finally(() => {
-      task = undefined;
-      if (!stop.signal.aborted && pending.length > 0) schedule();
-    });
+    task = Promise.resolve()
+      .then(drain)
+      .catch((_error: unknown) => {
+        warn('桌宠直接提问观察中断，请重载观察器恢复');
+      })
+      .finally(() => {
+        task = undefined;
+        if (!stop.signal.aborted && pending.length > 0) schedule();
+      });
   }
 
   capture();
@@ -175,16 +205,19 @@ function pumpDirectQuestions(service: DirectQuestionServiceV1, send: Observation
 /** 有回压地恢复宿主事实，原提问流程只投递观察信号。 */
 export function observeDirectQuestions(ctx: Context, send: ObservationSink) {
   let close: (() => Promise<void>) | undefined;
-  const observer = ctx.inject(['userQuestions'], child => {
+  const observer = ctx.inject(['userQuestions'], (child) => {
     const service = child.get('userQuestions');
     if (!hasDirectQuestions(service)) return;
     child.effect(() => {
-      close = pumpDirectQuestions(service, send, message => child.logger.warn(message));
+      close = pumpDirectQuestions(service, send, (message) => child.logger.warn(message));
       return close;
     }, 'desktop-pet:direct-questions');
   });
   return {
-    ready: ctx.get('userQuestions') === undefined ? undefined : Promise.resolve(observer).then(() => undefined),
+    ready:
+      ctx.get('userQuestions') === undefined
+        ? undefined
+        : Promise.resolve(observer).then(() => undefined),
     async dispose(): Promise<void> {
       // Cordis 会并行启动同级 effect 清理。等待恢复本身结束后，外层才能关闭转发器。
       await close?.();

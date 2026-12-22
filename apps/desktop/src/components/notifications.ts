@@ -4,16 +4,22 @@ import { api, message, observeSnapshot } from '../api';
 import { historyName, reasonName, sourceName, statusName } from '../locales/zh-CN';
 import type { NotificationRecord, PetSnapshot, SessionKey, SessionProjection } from '../types';
 
-export const keyId = (key: SessionKey) => JSON.stringify([key.source, key.installationId, key.sessionId]);
+export const keyId = (key: SessionKey) =>
+  JSON.stringify([key.source, key.installationId, key.sessionId]);
 type Actions = NavigationActions & { markRead: (key: SessionKey) => void; clear: () => void };
-export function renderNotifications(root: HTMLElement, snapshot: PetSnapshot, actions: Actions): void {
+export function renderNotifications(
+  root: HTMLElement,
+  snapshot: PetSnapshot,
+  actions: Actions,
+): void {
   const doc = root.ownerDocument;
   const opened = new Set(
     Array.from(root.querySelectorAll<HTMLDetailsElement>('details[open]'), (d) => d.dataset.key),
   );
   const navigation = new Map(
     Array.from(root.querySelectorAll<HTMLElement>('[data-navigation-key]'), (item) => [
-      item.dataset.navigationKey, item,
+      item.dataset.navigationKey,
+      item,
     ]),
   );
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => {
@@ -90,7 +96,11 @@ export function renderNotifications(root: HTMLElement, snapshot: PetSnapshot, ac
       );
     if (unread) d.append(button('标为已读', () => actions.markRead(key)));
     for (const n of rows.slice().reverse()) {
-      const text = [historyName(n.kind), n.summary, new Date(n.occurredAtMs).toLocaleString('zh-CN')]
+      const text = [
+        historyName(n.kind),
+        n.summary,
+        new Date(n.occurredAtMs).toLocaleString('zh-CN'),
+      ]
         .filter(Boolean)
         .join(' · ');
       const item = el('p', text);
@@ -111,9 +121,10 @@ export function renderNotifications(root: HTMLElement, snapshot: PetSnapshot, ac
   const roots = sorted.filter(
     (s) => !s.parentSessionId || !sessions.has(keyId({ ...s.key, sessionId: s.parentSessionId })),
   );
-  for (const s of [...roots, ...sorted]) if (!seen.has(keyId(s.key))) fragment.append(card(s.key, s));
+  for (const s of [...roots, ...sorted])
+    if (!seen.has(keyId(s.key))) fragment.append(card(s.key, s));
   groups.forEach((rows, id) => {
-    if (!seen.has(id)) fragment.append(card(rows[0].key));
+    if (!seen.has(id)) fragment.append(card(rows[0]!.key));
   });
   if (!seen.size) fragment.append(el('p', '暂无通知'));
   root.replaceChildren(fragment);

@@ -13,7 +13,12 @@ import {
   VRMAnimationLoaderPlugin,
   VRMLookAtQuaternionProxy,
 } from '@pixiv/three-vrm-animation';
-import { isVrmClipAvailable, SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../../assets/animations';
+import {
+  isVrmClipAvailable,
+  SHARED_VRMA_CLIPS,
+  VRM_CLIP_IDS,
+  type VrmClipId,
+} from '../../assets/animations';
 import type { PetManifest } from '../../types';
 import { MioHandPoses } from './mio-hand-poses';
 import { MioProps } from './mio-props';
@@ -96,11 +101,11 @@ export function loadVrmAnimation(url: string): Promise<VRMAnimation> {
     const loader = createGltfLoader();
     const buffer = await fetchArrayBuffer(url);
     const gltf = await loader.parseAsync(buffer, '');
-    const animations = gltf.userData.vrmAnimations as VRMAnimation[] | undefined;
-    if (!animations || animations.length === 0) {
+    const animation = (gltf.userData.vrmAnimations as VRMAnimation[] | undefined)?.[0];
+    if (!animation) {
       throw new Error(`VRMA 文件不含有效的 VRMC_vrm_animation 数据：${url}`);
     }
-    return animations[0];
+    return animation;
   })().catch((error: unknown) => {
     vrmaCache.delete(url);
     throw error;
@@ -186,7 +191,9 @@ function measureLowerBody(
   if (!hips) return { lowerGarmentDrop: 0, lowerGarmentRadius: 0, hasTail };
 
   // 无裙骨模型的圆躯干可能包住髋骨并向下延伸。直接使用人形骨映射找蒙皮顶点。
-  const bodyBoneNames = hasSkirtBone ? ['hips'] as const : ['hips', 'spine', 'chest', 'upperChest'] as const;
+  const bodyBoneNames = hasSkirtBone
+    ? (['hips'] as const)
+    : (['hips', 'spine', 'chest', 'upperChest'] as const);
   const bodyBones = new Set(bodyBoneNames.map((name) => vrm.humanoid.getRawBoneNode(name)));
   const skirtFlag = 1;
   const bodyFlag = 2;
@@ -207,7 +214,8 @@ function measureLowerBody(
     for (let index = 0; index < joints.count; index++) {
       let flags = 0;
       for (let slot = 0; slot < 4; slot++) {
-        if (weights.getComponent(index, slot) > 0) flags |= boneFlags[joints.getComponent(index, slot)];
+        if (weights.getComponent(index, slot) > 0)
+          flags |= boneFlags[joints.getComponent(index, slot)]!;
       }
       if (!flags) continue;
 
@@ -216,7 +224,7 @@ function measureLowerBody(
       mesh.getVertexPosition(index, vertex).applyMatrix4(mesh.matrixWorld);
       const drop = hips.y - vertex.y;
       maxDrop = Math.max(maxDrop, drop);
-      if ((isSkirt || !hasSkirtBone) && drop >= 0.01 && drop <= 0.10) {
+      if ((isSkirt || !hasSkirtBone) && drop >= 0.01 && drop <= 0.1) {
         radii.push(Math.hypot(vertex.x - hips.x, vertex.z - hips.z));
       }
     }
@@ -236,13 +244,20 @@ function measureWorkRigMetrics(vrm: VRM, normalizedHeight: number): WorkRigMetri
   const humanoid = vrm.humanoid;
   if (!humanoid) return { ...DEFAULT_WORK_RIG_METRICS };
 
-  const bonePos = (name: Parameters<typeof humanoid.getNormalizedBoneNode>[0]): THREE.Vector3 | undefined => {
+  const bonePos = (
+    name: Parameters<typeof humanoid.getNormalizedBoneNode>[0],
+  ): THREE.Vector3 | undefined => {
     const node = humanoid.getNormalizedBoneNode(name) ?? humanoid.getRawBoneNode(name);
     if (!node) return undefined;
     return node.getWorldPosition(new THREE.Vector3());
   };
 
-  const clampMetric = (value: number | undefined, min: number, max: number, fallback: number): number =>
+  const clampMetric = (
+    value: number | undefined,
+    min: number,
+    max: number,
+    fallback: number,
+  ): number =>
     value !== undefined && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
 
   const hips = bonePos('hips');
@@ -257,13 +272,28 @@ function measureWorkRigMetrics(vrm: VRM, normalizedHeight: number): WorkRigMetri
 
   const scaleRatio = Math.max(0.6, Math.min(1.6, normalizedHeight));
   const hipsY = clampMetric(hips?.y, 0, 0.85, DEFAULT_WORK_RIG_METRICS.hipsY * scaleRatio);
-  const chestY = clampMetric(chest?.y, hipsY + 0.05, 1.05, Math.max(hipsY + 0.095, DEFAULT_WORK_RIG_METRICS.chestY * scaleRatio));
+  const chestY = clampMetric(
+    chest?.y,
+    hipsY + 0.05,
+    1.05,
+    Math.max(hipsY + 0.095, DEFAULT_WORK_RIG_METRICS.chestY * scaleRatio),
+  );
   const rawShoulderY =
     leftUpperArm && rightUpperArm
       ? (leftUpperArm.y + rightUpperArm.y) * 0.5
       : (leftUpperArm?.y ?? rightUpperArm?.y);
-  const shoulderY = clampMetric(rawShoulderY, chestY, 1.15, Math.max(chestY + 0.03, DEFAULT_WORK_RIG_METRICS.shoulderY * scaleRatio));
-  const headY = clampMetric(head?.y, shoulderY + 0.04, 1.3, Math.max(shoulderY + 0.075, DEFAULT_WORK_RIG_METRICS.headY * scaleRatio));
+  const shoulderY = clampMetric(
+    rawShoulderY,
+    chestY,
+    1.15,
+    Math.max(chestY + 0.03, DEFAULT_WORK_RIG_METRICS.shoulderY * scaleRatio),
+  );
+  const headY = clampMetric(
+    head?.y,
+    shoulderY + 0.04,
+    1.3,
+    Math.max(shoulderY + 0.075, DEFAULT_WORK_RIG_METRICS.headY * scaleRatio),
+  );
   const footY = clampMetric(leftFoot?.y, 0.02, 0.25, DEFAULT_WORK_RIG_METRICS.footY * scaleRatio);
 
   const upperArmLen = clampMetric(
@@ -339,9 +369,10 @@ export async function loadVrmAsset(
   const rawHeight = size.y > 0.05 ? size.y : 1.4;
   const unitScale = (1.0 / rawHeight) * manifest.model.scale;
   // deepseek 的长鲸尾会拉偏包围盒中心，水平旋转与工位坐姿以身体的髋骨为轴。
-  const horizontalCenter = manifest.id === 'deep-3d'
-    ? vrm.humanoid.getRawBoneNode('hips')?.getWorldPosition(new THREE.Vector3()) ?? center
-    : center;
+  const horizontalCenter =
+    manifest.id === 'deep-3d'
+      ? (vrm.humanoid.getRawBoneNode('hips')?.getWorldPosition(new THREE.Vector3()) ?? center)
+      : center;
 
   const root = new THREE.Group();
   root.name = `pet-root-${manifest.id}`;
@@ -357,7 +388,10 @@ export async function loadVrmAsset(
   if (manifest.id === 'deep-3d' && vrm.springBoneManager) {
     // 此模型按原始尺寸标定。three-vrm 会缩放碰撞体端点，但碰撞半径以世界单位参与求解。
     for (const { shape } of vrm.springBoneManager.colliders) {
-      if (shape instanceof VRMSpringBoneColliderShapeCapsule || shape instanceof VRMSpringBoneColliderShapeSphere) {
+      if (
+        shape instanceof VRMSpringBoneColliderShapeCapsule ||
+        shape instanceof VRMSpringBoneColliderShapeSphere
+      ) {
         shape.radius *= unitScale;
       }
     }

@@ -25,14 +25,10 @@ const IMMUTABLE_SOURCE_HASHES = {
     '8e320e359097147ed1b3555de7c2ecf471041651bc7fad771a15653f24d16fc5',
   'dark-angel-3d/package/model.vrm':
     '4d5d60907a59c12e34f1f19d1788ccaa2e9c42e8ccfeafe7d66ddd1e567e43dd',
-  'deep-3d/package/pet.json':
-    '3b67114611afaf016a13a48903573fbe307ccf9767a2ab327b2951de637744a0',
-  'deep-3d/package/model.vrm':
-    '5afc7468aa68892234de24cabdec8c88c111238010573c6ab5e4ebfcad53b6d9',
-  'mio-3d/package/pet.json':
-    'd863dbe3cf57792913b173dc4f8d5d645d1bf2757ba16ec5f4a81661ec978c6c',
-  'mio-3d/package/model.vrm':
-    'd17171ba4160452e2bd58205226c8ab01a1a99c12958f17890378431b1663911',
+  'deep-3d/package/pet.json': '3b67114611afaf016a13a48903573fbe307ccf9767a2ab327b2951de637744a0',
+  'deep-3d/package/model.vrm': '5afc7468aa68892234de24cabdec8c88c111238010573c6ab5e4ebfcad53b6d9',
+  'mio-3d/package/pet.json': 'd863dbe3cf57792913b173dc4f8d5d645d1bf2757ba16ec5f4a81661ec978c6c',
+  'mio-3d/package/model.vrm': 'd17171ba4160452e2bd58205226c8ab01a1a99c12958f17890378431b1663911',
 };
 
 const REQUIRED_WINDOWS_INSTALL_CHECKS = [
@@ -84,7 +80,9 @@ async function listEntriesRecursive(dir, maxDepth = 3, depth = 0, prefix = '') {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     results.push({ rel, name: entry.name, isDir: entry.isDirectory(), isFile: entry.isFile() });
     if (entry.isDirectory() && !entry.name.endsWith('.app')) {
-      results.push(...(await listEntriesRecursive(join(dir, entry.name), maxDepth, depth + 1, rel)));
+      results.push(
+        ...(await listEntriesRecursive(join(dir, entry.name), maxDepth, depth + 1, rel)),
+      );
     }
   }
   return results;
@@ -107,7 +105,10 @@ async function validateTargetArtifacts(targetTriple, artifactsRoot, petOutputDir
     if (!hasDmg) errors.push(`${targetTriple} 缺少 macOS .dmg 镜像包`);
   } else if (spec.os === 'windows') {
     const hasNsis = entries.some(
-      (e) => e.isFile && e.name.toLowerCase().endsWith('.exe') && e.name.toLowerCase() !== 'pet-bridge.exe',
+      (e) =>
+        e.isFile &&
+        e.name.toLowerCase().endsWith('.exe') &&
+        e.name.toLowerCase() !== 'pet-bridge.exe',
     );
     if (!hasNsis) errors.push(`${targetTriple} 缺少 Windows x64 NSIS 安装包 (.exe)`);
   }
@@ -234,7 +235,9 @@ async function validateCompatibilityReports(reportsRoot, errors) {
     const hosts = codex.value?.hosts;
     const hasVersion =
       Array.isArray(hosts) &&
-      hosts.some((h) => typeof h?.version === 'string' || typeof h?.embeddedCliVersion === 'string');
+      hosts.some(
+        (h) => typeof h?.version === 'string' || typeof h?.embeddedCliVersion === 'string',
+      );
     if (!hasVersion) {
       errors.push('Codex 兼容报告缺少宿主版本记录');
     }
@@ -252,7 +255,9 @@ async function validateGuiAcceptanceReport(reportsRoot, errors) {
   const guiPath = join(reportsRoot, 'gui-acceptance.json');
   const parsed = await readJsonSafe(guiPath);
   if (!parsed.ok) {
-    errors.push('缺少真实双平台 GUI 与宿主验收报告（gui-acceptance.json），不能将构建成功视为发行通过');
+    errors.push(
+      '缺少真实双平台 GUI 与宿主验收报告（gui-acceptance.json），不能将构建成功视为发行通过',
+    );
     return;
   }
   const report = parsed.value;
@@ -261,14 +266,20 @@ async function validateGuiAcceptanceReport(reportsRoot, errors) {
   const checkPlatform = (key, label) => {
     const p = platforms[key];
     if (!p || p.status !== 'passed') {
-      errors.push(`缺少或未通过 ${label} 真实 GUI 验收（${key}.status=${String(p?.status ?? 'missing')}）`);
+      errors.push(
+        `缺少或未通过 ${label} 真实 GUI 验收（${key}.status=${String(p?.status ?? 'missing')}）`,
+      );
       return;
     }
     if (typeof p.unfocusedP95Ms !== 'number' || p.unfocusedP95Ms > 50) {
-      errors.push(`${label} 未聚焦 60 秒动画 P95 未达标（需 ≤50 ms，实际 ${String(p.unfocusedP95Ms)}）`);
+      errors.push(
+        `${label} 未聚焦 60 秒动画 P95 未达标（需 ≤50 ms，实际 ${String(p.unfocusedP95Ms)}）`,
+      );
     }
     if (typeof p.e2eLatencyP95Ms !== 'number' || p.e2eLatencyP95Ms >= 500) {
-      errors.push(`${label} 正常通知端到端延迟 P95 未达标（需 <500 ms，实际 ${String(p.e2eLatencyP95Ms)}）`);
+      errors.push(
+        `${label} 正常通知端到端延迟 P95 未达标（需 <500 ms，实际 ${String(p.e2eLatencyP95Ms)}）`,
+      );
     }
     if (p.realSleepWake !== 'passed') {
       errors.push(`${label} 真实系统休眠/唤醒恢复未通过`);
@@ -299,10 +310,14 @@ async function validateGuiAcceptanceReport(reportsRoot, errors) {
   ]) {
     const h = hosts[source] ?? {};
     if (typeof h.macosRealSessions !== 'number' || h.macosRealSessions < 3) {
-      errors.push(`${label} macOS 真实会话精确导航未达标（需 ≥3，实际 ${String(h.macosRealSessions ?? 0)}）`);
+      errors.push(
+        `${label} macOS 真实会话精确导航未达标（需 ≥3，实际 ${String(h.macosRealSessions ?? 0)}）`,
+      );
     }
     if (typeof h.windowsRealSessions !== 'number' || h.windowsRealSessions < 3) {
-      errors.push(`${label} Windows 真实会话精确导航未达标（需 ≥3，实际 ${String(h.windowsRealSessions ?? 0)}）`);
+      errors.push(
+        `${label} Windows 真实会话精确导航未达标（需 ≥3，实际 ${String(h.windowsRealSessions ?? 0)}）`,
+      );
     }
   }
 
@@ -369,7 +384,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       process.exitCode = 1;
     }
   } catch (error) {
-    console.error(`发行校验参数或运行错误：${error instanceof Error ? error.message : String(error)}`);
+    console.error(
+      `发行校验参数或运行错误：${error instanceof Error ? error.message : String(error)}`,
+    );
     process.exitCode = 1;
   }
 }

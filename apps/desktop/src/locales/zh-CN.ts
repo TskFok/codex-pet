@@ -1,5 +1,8 @@
 import type { NotificationKind, SessionProjection } from '../types';
-export const sourceName = { codex: 'Codex', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity',
+export const sourceName = {
+  codex: 'Codex',
+  deepseek: 'DeepSeek Harness',
+  antigravity: 'Antigravity',
   claude_code: 'Claude Code',
 };
 export const reasonName = { answer: '待回答', approval: '待审批' };

@@ -97,9 +97,8 @@ export class HitMask3D {
     // WebGL 像素行自底向上，翻转至 Canvas 自顶向下坐标
     for (let y = 0; y < h; y++) {
       const srcRow = (h - 1 - y) * w;
-      const dstRow = y * w;
       for (let x = 0; x < w; x++) {
-        if (this.pixelBuf[(srcRow + x) * 4 + 3] > 14) {
+        if (this.pixelBuf[(srcRow + x) * 4 + 3]! > 14) {
           // 外扩 1 格安全余量，避免轻微发梢晃动导致漏点
           const y0 = Math.max(0, y - MASK_DILATE_CELLS);
           const y1 = Math.min(h - 1, y + MASK_DILATE_CELLS);
@@ -181,7 +180,9 @@ export class HitMask3D {
     const humanoid = vrm.humanoid;
     if (!humanoid) return undefined;
 
-    const projectNode = (node: THREE.Object3D | null | undefined): { x: number; y: number } | undefined => {
+    const projectNode = (
+      node: THREE.Object3D | null | undefined,
+    ): { x: number; y: number } | undefined => {
       if (!node) return undefined;
       node.getWorldPosition(this.tmpVec);
       this.tmpVec.project(camera);
@@ -192,19 +193,21 @@ export class HitMask3D {
     };
 
     const head = projectNode(humanoid.getNormalizedBoneNode('head'));
-    const chest = projectNode(humanoid.getNormalizedBoneNode('chest') ?? humanoid.getNormalizedBoneNode('spine'));
+    const chest = projectNode(
+      humanoid.getNormalizedBoneNode('chest') ?? humanoid.getNormalizedBoneNode('spine'),
+    );
     const leftFoot = projectNode(humanoid.getNormalizedBoneNode('leftFoot'));
     const rightFoot = projectNode(humanoid.getNormalizedBoneNode('rightFoot'));
     const leftArm = projectNode(humanoid.getNormalizedBoneNode('leftUpperArm'));
     const rightArm = projectNode(humanoid.getNormalizedBoneNode('rightUpperArm'));
 
     if (!head || !chest) return undefined;
-    const feetY = leftFoot && rightFoot
-      ? Math.max(leftFoot.y, rightFoot.y)
-      : Math.min(0.98, chest.y + Math.max(0.14, (chest.y - head.y) * 2.1));
-    const halfSpan = leftArm && rightArm
-      ? Math.max(0.06, Math.abs(leftArm.x - rightArm.x) * 0.55)
-      : 0.08;
+    const feetY =
+      leftFoot && rightFoot
+        ? Math.max(leftFoot.y, rightFoot.y)
+        : Math.min(0.98, chest.y + Math.max(0.14, (chest.y - head.y) * 2.1));
+    const halfSpan =
+      leftArm && rightArm ? Math.max(0.06, Math.abs(leftArm.x - rightArm.x) * 0.55) : 0.08;
 
     return {
       headX: head.x,
@@ -217,7 +220,11 @@ export class HitMask3D {
     };
   }
 
-  classifyZone(x: number, y: number, anchors: ProjectedSkeletonAnchors | undefined): PetHitZone | undefined {
+  classifyZone(
+    x: number,
+    y: number,
+    anchors: ProjectedSkeletonAnchors | undefined,
+  ): PetHitZone | undefined {
     if (!anchors) return undefined;
     const headBodySplit = anchors.headY + (anchors.chestY - anchors.headY) * 0.65;
     if (y <= headBodySplit) return 'head';

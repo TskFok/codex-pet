@@ -51,7 +51,12 @@ it('挂载 3D 清单并支持全套坐姿、工位、拖拽与边缘探头动作
   const onPose = vi.fn();
   const renderer = new PetRenderer({
     resolveModelUrl: () => 'model.vrm',
-    viewport: (w, h) => ({ x: w * (40 / 240), y: h - h * (180 / 440), width: w * (160 / 240), height: h * (180 / 440) }),
+    viewport: (w, h) => ({
+      x: w * (40 / 240),
+      y: h - h * (180 / 440),
+      width: w * (160 / 240),
+      height: h * (180 / 440),
+    }),
     onDraw,
     onPose,
   });
@@ -131,32 +136,35 @@ it('挂载 3D 清单并支持全套坐姿、工位、拖拽与边缘探头动作
 it.each([
   ['deep-3d', 'deep-dance', 'mio-zephyr-dance'],
   ['mio-3d', 'mio-zephyr-dance', 'deep-dance'],
-] as const)('%s 只能播放自己的专属 VRMA，动作结束后回到待机', async (petId, clipId, otherClipId) => {
-  const { frames, canvas } = setupRaf();
-  const onDraw = vi.fn();
-  const onIdleActionEnd = vi.fn();
-  const renderer = new PetRenderer({ onDraw, onIdleActionEnd });
-  await renderer.mount(canvas, manifest, 'model.vrm');
-  renderer.setVisible(true, 0);
-  frames.shift()!(50);
-  expect(renderer.playIdleAction(clipId, 100)).toBe(false);
-  expect(renderer.hasAnimation(clipId)).toBe(false);
-  frames.length = 0;
-  await renderer.mount(canvas, { ...manifest, id: petId }, 'exclusive.vrm');
-  renderer.setIdleChoreographyEnabled(true, 100);
-  expect(renderer.hasAnimation(otherClipId)).toBe(false);
-  expect(renderer.playIdleAction(otherClipId, 100)).toBe(false);
-  expect(renderer.playIdleAction(clipId, 100)).toBe(true);
-  frames.shift()!(150);
-  expect(onDraw.mock.lastCall?.[2].clipId).toBe(clipId);
-  frames.shift()!(4880);
-  expect(onDraw.mock.lastCall?.[2].clipId).toBe(clipId);
-  frames.shift()!(4930);
-  expect(onDraw.mock.lastCall?.[2].clipId).toBe('idle');
-  expect(renderer.getActiveIdleAction()).toBeUndefined();
-  expect(onIdleActionEnd).toHaveBeenCalledExactlyOnceWith(4930);
-  renderer.dispose();
-});
+] as const)(
+  '%s 只能播放自己的专属 VRMA，动作结束后回到待机',
+  async (petId, clipId, otherClipId) => {
+    const { frames, canvas } = setupRaf();
+    const onDraw = vi.fn();
+    const onIdleActionEnd = vi.fn();
+    const renderer = new PetRenderer({ onDraw, onIdleActionEnd });
+    await renderer.mount(canvas, manifest, 'model.vrm');
+    renderer.setVisible(true, 0);
+    frames.shift()!(50);
+    expect(renderer.playIdleAction(clipId, 100)).toBe(false);
+    expect(renderer.hasAnimation(clipId)).toBe(false);
+    frames.length = 0;
+    await renderer.mount(canvas, { ...manifest, id: petId }, 'exclusive.vrm');
+    renderer.setIdleChoreographyEnabled(true, 100);
+    expect(renderer.hasAnimation(otherClipId)).toBe(false);
+    expect(renderer.playIdleAction(otherClipId, 100)).toBe(false);
+    expect(renderer.playIdleAction(clipId, 100)).toBe(true);
+    frames.shift()!(150);
+    expect(onDraw.mock.lastCall?.[2].clipId).toBe(clipId);
+    frames.shift()!(4880);
+    expect(onDraw.mock.lastCall?.[2].clipId).toBe(clipId);
+    frames.shift()!(4930);
+    expect(onDraw.mock.lastCall?.[2].clipId).toBe('idle');
+    expect(renderer.getActiveIdleAction()).toBeUndefined();
+    expect(onIdleActionEnd).toHaveBeenCalledExactlyOnceWith(4930);
+    renderer.dispose();
+  },
+);
 
 it('一次性动作播完触发 onAnimationEnd，隐藏时停止循环', async () => {
   const { frames, canvas } = setupRaf();
@@ -194,7 +202,15 @@ it('在宠物外原地按下或松开鼠标不会开始或续期 3D 视线跟随
   });
   renderer.setIdleChoreographyEnabled(false);
   renderer.setVisible(true, 0);
-  const outside = { x: 1.1, y: 0.72, dx: 144, dy: 0, hoveringPet: false, hoveringBubble: false, pressed: false };
+  const outside = {
+    x: 1.1,
+    y: 0.72,
+    dx: 144,
+    dy: 0,
+    hoveringPet: false,
+    hoveringBubble: false,
+    pressed: false,
+  };
   const frameAt = (ts: number) => {
     update.mockClear();
     frames.shift()!(ts);
@@ -227,7 +243,15 @@ it('边缘探头时，原地点按宠物旁的透明区域不会打断悬停动�
   await renderer.mount(canvas, manifest, 'model.vrm');
   renderer.setVisible(true, 0);
   renderer.setEdgePeek({ side: 'left', dragging: false }, 0);
-  const outside = { x: 0.7, y: 0.72, dx: 48, dy: 0, hoveringPet: false, hoveringBubble: false, pressed: false };
+  const outside = {
+    x: 0.7,
+    y: 0.72,
+    dx: 48,
+    dy: 0,
+    hoveringPet: false,
+    hoveringBubble: false,
+    pressed: false,
+  };
   const clipAt = (ts: number) => {
     frames.shift()!(ts);
     return onDraw.mock.lastCall?.[2].clipId;
@@ -368,7 +392,10 @@ it('模型加载期间收到待回答任务时，首帧仍会从头招呼', asyn
   let resolveAsset!: (asset: LoadedVrmAsset) => void;
   const renderer = new PetRenderer({
     onDraw,
-    loadAsset: () => new Promise((resolve) => { resolveAsset = resolve; }),
+    loadAsset: () =>
+      new Promise((resolve) => {
+        resolveAsset = resolve;
+      }),
   });
   const ready = renderer.mount(canvas, manifest);
   renderer.setVisible(true, 0);

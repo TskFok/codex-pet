@@ -5,5 +5,8 @@ it('会话ID编码为单一路径，拒绝空值', () => {
   expect(() => harnessSessionUrl(' ')).toThrow();
 });
 it('没有已验证入口时不把应用唤起报告为精确请求', async () => {
-  expect(await openHarnessSession('s1')).toEqual({ status: 'unavailable', reason: '尚未配置已验证的 Harness 会话入口' });
+  expect(await openHarnessSession('s1')).toEqual({
+    status: 'unavailable',
+    reason: '尚未配置已验证的 Harness 会话入口',
+  });
 });

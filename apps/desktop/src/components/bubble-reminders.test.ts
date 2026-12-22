@@ -18,28 +18,52 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
   const storage = createMemoryStorage();
   vi.stubGlobal('document', document);
   vi.stubGlobal('localStorage', storage);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height } as DOMRect);
-  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height }) as DOMRect;
+  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
     if (this.localName === 'canvas') return rect(0, 0, 240, 440);
     if (this.dataset.action === 'close_all') return rect(158, 250, 76, 22);
     if (this.localName === 'aside') {
       const idx = Number(this.dataset.bubbleIndex ?? 0);
       return rect(6, 186 - idx * 66, 228, 60);
     }
-    const parent = this.closest('aside') as HTMLElement | null;
+    const parent = this.closest<HTMLElement>('aside');
     const idx = Number(parent?.dataset.bubbleIndex ?? 0);
     const top = 186 - idx * 66;
     if (this.dataset.action === 'close') return rect(210, top + 6, 18, 18);
     return rect(14, top + 34, 60, 20);
   });
 
-  const keyHistory = { source: 'codex' as const, installationId: 'i1', sessionId: 'history-session' };
-  const keyAttention = { source: 'deepseek' as const, installationId: 'i2', sessionId: 'attention-session' };
+  const keyHistory = {
+    source: 'codex' as const,
+    installationId: 'i1',
+    sessionId: 'history-session',
+  };
+  const keyAttention = {
+    source: 'deepseek' as const,
+    installationId: 'i2',
+    sessionId: 'attention-session',
+  };
   const initialSnapshot: PetSnapshot = {
     revision: 1,
     sessions: [
-      { key: keyHistory, turnId: 't1', status: 'ended', pending: [], unread: true, lastEventAtMs: 100 },
+      {
+        key: keyHistory,
+        turnId: 't1',
+        status: 'ended',
+        pending: [],
+        unread: true,
+        lastEventAtMs: 100,
+      },
       {
         key: keyAttention,
         turnId: 't2',
@@ -84,7 +108,12 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
   canvas.width = 240;
   canvas.height = 440;
   const renderer = { setState: vi.fn(), setFps: vi.fn() };
-  let handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  let handle = bindReminder(
+    canvas,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
   try {
     let stack = document.querySelector<HTMLElement>('.bubble-stack')!;
     // 启动时仅展示仍在等待审批的请求，不把历史已结束任务弹成气泡
@@ -94,7 +123,9 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
     expect(stack.querySelector('button[data-action="close_all"]')).toBeNull();
 
     // 关闭待审批气泡会标为已读并持久化忽略状态
-    const attentionClose = stack.querySelector<HTMLButtonElement>('aside.bubble[data-bubble-index="0"] button[data-action="close"]')!;
+    const attentionClose = stack.querySelector<HTMLButtonElement>(
+      'aside.bubble[data-bubble-index="0"] button[data-action="close"]',
+    )!;
     attentionClose.click();
     expect(markRead).toHaveBeenCalledWith(keyAttention);
     expect(stack.hidden).toBe(true);
@@ -103,7 +134,12 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
     handle.stop();
     renderer.setState.mockClear();
     renderer.setFps.mockClear();
-    handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+    handle = bindReminder(
+      canvas,
+      { renderer } as unknown as ReturnType<typeof mountPet>,
+      vi.fn(),
+      vi.fn(),
+    );
     stack = document.querySelector<HTMLElement>('.bubble-stack')!;
     await vi.waitFor(() => {
       expect(renderer.setFps).toHaveBeenCalledWith(30);
@@ -116,11 +152,18 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
     update({
       revision: 2,
       sessions: [
-        { key: keyHistory, turnId: 't3', status: 'ended', pending: [], unread: true, lastEventAtMs: 300 },
-        initialSnapshot.sessions[1],
+        {
+          key: keyHistory,
+          turnId: 't3',
+          status: 'ended',
+          pending: [],
+          unread: true,
+          lastEventAtMs: 300,
+        },
+        initialSnapshot.sessions[1]!,
       ],
       notifications: [
-        initialSnapshot.notifications[0],
+        initialSnapshot.notifications[0]!,
         {
           id: 'hist-2',
           key: keyHistory,
@@ -135,7 +178,9 @@ it('关闭历史信息气泡后标为已读并持久化关闭状态，重新打�
     expect(stack.hidden).toBe(false);
     expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1);
     expect(stack.textContent).toContain('新任务完成');
-    const liveClose = stack.querySelector<HTMLButtonElement>('aside.bubble[data-bubble-index="0"] button[data-action="close"]')!;
+    const liveClose = stack.querySelector<HTMLButtonElement>(
+      'aside.bubble[data-bubble-index="0"] button[data-action="close"]',
+    )!;
     liveClose.click();
     expect(markRead).toHaveBeenCalledWith(keyHistory);
     expect(stack.hidden).toBe(true);
@@ -152,9 +197,19 @@ it('任务气泡默认到期自动关闭并释放热区（不标记已读），�
   const storage = createMemoryStorage();
   vi.stubGlobal('document', document);
   vi.stubGlobal('localStorage', storage);
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height } as DOMRect);
-  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height }) as DOMRect;
+  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
     if (this.localName === 'canvas') return rect(0, 0, 240, 440);
     if (this.localName === 'aside') return rect(6, 180, 228, 60);
     if (this.dataset.action === 'close') return rect(210, 186, 18, 18);
@@ -165,7 +220,9 @@ it('任务气泡默认到期自动关闭并释放热区（不标记已读），�
   const keyA = { source: 'codex' as const, installationId: 'i1', sessionId: 'auto-close-a' };
   const initial: PetSnapshot = {
     revision: 1,
-    sessions: [{ key: keyA, turnId: 't1', status: 'ended', pending: [], unread: true, lastEventAtMs: 100 }],
+    sessions: [
+      { key: keyA, turnId: 't1', status: 'ended', pending: [], unread: true, lastEventAtMs: 100 },
+    ],
     notifications: [
       {
         id: 'n-1',
@@ -207,7 +264,12 @@ it('任务气泡默认到期自动关闭并释放热区（不标记已读），�
   canvas.height = 440;
   const poses = vi.fn<(pose: import('./pet-bindings').InputPose) => void>();
   const renderer = { setState: vi.fn(), setFps: vi.fn() };
-  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, poses, vi.fn());
+  const handle = bindReminder(
+    canvas,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    poses,
+    vi.fn(),
+  );
   const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
   const flushMicrotasks = async () => {
     await Promise.resolve();
@@ -215,7 +277,10 @@ it('任务气泡默认到期自动关闭并释放热区（不标记已读），�
     await Promise.resolve();
   };
   try {
-    handle.pose({ width: 240, height: 440, runs: [[300, 80, 160]] }, { x: 0, y: 0, width: 240, height: 440 });
+    handle.pose(
+      { width: 240, height: 440, runs: [[300, 80, 160]] },
+      { x: 0, y: 0, width: 240, height: 440 },
+    );
     await flushMicrotasks();
     receiveSnapshot(initial);
     expect(stack.hidden).toBe(false);
@@ -249,7 +314,9 @@ it('任务气泡默认到期自动关闭并释放热区（不标记已读），�
     receiveSettings({ ...basePrefs, revision: 2, bubbleAutoCloseSeconds: 0 });
     receiveSnapshot({
       revision: 3,
-      sessions: [{ key: keyA, turnId: 't2', status: 'ended', pending: [], unread: true, lastEventAtMs: 200 }],
+      sessions: [
+        { key: keyA, turnId: 't2', status: 'ended', pending: [], unread: true, lastEventAtMs: 200 },
+      ],
       notifications: [
         ...initial.notifications,
         {
@@ -287,16 +354,26 @@ it('多气泡排队时仅对可见任务气泡计时，前批自动关闭后排�
   vi.useFakeTimers();
   const { document, window } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height } as DOMRect);
-  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height }) as DOMRect;
+  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
     if (this.localName === 'canvas') return rect(0, 0, 240, 440);
     if (this.dataset.action === 'close_all') return rect(150, 250, 84, 22);
     if (this.localName === 'aside') {
       const idx = Number(this.dataset.bubbleIndex ?? 0);
       return rect(6, 186 - idx * 60, 228, 54);
     }
-    const parent = this.closest('aside') as HTMLElement | null;
+    const parent = this.closest<HTMLElement>('aside');
     const idx = Number(parent?.dataset.bubbleIndex ?? 0);
     const top = 186 - idx * 60;
     if (this.dataset.action === 'close') return rect(210, top + 6, 18, 18);
@@ -351,7 +428,12 @@ it('多气泡排队时仅对可见任务气泡计时，前批自动关闭后排�
   canvas.width = 240;
   canvas.height = 440;
   const renderer = { setState: vi.fn(), setFps: vi.fn() };
-  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const handle = bindReminder(
+    canvas,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
   const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
   try {
     await Promise.resolve();
@@ -366,7 +448,7 @@ it('多气泡排队时仅对可见任务气泡计时，前批自动关闭后排�
     vi.advanceTimersByTime(5_000);
     const remaining = stack.querySelectorAll('aside.bubble');
     expect(remaining).toHaveLength(1);
-    expect(remaining[0].textContent).toContain('排队任务 1');
+    expect(remaining[0]!.textContent).toContain('排队任务 1');
 
     // 任务 1 拥有完整的 5 秒展示时长
     vi.advanceTimersByTime(4_999);
@@ -386,16 +468,26 @@ it('启动时不弹出历史已结束或失败任务气泡，即使设置晚到�
   const storage = createMemoryStorage();
   vi.stubGlobal('document', document);
   vi.stubGlobal('localStorage', storage);
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height } as DOMRect);
-  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height }) as DOMRect;
+  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
     if (this.localName === 'canvas') return rect(0, 0, 240, 440);
     if (this.dataset.action === 'close_all') return rect(150, 250, 84, 22);
     if (this.localName === 'aside') {
       const idx = Number(this.dataset.bubbleIndex ?? 0);
       return rect(6, 186 - idx * 66, 228, 60);
     }
-    const parent = this.closest('aside') as HTMLElement | null;
+    const parent = this.closest<HTMLElement>('aside');
     const idx = Number(parent?.dataset.bubbleIndex ?? 0);
     const top = 186 - idx * 66;
     if (this.dataset.action === 'close') return rect(210, top + 6, 18, 18);
@@ -403,17 +495,47 @@ it('启动时不弹出历史已结束或失败任务气泡，即使设置晚到�
   });
 
   const histEndedKey = { source: 'codex' as const, installationId: 'i1', sessionId: 'hist-ended' };
-  const histFailedKey = { source: 'antigravity' as const, installationId: 'i2', sessionId: 'hist-failed' };
+  const histFailedKey = {
+    source: 'antigravity' as const,
+    installationId: 'i2',
+    sessionId: 'hist-failed',
+  };
   const histSubKey = { source: 'codex' as const, installationId: 'i1', sessionId: 'hist-subagent' };
-  const activeAttentionKey = { source: 'deepseek' as const, installationId: 'i3', sessionId: 'active-attention' };
+  const activeAttentionKey = {
+    source: 'deepseek' as const,
+    installationId: 'i3',
+    sessionId: 'active-attention',
+  };
   const liveTaskKey = { source: 'codex' as const, installationId: 'i1', sessionId: 'live-task' };
 
   const initial: PetSnapshot = {
     revision: 1,
     sessions: [
-      { key: histEndedKey, turnId: 't1', status: 'ended', pending: [], unread: true, lastEventAtMs: 100 },
-      { key: histFailedKey, turnId: 't2', status: 'failed', pending: [], unread: true, lastEventAtMs: 110 },
-      { key: histSubKey, isSubagent: true, turnId: 't3', status: 'ended', pending: [], unread: true, lastEventAtMs: 120 },
+      {
+        key: histEndedKey,
+        turnId: 't1',
+        status: 'ended',
+        pending: [],
+        unread: true,
+        lastEventAtMs: 100,
+      },
+      {
+        key: histFailedKey,
+        turnId: 't2',
+        status: 'failed',
+        pending: [],
+        unread: true,
+        lastEventAtMs: 110,
+      },
+      {
+        key: histSubKey,
+        isSubagent: true,
+        turnId: 't3',
+        status: 'ended',
+        pending: [],
+        unread: true,
+        lastEventAtMs: 120,
+      },
       {
         key: activeAttentionKey,
         turnId: 't4',
@@ -467,7 +589,12 @@ it('启动时不弹出历史已结束或失败任务气泡，即使设置晚到�
     petId: 'chatgpt-dragon-3d',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
-  vi.spyOn(api, 'settings').mockImplementation(() => new Promise((resolve) => { resolveSettings = resolve; }));
+  vi.spyOn(api, 'settings').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveSettings = resolve;
+      }),
+  );
   vi.spyOn(api, 'settingsEvents').mockImplementation(async (cb) => {
     receiveSettings = cb;
     return () => {};
@@ -477,17 +604,26 @@ it('启动时不弹出历史已结束或失败任务气泡，即使设置晚到�
     receiveSnapshot = cb;
     return () => {};
   });
-  const markReadMany = vi.spyOn(api, 'markReadMany').mockResolvedValue({ ...initial, revision: 99 });
+  const markReadMany = vi
+    .spyOn(api, 'markReadMany')
+    .mockResolvedValue({ ...initial, revision: 99 });
 
   const canvas = document.querySelector('canvas')!;
   canvas.width = 240;
   canvas.height = 440;
   const renderer = { setState: vi.fn(), setFps: vi.fn() };
-  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const handle = bindReminder(
+    canvas,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
   const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
   try {
     // 快照先于设置到达：随后设置加载完毕，仅展示仍在等待审批的请求，不弹出 3 条历史结束/失败任务
-    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('review', expect.any(Number)));
+    await vi.waitFor(() =>
+      expect(renderer.setState).toHaveBeenCalledWith('review', expect.any(Number)),
+    );
     expect(stack.hidden).toBe(true);
     resolveSettings(prefs);
     await vi.waitFor(() => expect(stack.querySelectorAll('aside.bubble')).toHaveLength(1));
@@ -506,7 +642,14 @@ it('启动时不弹出历史已结束或失败任务气泡，即使设置晚到�
       revision: 2,
       sessions: [
         ...initial.sessions,
-        { key: liveTaskKey, turnId: 't-live', status: 'ended', pending: [], unread: true, lastEventAtMs: 500 },
+        {
+          key: liveTaskKey,
+          turnId: 't-live',
+          status: 'ended',
+          pending: [],
+          unread: true,
+          lastEventAtMs: 500,
+        },
       ],
       notifications: [
         ...initial.notifications,
@@ -523,13 +666,15 @@ it('启动时不弹出历史已结束或失败任务气泡，即使设置晚到�
     });
     expect(stack.querySelectorAll('aside.bubble')).toHaveLength(2);
     expect(stack.textContent).toContain('本次新任务完成');
-    expect(stack.querySelector<HTMLButtonElement>('button[data-action="close_all"]')?.textContent).toBe('全部关闭 (2)');
+    expect(
+      stack.querySelector<HTMLButtonElement>('button[data-action="close_all"]')?.textContent,
+    ).toBe('全部关闭 (2)');
 
     // 点击全部关闭仅批量标读当前展示的 2 个会话，不误标未弹出的 3 个历史未读会话
     stack.querySelector<HTMLButtonElement>('button[data-action="close_all"]')!.click();
     expect(stack.hidden).toBe(true);
     expect(markReadMany).toHaveBeenCalledTimes(1);
-    expect(markReadMany.mock.calls[0][0]).toEqual([activeAttentionKey, liveTaskKey]);
+    expect(markReadMany.mock.calls[0]![0]).toEqual([activeAttentionKey, liveTaskKey]);
   } finally {
     handle.stop();
     vi.restoreAllMocks();
@@ -543,9 +688,19 @@ it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，�
   const storage = createMemoryStorage();
   vi.stubGlobal('document', document);
   vi.stubGlobal('localStorage', storage);
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height } as DOMRect);
-  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height }) as DOMRect;
+  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
     if (this.localName === 'canvas') return rect(0, 0, 240, 440);
     if (this.dataset.action === 'close_all') return rect(150, 250, 84, 22);
     if (this.localName === 'aside') return rect(6, 180, 228, 60);
@@ -576,7 +731,12 @@ it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，�
   canvas.width = 240;
   canvas.height = 440;
   const renderer = { setState: vi.fn(), setFps: vi.fn() };
-  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const handle = bindReminder(
+    canvas,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
   const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
   try {
     await Promise.resolve();
@@ -614,7 +774,7 @@ it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，�
       });
       const bubbles = stack.querySelectorAll('aside.bubble');
       expect(bubbles).toHaveLength(1);
-      expect(bubbles[0].textContent).toContain(`任务 ${i} 完成`);
+      expect(bubbles[0]!.textContent).toContain(`任务 ${i} 完成`);
 
       // 到期自动关闭后应彻底清空，绝不因 dismissed 上限淘汰而复活 s-1 等旧气泡
       vi.advanceTimersByTime(5_000);
@@ -636,7 +796,11 @@ it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，�
     expect(stack.querySelectorAll('aside.bubble')).toHaveLength(0);
 
     // 3. 某会话新回合完成后在气泡尚未自动关闭前进入待审批，审批解除继续运行时不再回弹上一回合的完成气泡
-    const multiTurnKey = { source: 'deepseek' as const, installationId: 'i2', sessionId: 'multi-turn' };
+    const multiTurnKey = {
+      source: 'deepseek' as const,
+      installationId: 'i2',
+      sessionId: 'multi-turn',
+    };
     const turn1EndNotif = {
       id: 'n-mt-1',
       key: multiTurnKey,
@@ -650,7 +814,14 @@ it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，�
       revision: revision++,
       sessions: [
         ...degradedSessions,
-        { key: multiTurnKey, turnId: '1', status: 'ended', pending: [], unread: true, lastEventAtMs: 9000 },
+        {
+          key: multiTurnKey,
+          turnId: '1',
+          status: 'ended',
+          pending: [],
+          unread: true,
+          lastEventAtMs: 9000,
+        },
       ],
       notifications: [...prunedNotifications, turn1EndNotif],
     });
@@ -679,7 +850,14 @@ it('连续自动关闭超过 200 条未读任务后不淘汰复活旧气泡，�
       revision: revision++,
       sessions: [
         ...degradedSessions,
-        { key: multiTurnKey, turnId: '2', status: 'running', pending: [], unread: true, lastEventAtMs: 9200 },
+        {
+          key: multiTurnKey,
+          turnId: '2',
+          status: 'running',
+          pending: [],
+          unread: true,
+          lastEventAtMs: 9200,
+        },
       ],
       notifications: [...prunedNotifications, turn1EndNotif],
     });

@@ -22,7 +22,9 @@ it('清空通知必须先在面板明确确认，取消时保留内容', async (
   const value = structuredClone(fixture.expected) as PetSnapshot;
   vi.spyOn(api, 'snapshot').mockResolvedValue(value);
   vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
-  const clear = vi.spyOn(api, 'clear').mockResolvedValue({ ...value, notifications: [], revision: 10 });
+  const clear = vi
+    .spyOn(api, 'clear')
+    .mockResolvedValue({ ...value, notifications: [], revision: 10 });
   const stop = await mountNotifications(root);
   const button = (name: string) =>
     Array.from(root.querySelectorAll('button')).find((b) => b.textContent === name)!;

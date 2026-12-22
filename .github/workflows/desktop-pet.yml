@@ -50,6 +50,8 @@ jobs:
           components: rustfmt, clippy
           targets: ${{ matrix.target }}
       - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
       - run: pnpm test
       - run: pnpm typecheck
       - run: pnpm build

@@ -1,5 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -13,7 +23,12 @@ import { BUILTIN_PET_IDS, DEFAULT_PET_ID, PET_PACKAGE_FILES } from './builtin-pe
 
 const DEFAULT_REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-const HARNESS_TEMPLATE_FILES = ['package.json', 'cordis.patch.json', 'README.md', 'compatibility.json'];
+const HARNESS_TEMPLATE_FILES = [
+  'package.json',
+  'cordis.patch.json',
+  'README.md',
+  'compatibility.json',
+];
 
 async function pathExists(p) {
   try {
@@ -89,7 +104,11 @@ async function resolveOrBuildHarnessTemplate({ repoRoot, explicitTemplate }) {
   const integrationDir = join(repoRoot, 'integrations/deepseek-harness');
   const distIndex = join(integrationDir, 'dist/index.js');
   if (!(await pathExists(distIndex))) {
-    const invocation = resolvePnpmInvocation(['--filter', '@codex-pet/deepseek-integration', 'build']);
+    const invocation = resolvePnpmInvocation([
+      '--filter',
+      '@codex-pet/deepseek-integration',
+      'build',
+    ]);
     execFileSync(invocation.command, invocation.args, {
       cwd: repoRoot,
       stdio: 'inherit',
@@ -114,11 +133,12 @@ export async function prepareResources(options = {}) {
   const target = options.target ?? process.env.TAURI_ENV_TARGET_TRIPLE ?? hostDefaultTarget();
   const spec = SUPPORTED_TARGETS[target];
   if (!spec) {
-    throw new Error(`不支持的发行目标架构：${target}（支持：${Object.keys(SUPPORTED_TARGETS).join(', ')}）`);
+    throw new Error(
+      `不支持的发行目标架构：${target}（支持：${Object.keys(SUPPORTED_TARGETS).join(', ')}）`,
+    );
   }
 
-  const profile =
-    options.profile ?? (process.env.TAURI_ENV_DEBUG === 'true' ? 'debug' : 'release');
+  const profile = options.profile ?? (process.env.TAURI_ENV_DEBUG === 'true' ? 'debug' : 'release');
   const outputDir = resolve(options.outputDir ?? join(repoRoot, 'apps/desktop/src-tauri'));
   const petOutputDir = resolve(options.petOutputDir ?? join(repoRoot, 'pet-output'));
   const petPackageDir = join(petOutputDir, DEFAULT_PET_ID, 'package');

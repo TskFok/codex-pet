@@ -2,7 +2,8 @@ import type { AlphaMask } from '../animation/hit-mask';
 import type { FrameRect, SessionKey } from '../types';
 import type { InteractionBubbleAction } from './pet-interactions';
 
-export type BubbleAction = 'session' | 'application' | 'copy' | 'close' | 'close_all' | InteractionBubbleAction;
+export type BubbleAction =
+  'session' | 'application' | 'copy' | 'close' | 'close_all' | InteractionBubbleAction;
 export type BubbleBackdrop = FrameRect & { radius: number };
 export type BubbleButtonHit = { bubble: number; action: BubbleAction; rect: FrameRect };
 export type BubbleInput = {
@@ -29,7 +30,10 @@ export interface RenderBubble {
 export const OVERFLOW_EPSILON_PX = 0.5;
 const DEFAULT_BUBBLE_RADIUS = 14;
 
-export function selectVisibleBubbles(entries: readonly RenderBubble[], maxVisible: number): RenderBubble[] {
+export function selectVisibleBubbles(
+  entries: readonly RenderBubble[],
+  maxVisible: number,
+): RenderBubble[] {
   const limit = Math.max(0, Math.min(maxVisible, entries.length));
   if (limit === 0) return [];
   if (entries.length <= limit) {
@@ -130,16 +134,21 @@ export function measureBubbleHitAreas(
   };
 
   const showing =
-    !stackEl.hidden && !!canvasBox.width && !!canvasBox.height && targetWidth > 0 && targetHeight > 0;
+    !stackEl.hidden &&
+    !!canvasBox.width &&
+    !!canvasBox.height &&
+    targetWidth > 0 &&
+    targetHeight > 0;
   const scale = Math.min(sx, sy);
   const rects: FrameRect[] = [];
   const backdrops: BubbleBackdrop[] = [];
   const buttons: BubbleButtonHit[] = [];
   if (!showing) return { rects, backdrops, buttons };
 
-  const bubbleElements = Array.from(stackEl.querySelectorAll<HTMLElement>('aside.bubble:not([hidden])'));
-  for (let index = 0; index < bubbleElements.length; index++) {
-    const bubble = bubbleElements[index];
+  const bubbleElements = Array.from(
+    stackEl.querySelectorAll<HTMLElement>('aside.bubble:not([hidden])'),
+  );
+  for (const [index, bubble] of bubbleElements.entries()) {
     const bubbleIndex = Number.parseInt(bubble.dataset.bubbleIndex ?? String(index), 10);
     const bubbleBox = bubble.getBoundingClientRect();
     if (bubbleBox.width > 0 && bubbleBox.height > 0) {

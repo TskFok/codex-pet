@@ -12,21 +12,27 @@ const propBufferCache = new Map<string, Promise<ArrayBuffer>>();
 function fetchPropBuffer(url: string): Promise<ArrayBuffer> {
   const cached = propBufferCache.get(url);
   if (cached) return cached;
-  const promise = fetch(url).then((response) => {
-    if (!response.ok) {
+  const promise = fetch(url).then(
+    (response) => {
+      if (!response.ok) {
+        propBufferCache.delete(url);
+        throw new Error(`加载 Mio 道具失败（${response.status}）：${url}`);
+      }
+      return response.arrayBuffer();
+    },
+    (error: unknown) => {
       propBufferCache.delete(url);
-      throw new Error(`加载 Mio 道具失败（${response.status}）：${url}`);
-    }
-    return response.arrayBuffer();
-  }, (error: unknown) => {
-    propBufferCache.delete(url);
-    throw error;
-  });
+      throw error;
+    },
+  );
   propBufferCache.set(url, promise);
   return promise;
 }
 
-function actionWeight(action: THREE.AnimationAction | undefined, envelope: (u: number) => number): number {
+function actionWeight(
+  action: THREE.AnimationAction | undefined,
+  envelope: (u: number) => number,
+): number {
   if (!action?.isScheduled()) return 0;
   const duration = action.getClip().duration;
   if (duration <= 0) return 0;
@@ -128,7 +134,11 @@ export class MioProps {
     this.root.add(this.group);
   }
 
-  static async load(vrm: VRM, root: THREE.Group, loader: GLTFLoader): Promise<MioProps | undefined> {
+  static async load(
+    vrm: VRM,
+    root: THREE.Group,
+    loader: GLTFLoader,
+  ): Promise<MioProps | undefined> {
     const leftHand = vrm.humanoid?.getNormalizedBoneNode('leftHand');
     const rightHand = vrm.humanoid?.getNormalizedBoneNode('rightHand');
     if (!leftHand || !rightHand) return undefined;
@@ -201,7 +211,12 @@ export class MioProps {
     }
   }
 
-  private setWorldTransform(target: THREE.Group, worldPos: THREE.Vector3, worldQuat: THREE.Quaternion, scale: number): void {
+  private setWorldTransform(
+    target: THREE.Group,
+    worldPos: THREE.Vector3,
+    worldQuat: THREE.Quaternion,
+    scale: number,
+  ): void {
     target.position.copy(worldPos).applyMatrix4(this.invRoot);
     target.quaternion.copy(this.invRootQuat).multiply(worldQuat).normalize();
     target.scale.setScalar(scale);
@@ -245,7 +260,8 @@ export class MioProps {
     // 笛身长 0.31m（吹口位于局部 x=+0.125m）。让笛身稳落于左掌前侧与右指指腹之间，
     // 吹口靠近唇线下方，红白缠绳与流苏自然垂落于左手侧下方且不穿手掌。
     const scale = (0.35 + 0.65 * weight) * 0.96 * s;
-    this.vecB.copy(this.leftPos)
+    this.vecB
+      .copy(this.leftPos)
       .addScaledVector(this.axisX, -0.096 * s)
       .addScaledVector(this.axisY, 0.012 * s)
       .addScaledVector(this.axisZ, 0.005 * s);
@@ -288,7 +304,8 @@ export class MioProps {
     this.propQuat.setFromRotationMatrix(this.basisMat);
 
     // 书底紧贴左手掌心（偏移 5.5mm 消除悬空），居中托稳同时覆盖右手书写轨迹
-    this.vecB.copy(this.leftPos)
+    this.vecB
+      .copy(this.leftPos)
       .addScaledVector(this.axisY, 0.0055 * s)
       .addScaledVector(this.axisX, 0.014 * s)
       .addScaledVector(this.axisZ, -0.002 * s);
@@ -308,22 +325,26 @@ export class MioProps {
       const addTip = (bone: THREE.Object3D, factor: number) => {
         bone.getWorldPosition(this.fingerPos);
         bone.getWorldQuaternion(this.fingerQuat);
-        this.gripOffset.set(-0.010 * s, 0, 0).applyQuaternion(this.fingerQuat);
+        this.gripOffset.set(-0.01 * s, 0, 0).applyQuaternion(this.fingerQuat);
         this.fingerPos.add(this.gripOffset);
         this.rightPos.addScaledVector(this.fingerPos, factor);
       };
       addTip(this.rightThumbDistal, 0.45);
       addTip(this.rightIndexDistal, 0.35);
-      addTip(this.rightMiddleDistal, 0.20);
+      addTip(this.rightMiddleDistal, 0.2);
       this.gripOffset.set(0.002 * s, -0.002 * s, 0.001 * s).applyQuaternion(this.rightQuat);
       this.rightPos.add(this.gripOffset);
 
       // 笔杆方向（+Y 从笔尖指向笔尾）沿手部局部虎口斜出（+X 朝腕、+Y 朝手背、+Z 朝虎口），
       // 既自然卡在拇指与食指虎口间，又随手腕书写摆动并避开食指背与下巴。
-      this.penAxisWorld.set(0.38, 0.82, 0.42).normalize().applyQuaternion(this.rightQuat).normalize();
+      this.penAxisWorld
+        .set(0.38, 0.82, 0.42)
+        .normalize()
+        .applyQuaternion(this.rightQuat)
+        .normalize();
     } else {
       // 无手指骨骼模型的兜底握持点
-      this.gripOffset.set(-0.050 * s, -0.018 * s, 0.014 * s).applyQuaternion(this.rightQuat);
+      this.gripOffset.set(-0.05 * s, -0.018 * s, 0.014 * s).applyQuaternion(this.rightQuat);
       this.rightPos.add(this.gripOffset);
       this.vecC.set(0, 0, 0.014 * s).applyQuaternion(this.rootWorldQuat);
       this.rightPos.add(this.vecC);
@@ -350,7 +371,9 @@ export class MioProps {
     this.penNibWorld.copy(this.rightPos).addScaledVector(this.penAxisWorld, -0.066 * penScale);
 
     // 若笔尖略微低于书页表面，沿书页法向轻抬至刚好触纸，避免穿纸
-    const signedHeight = this.vecC.subVectors(this.penNibWorld, this.bookPlaneOrigin).dot(this.bookPlaneNormal);
+    const signedHeight = this.vecC
+      .subVectors(this.penNibWorld, this.bookPlaneOrigin)
+      .dot(this.bookPlaneNormal);
     if (signedHeight < 0) {
       this.penNibWorld.addScaledVector(this.bookPlaneNormal, -signedHeight);
     }

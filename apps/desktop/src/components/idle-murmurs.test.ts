@@ -19,7 +19,8 @@ it('覆盖全部 23 种待机动作并各自提供充足的碎碎念池', () => 
     expect(lines.length).toBeGreaterThanOrEqual(8);
     expect(new Set(lines).size).toBe(lines.length);
   }
-  const deepLines = actionIds.filter((id) => IDLE_ACTIONS[id].onlyPets?.includes('deep-3d'))
+  const deepLines = actionIds
+    .filter((id) => IDLE_ACTIONS[id].onlyPets?.includes('deep-3d'))
     .flatMap((id) => IDLE_ACTION_MURMURS[id]);
   expect(new Set(deepLines).size).toBe(deepLines.length);
 });
@@ -43,7 +44,11 @@ it('按本地小时准确划分时段，并根据句长缩放气泡停留时间'
 it('支持内置宠物专属人设、时段碎碎念与防重复历史', () => {
   const personaDraws = [0.05, 0];
   const personaController = new IdleMurmurController(() => personaDraws.shift() ?? 0.5);
-  const dragonLine = personaController.pickLine('daydream', 'chatgpt-dragon-3d', new Date(2026, 5, 1, 10, 0));
+  const dragonLine = personaController.pickLine(
+    'daydream',
+    'chatgpt-dragon-3d',
+    new Date(2026, 5, 1, 10, 0),
+  );
   expect(PET_PERSONA_MURMURS['chatgpt-dragon-3d']).toContain(dragonLine);
 
   const timeDraws = [0.25, 0];
@@ -60,16 +65,19 @@ it('支持内置宠物专属人设、时段碎碎念与防重复历史', () => {
   expect(seen.size).toBe(IDLE_ACTION_MURMURS.stretch.length);
 });
 
-it.each(['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d', 'deep-3d'])('%s 依次抽取五条专属碎碎念', (id) => {
-  const controller = new IdleMurmurController(() => 0);
-  const lines = PET_PERSONA_MURMURS[id];
-  expect(lines).toHaveLength(5);
-  expect(lines.map(() => controller.pickLine('daydream', id))).toEqual(lines);
-});
+it.each(['chatgpt-dragon-3d', 'nero-padoru-3d', 'dark-angel-3d', 'deep-3d'])(
+  '%s 依次抽取五条专属碎碎念',
+  (id) => {
+    const controller = new IdleMurmurController(() => 0);
+    const lines = PET_PERSONA_MURMURS[id]!;
+    expect(lines).toHaveLength(5);
+    expect(lines.map(() => controller.pickLine('daydream', id))).toEqual(lines);
+  },
+);
 
 it('Mio 依次抽取 12 条人设词和 40 条不重复的专属动作词', () => {
   const persona = new IdleMurmurController(() => 0);
-  const lines = PET_PERSONA_MURMURS['mio-3d'];
+  const lines = PET_PERSONA_MURMURS['mio-3d']!;
   expect(lines).toHaveLength(12);
   expect(new Set(lines).size).toBe(12);
   expect(lines.map(() => persona.pickLine('daydream', 'mio-3d'))).toEqual(lines);

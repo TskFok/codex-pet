@@ -1,4 +1,15 @@
-export type PetEffectKind = 'heart' | 'sparkle' | 'note' | 'star' | 'snack' | 'dizzy' | 'zzz' | 'question' | 'bubble' | 'code' | 'sweat';
+export type PetEffectKind =
+  | 'heart'
+  | 'sparkle'
+  | 'note'
+  | 'star'
+  | 'snack'
+  | 'dizzy'
+  | 'zzz'
+  | 'question'
+  | 'bubble'
+  | 'code'
+  | 'sweat';
 
 export interface InteractionEffect {
   x: number;
@@ -16,7 +27,17 @@ export interface BounceTransform {
 
 const CODE_SYMBOLS = { 'code-tag': '</>', 'code-braces': '{}', 'code-binary': '01' } as const;
 type CodeShape = keyof typeof CODE_SYMBOLS;
-type ParticleShape = 'heart' | 'sparkle' | 'star' | 'note' | 'dizzy' | 'zzz' | 'question' | 'bubble' | 'sweat' | CodeShape;
+type ParticleShape =
+  | 'heart'
+  | 'sparkle'
+  | 'star'
+  | 'note'
+  | 'dizzy'
+  | 'zzz'
+  | 'question'
+  | 'bubble'
+  | 'sweat'
+  | CodeShape;
 
 interface Particle {
   x: number;
@@ -37,23 +58,54 @@ interface Particle {
 const MAX_PARTICLES = 24;
 const BOUNCE_DURATION_MS = 260;
 
-const KIND_SPECS: Record<PetEffectKind, { shapes: ParticleShape[]; colors: string[]; count: number }> = {
-  heart: { shapes: ['heart', 'heart', 'sparkle'], colors: ['#ff5c8a', '#ff85a2', '#ffd166'], count: 4 },
-  sparkle: { shapes: ['sparkle', 'star', 'sparkle'], colors: ['#ffd166', '#72efdd', '#ffe599'], count: 5 },
-  note: { shapes: ['note', 'sparkle', 'note'], colors: ['#5ec8ff', '#9bf6ff', '#ffd166'], count: 4 },
-  star: { shapes: ['star', 'sparkle', 'star'], colors: ['#ffb703', '#ffd166', '#fb8500'], count: 5 },
-  snack: { shapes: ['heart', 'star', 'sparkle'], colors: ['#ff7b54', '#ffd166', '#ff5c8a'], count: 6 },
-  dizzy: { shapes: ['dizzy', 'star', 'dizzy'], colors: ['#c77dff', '#ffd166', '#9d4edd'], count: 5 },
+const KIND_SPECS: Record<
+  PetEffectKind,
+  { shapes: ParticleShape[]; colors: string[]; count: number }
+> = {
+  heart: {
+    shapes: ['heart', 'heart', 'sparkle'],
+    colors: ['#ff5c8a', '#ff85a2', '#ffd166'],
+    count: 4,
+  },
+  sparkle: {
+    shapes: ['sparkle', 'star', 'sparkle'],
+    colors: ['#ffd166', '#72efdd', '#ffe599'],
+    count: 5,
+  },
+  note: {
+    shapes: ['note', 'sparkle', 'note'],
+    colors: ['#5ec8ff', '#9bf6ff', '#ffd166'],
+    count: 4,
+  },
+  star: {
+    shapes: ['star', 'sparkle', 'star'],
+    colors: ['#ffb703', '#ffd166', '#fb8500'],
+    count: 5,
+  },
+  snack: {
+    shapes: ['heart', 'star', 'sparkle'],
+    colors: ['#ff7b54', '#ffd166', '#ff5c8a'],
+    count: 6,
+  },
+  dizzy: {
+    shapes: ['dizzy', 'star', 'dizzy'],
+    colors: ['#c77dff', '#ffd166', '#9d4edd'],
+    count: 5,
+  },
   zzz: { shapes: ['zzz'], colors: ['#a7a4e7', '#aad2fa', '#c4a9eb'], count: 2 },
   question: { shapes: ['question'], colors: ['#edc768', '#8ec9ef'], count: 1 },
   bubble: { shapes: ['bubble'], colors: ['#b6e5f5', '#d9c9ee', '#c2e2fb'], count: 2 },
-  code: { shapes: ['code-tag', 'code-braces', 'code-binary'], colors: ['#94ecd6', '#c7b8fa', '#a5daff'], count: 2 },
+  code: {
+    shapes: ['code-tag', 'code-braces', 'code-binary'],
+    colors: ['#94ecd6', '#c7b8fa', '#a5daff'],
+    count: 2,
+  },
   sweat: { shapes: ['sweat'], colors: ['#a5daff'], count: 1 },
 };
 
 const FLOATING_SPECS = {
   zzz: { rise: 0.08, sway: 0.021, frequency: 3.2, size: 0.033, duration: 1420 },
-  question: { rise: 0.10, sway: 0.012, frequency: 4.4, size: 0.039, duration: 1060 },
+  question: { rise: 0.1, sway: 0.012, frequency: 4.4, size: 0.039, duration: 1060 },
   bubble: { rise: 0.075, sway: 0.025, frequency: 3.0, size: 0.025, duration: 1550 },
   code: { rise: 0.12, sway: 0.018, frequency: 4.5, size: 0.026, duration: 650 },
   sweat: { rise: 0.055, sway: 0.03, frequency: 5.2, size: 0.033, duration: 510 },
@@ -203,21 +255,39 @@ export class PetEffects {
     this.spawnBurst(effect.x, effect.y, effect.kind, nowMs, effect.count, stageCoordinates);
   }
 
-  spawnBurst(x: number, y: number, kind: PetEffectKind, nowMs: number, count?: number, stageCoordinates = false): void {
+  spawnBurst(
+    x: number,
+    y: number,
+    kind: PetEffectKind,
+    nowMs: number,
+    count?: number,
+    stageCoordinates = false,
+  ): void {
     const spec = KIND_SPECS[kind];
-    const floating = kind === 'zzz' || kind === 'question' || kind === 'bubble' || kind === 'code' || kind === 'sweat'
-      ? FLOATING_SPECS[kind] : undefined;
+    const floating =
+      kind === 'zzz' ||
+      kind === 'question' ||
+      kind === 'bubble' ||
+      kind === 'code' ||
+      kind === 'sweat'
+        ? FLOATING_SPECS[kind]
+        : undefined;
     const total = clamp(count ?? spec.count, 1, 10);
     const wholeStage = this.workStage || stageCoordinates;
     const originX = wholeStage ? clamp(x, 0.06, 0.94) : clamp(x, 0.16, 0.84);
-    const originY = clamp(y, wholeStage ? 0.10 : 0.38, 0.9);
+    const originY = clamp(y, wholeStage ? 0.1 : 0.38, 0.9);
     for (let i = 0; i < total; i++) {
       const seq = this.sequence++;
       const spread = total === 1 ? 0 : (i / (total - 1)) * 2 - 1;
-      const jitter = ((seq * 37) % 11 - 5) * 0.008;
-      const vx = floating ? spread * 0.046 + jitter * 0.4 : (kind === 'dizzy' ? spread * 0.14 : spread * 0.11) + jitter;
-      const vy = floating ? -floating.rise - (i % 3) * 0.012
-        : kind === 'dizzy' ? -0.09 - (i % 3) * 0.025 : -0.16 - (i % 3) * 0.035;
+      const jitter = (((seq * 37) % 11) - 5) * 0.008;
+      const vx = floating
+        ? spread * 0.046 + jitter * 0.4
+        : (kind === 'dizzy' ? spread * 0.14 : spread * 0.11) + jitter;
+      const vy = floating
+        ? -floating.rise - (i % 3) * 0.012
+        : kind === 'dizzy'
+          ? -0.09 - (i % 3) * 0.025
+          : -0.16 - (i % 3) * 0.035;
       this.particles.push({
         x: originX + spread * 0.04,
         y: originY - (i % 2) * 0.025,
@@ -229,8 +299,12 @@ export class PetEffects {
         size: (floating?.size ?? 0.026) + (i % 3) * 0.005,
         bornAt: nowMs + i * 24,
         durationMs: (floating?.duration ?? 820) + (i % 3) * 110,
-        shape: this.workStage && kind === 'sparkle' ? 'sparkle' : spec.shapes[(kind === 'code' ? seq : i) % spec.shapes.length],
-        color: this.workStage && kind === 'sparkle' ? '#fff3ba' : spec.colors[i % spec.colors.length],
+        shape:
+          this.workStage && kind === 'sparkle'
+            ? 'sparkle'
+            : spec.shapes[(kind === 'code' ? seq : i) % spec.shapes.length]!,
+        color:
+          this.workStage && kind === 'sparkle' ? '#fff3ba' : spec.colors[i % spec.colors.length]!,
         rotation: spread * 0.25,
       });
     }
@@ -282,8 +356,14 @@ export class PetEffects {
 
   drawParticles(ctx: CanvasRenderingContext2D, width: number, height: number, nowMs: number): void {
     this.prune(nowMs);
-    if (this.particles.length === 0 || typeof ctx.save !== 'function' || typeof ctx.restore !== 'function' ||
-      typeof ctx.translate !== 'function' || typeof ctx.rotate !== 'function') return;
+    if (
+      this.particles.length === 0 ||
+      typeof ctx.save !== 'function' ||
+      typeof ctx.restore !== 'function' ||
+      typeof ctx.translate !== 'function' ||
+      typeof ctx.rotate !== 'function'
+    )
+      return;
     const unit = Math.min(width, height);
     ctx.save();
     ctx.lineJoin = 'round';
@@ -293,7 +373,8 @@ export class PetEffects {
       if (age < 0) continue;
       const t = clamp(age / p.durationMs, 0, 1);
       const seconds = age / 1000;
-      const px = (p.x + p.vx * seconds + Math.sin(seconds * p.swayFreq + p.swayPhase) * p.swayAmp) * width;
+      const px =
+        (p.x + p.vx * seconds + Math.sin(seconds * p.swayFreq + p.swayPhase) * p.swayAmp) * width;
       const py = (p.y + p.vy * seconds) * height;
       const pop = t < 0.18 ? easeOutCubic(t / 0.18) : 1;
       const fade = t > 0.62 ? 1 - (t - 0.62) / 0.38 : 1;

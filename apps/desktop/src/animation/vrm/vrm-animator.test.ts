@@ -35,15 +35,27 @@ function createStubAsset() {
     'Normalized_Head.quaternion',
     [0, 0.5, 1.0],
     [
-      baseQuat.x, baseQuat.y, baseQuat.z, baseQuat.w,
-      baseQuat.x, baseQuat.y, baseQuat.z, baseQuat.w,
-      baseQuat.x, baseQuat.y, baseQuat.z, baseQuat.w,
+      baseQuat.x,
+      baseQuat.y,
+      baseQuat.z,
+      baseQuat.w,
+      baseQuat.x,
+      baseQuat.y,
+      baseQuat.z,
+      baseQuat.w,
+      baseQuat.x,
+      baseQuat.y,
+      baseQuat.z,
+      baseQuat.w,
     ],
   );
 
   const clips = new Map<VrmClipId, THREE.AnimationClip>([
     ['edge-hide-left', new THREE.AnimationClip('edge-hide-left', 1.0, [constantHeadTrack.clone()])],
-    ['edge-recoil-left', new THREE.AnimationClip('edge-recoil-left', 0.38, [constantHeadTrack.clone()])],
+    [
+      'edge-recoil-left',
+      new THREE.AnimationClip('edge-recoil-left', 0.38, [constantHeadTrack.clone()]),
+    ],
   ]);
 
   const vrm = {
@@ -76,7 +88,11 @@ it.each([
 ] as const)('%s 的专属动作在丢帧后仍跟随编排进度', (id, clipId) => {
   const scene = new THREE.Scene();
   const { asset, head } = createStubAsset();
-  const track = new THREE.VectorKeyframeTrack('Normalized_Head.position', [0, 4.8], [0, 0.7, 0, 0, 0.9, 0]);
+  const track = new THREE.VectorKeyframeTrack(
+    'Normalized_Head.position',
+    [0, 4.8],
+    [0, 0.7, 0, 0, 0.9, 0],
+  );
   asset.clips.set(clipId, new THREE.AnimationClip(clipId, 4.8, [track]));
   scene.add(asset.root);
   const animator = new VrmAnimator(asset, { ...manifest, id }, scene);
@@ -112,9 +128,9 @@ it('Mio 的专属动作加强猫耳与短发横向惯性，裙摆沿用通用惯
     animator.update(1 / 60, { clipId: 'mio-ear-twitch', inertiaX: -0.6 });
     animator.update(1 / 60, { clipId: 'idle', inertiaX: 0.6 });
     animator.update(1 / 60, { clipId: 'idle' });
-    [-0.042, -0.042, -0.024].forEach((value, i) => expect(observed[0][i]).toBeCloseTo(value));
-    expect(observed[1]).toEqual(observed[0].map((x) => -x));
-    expect(observed[2]).toEqual(Array(4).fill(observed[0][3]));
+    [-0.042, -0.042, -0.024].forEach((value, i) => expect(observed[0]![i]).toBeCloseTo(value));
+    expect(observed[1]).toEqual(observed[0]!.map((x) => -x));
+    expect(observed[2]).toEqual(Array(4).fill(observed[0]![3]));
     expect(observed[3]).toEqual([0, 0, 0, 0]);
     expect(joints.every(({ settings }) => settings.gravityPower === 0.01)).toBe(true);
   } finally {
@@ -126,21 +142,38 @@ it('Mio 吹笛中段轻闭双眼，收势前恢复角色表情', () => {
   const { asset } = createStubAsset();
   const setValue = vi.fn();
   const expressionManager = {
-    getExpression: (name: string) => name === 'blink' || name === 'relaxed' ? { isBinary: true } : undefined,
+    getExpression: (name: string) =>
+      name === 'blink' || name === 'relaxed' ? { isBinary: true } : undefined,
     setValue,
   };
   Object.defineProperty(asset.vrm, 'expressionManager', { value: expressionManager });
   const scene = new THREE.Scene();
-  const animator = new VrmAnimator(asset, { ...manifest, id: 'mio-3d', expressionMap: { shy: 'relaxed' } }, scene);
+  const animator = new VrmAnimator(
+    asset,
+    { ...manifest, id: 'mio-3d', expressionMap: { shy: 'relaxed' } },
+    scene,
+  );
   try {
-    animator.update(1 / 60, { clipId: 'mio-flute-serenade', clipProgress: 0.27, expression: 'shy' });
+    animator.update(1 / 60, {
+      clipId: 'mio-flute-serenade',
+      clipProgress: 0.27,
+      expression: 'shy',
+    });
     expect(setValue).toHaveBeenCalledWith('relaxed', 1);
     setValue.mockClear();
-    animator.update(1 / 60, { clipId: 'mio-flute-serenade', clipProgress: 0.43, expression: 'shy' });
+    animator.update(1 / 60, {
+      clipId: 'mio-flute-serenade',
+      clipProgress: 0.43,
+      expression: 'shy',
+    });
     expect(setValue).toHaveBeenCalledWith('relaxed', 0);
     expect(setValue).toHaveBeenLastCalledWith('blink', 1);
     setValue.mockClear();
-    animator.update(1 / 60, { clipId: 'mio-flute-serenade', clipProgress: 0.54, expression: 'shy' });
+    animator.update(1 / 60, {
+      clipId: 'mio-flute-serenade',
+      clipProgress: 0.54,
+      expression: 'shy',
+    });
     expect(setValue).toHaveBeenCalledWith('relaxed', 1);
     expect(setValue).toHaveBeenLastCalledWith('blink', 0);
   } finally {
@@ -165,7 +198,8 @@ it('关键帧静止与 LoopOnce 钳位期间叠加视线追踪不会导致头部
   }
 
   // 头部最终四元数应严格等于 baseQuat * lookOffset，与 baseQuat 夹角远小于 25°
-  const angleAfterHide = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+  const angleAfterHide =
+    (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
   expect(angleAfterHide).toBeGreaterThan(5);
   expect(angleAfterHide).toBeLessThan(20);
 
@@ -178,7 +212,8 @@ it('关键帧静止与 LoopOnce 钳位期间叠加视线追踪不会导致头部
       lookY: 0.2,
     });
   }
-  const angleAfterRecoil = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+  const angleAfterRecoil =
+    (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
   expect(angleAfterRecoil).toBeGreaterThan(5);
   expect(angleAfterRecoil).toBeLessThan(22);
 
@@ -189,7 +224,8 @@ it('关键帧静止与 LoopOnce 钳位期间叠加视线追踪不会导致头部
       lookActive: false,
     });
   }
-  const residualAngle = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+  const residualAngle =
+    (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
   expect(residualAngle).toBeLessThan(0.5);
 
   animator.dispose(scene);
@@ -198,7 +234,7 @@ it('关键帧静止与 LoopOnce 钳位期间叠加视线追踪不会导致头部
 it('expressionPoses 仅在自由站立动作叠加捧腹大笑，不干扰边缘动作且关闭后无漂移', () => {
   const scene = new THREE.Scene();
   const { asset, head, baseQuat } = createStubAsset();
-  const idleTrack = asset.clips.get('edge-hide-left')!.tracks[0].clone();
+  const idleTrack = asset.clips.get('edge-hide-left')!.tracks[0]!.clone();
   asset.clips.set('idle', new THREE.AnimationClip('idle', 1.0, [idleTrack]));
   scene.add(asset.root);
   const laughManifest: PetManifest = {
@@ -211,14 +247,16 @@ it('expressionPoses 仅在自由站立动作叠加捧腹大笑，不干扰边缘
     for (let i = 0; i < 30; i++) {
       animator.update(1 / 30, { clipId: 'edge-hide-left', expression: 'surprised' });
     }
-    const edgeAngle = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+    const edgeAngle =
+      (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
     expect(edgeAngle).toBeLessThan(0.5);
 
     // 自由站立动作（idle）下触发 surprised 时产生明显后仰颤笑且不漂移累积
     for (let i = 0; i < 60; i++) {
       animator.update(1 / 30, { clipId: 'idle', expression: 'surprised' });
     }
-    const laughAngle = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+    const laughAngle =
+      (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
     expect(laughAngle).toBeGreaterThan(3);
     expect(laughAngle).toBeLessThan(15);
 
@@ -226,7 +264,8 @@ it('expressionPoses 仅在自由站立动作叠加捧腹大笑，不干扰边缘
     for (let i = 0; i < 60; i++) {
       animator.update(1 / 30, { clipId: 'idle' });
     }
-    const resetAngle = (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
+    const resetAngle =
+      (2 * Math.acos(Math.min(1, Math.abs(head.quaternion.dot(baseQuat)))) * 180) / Math.PI;
     expect(resetAngle).toBeLessThan(0.5);
   } finally {
     animator.dispose(scene);

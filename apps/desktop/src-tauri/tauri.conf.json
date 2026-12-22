@@ -17,11 +17,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "app",
-      "dmg",
-      "nsis"
-    ],
+    "targets": ["app", "dmg", "nsis"],
     "publisher": "Codex Pet (Unsigned Test Build)",
     "shortDescription": "Codex 与 DeepSeek Harness 双平台独立桌宠（未签名测试版）",
     "icon": [
@@ -31,9 +27,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": [
-      "binaries/pet-bridge"
-    ],
+    "externalBin": ["binaries/pet-bridge"],
     "resources": {
       "resources/harness-bundle": "harness-bundle",
       "resources/default-pet": "default-pet",
@@ -50,10 +44,7 @@
       },
       "nsis": {
         "installMode": "currentUser",
-        "languages": [
-          "SimpChinese",
-          "English"
-        ],
+        "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false
       }
     }

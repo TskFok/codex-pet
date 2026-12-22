@@ -23,7 +23,8 @@ export class PetVisibility {
 
   update(signal: PlaybackSignal, nowMs: number): void {
     if (signal.revision <= this.signal.revision) return;
-    const missedTransition = this.signal.revision >= 0 && signal.revision > this.signal.revision + 1;
+    const missedTransition =
+      this.signal.revision >= 0 && signal.revision > this.signal.revision + 1;
     this.signal = signal;
     if (this.playing && missedTransition) this.updatePlaying(false, nowMs);
     this.sync(nowMs);
@@ -35,7 +36,10 @@ export class PetVisibility {
   }
 
   private sync(nowMs: number): void {
-    this.updatePlaying(this.documentVisible && this.signal.visible && !this.signal.suspended, nowMs);
+    this.updatePlaying(
+      this.documentVisible && this.signal.visible && !this.signal.suspended,
+      nowMs,
+    );
   }
 
   private updatePlaying(playing: boolean, nowMs: number): void {
@@ -82,9 +86,19 @@ export function mountPet(
   canvas.width = Math.round(canvas.clientWidth * window.devicePixelRatio);
   canvas.height = Math.round(canvas.clientHeight * window.devicePixelRatio);
   canvas.setAttribute('aria-label', manifest.name);
-  const renderer = new PetRenderer({ ...options, resolveModelUrl: () => modelUrl, viewport: petViewport });
+  const renderer = new PetRenderer({
+    ...options,
+    resolveModelUrl: () => modelUrl,
+    viewport: petViewport,
+  });
   const mountDefault = () =>
-    renderer.mount(canvas, manifest, modelUrl, defaultPet.animationOverrideUrls, defaultPet.poseCorrectives);
+    renderer.mount(
+      canvas,
+      manifest,
+      modelUrl,
+      defaultPet.animationOverrideUrls,
+      defaultPet.poseCorrectives,
+    );
   const ready = mountDefault();
   renderer.setFps(options.fps);
   if (options.state) renderer.setState(options.state, performance.now());
@@ -131,7 +145,10 @@ export function bindPetInput(
     if (os !== 'windows' || !active || active.dragged) return;
     const pointer = event as PointerEvent;
     if ((pointer.pointerId ?? 0) !== active.pointerId) return;
-    const distance = Math.hypot((pointer.clientX ?? 0) - active.startX, (pointer.clientY ?? 0) - active.startY);
+    const distance = Math.hypot(
+      (pointer.clientX ?? 0) - active.startX,
+      (pointer.clientY ?? 0) - active.startY,
+    );
     if (distance >= WINDOWS_DRAG_THRESHOLD_PX) {
       active.dragged = true;
       void invokeCommand('pointer_input').catch(console.error);
@@ -146,7 +163,10 @@ export function bindPetInput(
     if (current.dragged || !onPetClick) return;
     const clientX = pointer.clientX ?? current.startX;
     const clientY = pointer.clientY ?? current.startY;
-    const now = typeof event.timeStamp === 'number' && event.timeStamp > 0 ? event.timeStamp : performance.now();
+    const now =
+      typeof event.timeStamp === 'number' && event.timeStamp > 0
+        ? event.timeStamp
+        : performance.now();
     const isMulti =
       lastClick !== undefined &&
       now - lastClick.atMs <= WINDOWS_MULTI_CLICK_MS &&
@@ -157,8 +177,10 @@ export function bindPetInput(
       typeof (canvas as Partial<HTMLElement>).getBoundingClientRect === 'function'
         ? (canvas as HTMLElement).getBoundingClientRect()
         : undefined;
-    const x = rect && rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0.5;
-    const y = rect && rect.height > 0 ? Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)) : 0.72;
+    const x =
+      rect && rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0.5;
+    const y =
+      rect && rect.height > 0 ? Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)) : 0.72;
     onPetClick({
       x,
       y,

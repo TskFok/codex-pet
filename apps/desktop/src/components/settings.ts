@@ -72,7 +72,8 @@ export const BUBBLE_AUTO_CLOSE_OPTIONS: ReadonlyArray<{ value: number; label: st
 ];
 
 export function normalizeBubbleAutoCloseSeconds(seconds?: number): number {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return DEFAULT_BUBBLE_AUTO_CLOSE_SECONDS;
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds))
+    return DEFAULT_BUBBLE_AUTO_CLOSE_SECONDS;
   return Math.min(MAX_BUBBLE_AUTO_CLOSE_SECONDS, Math.max(0, Math.round(seconds)));
 }
 
@@ -140,7 +141,8 @@ export function normalizeActivitySpeed(speed?: number): number {
 
 export function formatActivityRangeSummary(range: ActivityRange): string {
   const normalized = normalizeActivityRange(range);
-  const label = ACTIVITY_RANGE_PRESETS.find((item) => item.id === normalized.preset)?.label ?? '自定义区域';
+  const label =
+    ACTIVITY_RANGE_PRESETS.find((item) => item.id === normalized.preset)?.label ?? '自定义区域';
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   return `${label} · 横向 ${pct(normalized.minX)}–${pct(normalized.maxX)} · 纵向 ${pct(normalized.minY)}–${pct(normalized.maxY)}`;
 }
@@ -193,7 +195,7 @@ function createNavIcon(doc: Document, tab: SettingsTab): SVGSVGElement {
 
   const add = (tag: 'path' | 'circle' | 'rect', attrs: Record<string, string>) => {
     const node = doc.createElementNS(SVG_NS, tag);
-    for (const key of Object.keys(attrs)) node.setAttribute(key, attrs[key]);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
     svg.append(node);
   };
 
@@ -368,7 +370,12 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     return b;
   };
 
-  const settingRow = (titleText: string, control: HTMLElement, description = '', interactiveGroup = false) => {
+  const settingRow = (
+    titleText: string,
+    control: HTMLElement,
+    description = '',
+    interactiveGroup = false,
+  ) => {
     const row = el(interactiveGroup ? 'div' : 'label', '', 'setting-row');
     const info = el('span', '', 'setting-row-info');
     info.append(el('span', titleText, 'setting-row-title'));
@@ -419,11 +426,13 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
   activityRangePreset.name = 'activityRangePreset';
 
   fps.append(option('30', '30 FPS'), option('60', '60 FPS'));
-  for (const v of [0.75, 1, 1.25, 1.5, 2]) scale.append(option(String(v), Math.round(100 * v) + '%'));
+  for (const v of [0.75, 1, 1.25, 1.5, 2])
+    scale.append(option(String(v), Math.round(100 * v) + '%'));
   for (const choice of SOUND_PACK_CHOICES) soundPack.append(option(choice.id, choice.label));
   for (const choice of BUBBLE_AUTO_CLOSE_OPTIONS)
     bubbleAutoClose.append(option(String(choice.value), choice.label));
-  for (const choice of DEEPSEEK_MODEL_CHOICES) deepseekModel.append(option(choice.id, choice.label));
+  for (const choice of DEEPSEEK_MODEL_CHOICES)
+    deepseekModel.append(option(choice.id, choice.label));
   for (const choice of ACTIVITY_RANGE_PRESETS)
     activityRangePreset.append(option(choice.id, choice.label));
 
@@ -569,7 +578,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
         void Promise.resolve(
           api.previewPetSound({
             cue: item.cue,
-            soundPack: ((soundPack.value as SoundPack) || current?.soundPack || 'healing'),
+            soundPack: (soundPack.value as SoundPack) || current?.soundPack || 'healing',
             soundVolume: rawVol,
             petId: pet.value || current?.petId,
           }),
@@ -735,7 +744,9 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     setSelectValue(fps, String(value.fps));
     setSelectValue(pet, value.petId);
     if (!Array.from(scale.options).some((o) => Number(o.value) === value.placement.scale))
-      scale.append(option(String(value.placement.scale), Math.round(value.placement.scale * 100) + '%'));
+      scale.append(
+        option(String(value.placement.scale), Math.round(value.placement.scale * 100) + '%'),
+      );
     setSelectValue(scale, String(value.placement.scale));
     deepseekEnabled.checked = value.deepseekEnabled ?? true;
     const model = value.deepseekModel ?? 'deepseek-chat';
@@ -749,7 +760,9 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     renderActivitySpeed(value.activitySpeed ?? 1.0);
     const autoCloseSeconds = normalizeBubbleAutoCloseSeconds(value.bubbleAutoCloseSeconds);
     if (!Array.from(bubbleAutoClose.options).some((o) => Number(o.value) === autoCloseSeconds))
-      bubbleAutoClose.append(option(String(autoCloseSeconds), formatBubbleAutoCloseSeconds(autoCloseSeconds)));
+      bubbleAutoClose.append(
+        option(String(autoCloseSeconds), formatBubbleAutoCloseSeconds(autoCloseSeconds)),
+      );
     setSelectValue(bubbleAutoClose, String(autoCloseSeconds));
     sound.checked = value.sound;
     interactionSound.checked = value.interactionSound ?? true;
@@ -828,7 +841,11 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     update({ activityRange: nextRange });
   };
 
-  const applyCustomBound = (axis: 'minX' | 'maxX' | 'minY' | 'maxY', rawPct: number, commit: boolean) => {
+  const applyCustomBound = (
+    axis: 'minX' | 'maxX' | 'minY' | 'maxY',
+    rawPct: number,
+    commit: boolean,
+  ) => {
     const minSpanPct = Math.round(MIN_ACTIVITY_RANGE_SPAN * 100);
     let minX = Math.round(draftRange.minX * 100);
     let maxX = Math.round(draftRange.maxX * 100);
@@ -877,12 +894,13 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     update({ soundVolume: vol });
   };
   bubbleAutoClose.onchange = () =>
-    update({ bubbleAutoCloseSeconds: normalizeBubbleAutoCloseSeconds(Number(bubbleAutoClose.value)) });
+    update({
+      bubbleAutoCloseSeconds: normalizeBubbleAutoCloseSeconds(Number(bubbleAutoClose.value)),
+    });
   notifySubagents.onchange = () => update({ notifySubagents: notifySubagents.checked });
   login.onchange = () => update({ autostart: login.checked });
   for (const s of SOURCES)
-    muted[s].onchange = () =>
-      update({ mutedSources: SOURCES.filter((key) => muted[key].checked) });
+    muted[s].onchange = () => update({ mutedSources: SOURCES.filter((key) => muted[key].checked) });
 
   const saveApiKey = () => {
     const trimmed = deepseekApiKey.value.trim();
@@ -899,7 +917,10 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
       deepseekApiKey.value = '';
       render(next);
       showReport('已保存 DeepSeek API Key（仅用于桌宠自由活动）');
-      void api.deepseekActivityStatus().then(renderActivityStatus).catch(() => {});
+      void api
+        .deepseekActivityStatus()
+        .then(renderActivityStatus)
+        .catch(() => {});
     });
   };
 
@@ -919,7 +940,10 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
         deepseekApiKey.value = '';
         render(next);
         showReport('已清除 DeepSeek API Key');
-        void api.deepseekActivityStatus().then(renderActivityStatus).catch(() => {});
+        void api
+          .deepseekActivityStatus()
+          .then(renderActivityStatus)
+          .catch(() => {});
       });
     },
     'btn-danger btn-push-end',
@@ -994,11 +1018,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
           meta.append(el('span', choice.id, 'imported-pet-id'));
         }
 
-        const deleteBtn = button(
-          '删除',
-          () => deleteImportedPet(choice),
-          'btn-danger btn-compact',
-        );
+        const deleteBtn = button('删除', () => deleteImportedPet(choice), 'btn-danger btn-compact');
         deleteBtn.dataset.deletePet = choice.id;
         deleteBtn.setAttribute('aria-label', `删除模型 ${choice.name}`);
 
@@ -1073,7 +1093,11 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     ),
     settingCard(
       '桌宠音效',
-      settingRow('桌宠互动音效', interactionSound, '点击摸头、躲闪、投喂、玩耍与拖拽落地时播放宠物音效'),
+      settingRow(
+        '桌宠互动音效',
+        interactionSound,
+        '点击摸头、躲闪、投喂、玩耍与拖拽落地时播放宠物音效',
+      ),
       settingRow('自由活动轻音效', ambientSound, '桌宠自主蹦跳、招手或冒出想法时附带轻柔微音效'),
       settingRow('播放提醒声音', sound, '有待审批、待回答或回合结束时播放分级提示音'),
       settingRow('音效主题', soundPack, '切换音色风格，并随当前宠物形象自动微调声线'),
@@ -1135,7 +1159,10 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     sourceContainers[s].append(loading);
 
     const integrationGroup = el('section', '', 'settings-group');
-    integrationGroup.append(el('h3', '宿主接入与能力', 'settings-group-title'), sourceContainers[s]);
+    integrationGroup.append(
+      el('h3', '宿主接入与能力', 'settings-group-title'),
+      sourceContainers[s],
+    );
 
     panel.append(
       createPaneHeader(s, refreshButton),
@@ -1208,10 +1235,10 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
       const idx = allTabs.indexOf(tab);
       if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
         event.preventDefault();
-        selectTab(allTabs[(idx + 1) % allTabs.length], true);
+        selectTab(allTabs[(idx + 1) % allTabs.length]!, true);
       } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
         event.preventDefault();
-        selectTab(allTabs[(idx - 1 + allTabs.length) % allTabs.length], true);
+        selectTab(allTabs[(idx - 1 + allTabs.length) % allTabs.length]!, true);
       }
     };
 
@@ -1256,11 +1283,7 @@ export async function mountSettings(root: HTMLElement): Promise<() => void> {
     for (const s of SOURCES) {
       const items = grouped[s];
       if (items.length === 0) {
-        const empty = el(
-          'p',
-          '暂未获取到接入状态，可点击右上角「刷新状态」重试。',
-          'empty-state',
-        );
+        const empty = el('p', '暂未获取到接入状态，可点击右上角「刷新状态」重试。', 'empty-state');
         sourceContainers[s].replaceChildren(empty);
         continue;
       }

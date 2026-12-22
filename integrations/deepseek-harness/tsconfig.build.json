@@ -4,13 +4,6 @@
     "outDir": "dist",
     "declaration": true
   },
-  "include": [
-    "src/events.ts",
-    "src/index.ts",
-    "src/host*.ts",
-    "src/open-session.ts"
-  ],
-  "exclude": [
-    "tests"
-  ]
+  "include": ["src/events.ts", "src/index.ts", "src/host*.ts", "src/open-session.ts"],
+  "exclude": ["tests"]
 }

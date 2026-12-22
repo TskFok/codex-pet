@@ -1,13 +1,7 @@
 import type { IdleActionId } from '../types';
 
 export type TimePeriod =
-  | 'early-morning'
-  | 'morning'
-  | 'noon'
-  | 'afternoon'
-  | 'evening'
-  | 'night'
-  | 'late-night';
+  'early-morning' | 'morning' | 'noon' | 'afternoon' | 'evening' | 'night' | 'late-night';
 
 export interface IdleMurmur {
   text: string;
@@ -297,7 +291,9 @@ export const TIME_PERIOD_MURMURS: Readonly<Record<TimePeriod, readonly string[]>
   ],
 };
 
-export const PET_TIME_PERIOD_MURMURS: Readonly<Partial<Record<string, typeof TIME_PERIOD_MURMURS>>> = {
+export const PET_TIME_PERIOD_MURMURS: Readonly<
+  Partial<Record<string, typeof TIME_PERIOD_MURMURS>>
+> = {
   'mio-3d': {
     'early-morning': [
       '天才亮，连耳朵都还没醒。先和我喝口温水吧。',
@@ -463,8 +459,11 @@ export class IdleMurmurController {
         ? freshInChosen
         : actionPool.filter((line) => !this.recent.includes(line));
     const finalPool = pool.length > 0 ? pool : actionPool;
-    const index = Math.min(finalPool.length - 1, Math.floor(Math.max(0, this.random()) * finalPool.length));
-    const selected = finalPool[index];
+    const index = Math.min(
+      finalPool.length - 1,
+      Math.floor(Math.max(0, this.random()) * finalPool.length),
+    );
+    const selected = finalPool[index]!;
     this.recent.push(selected);
     if (this.recent.length > RECENT_LIMIT) this.recent.shift();
     return selected;

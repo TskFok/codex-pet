@@ -10,18 +10,38 @@ import { SurfaceVoxels } from './skinned-surface-test-fixture';
 
 const manifest = builtinPets.get('deep-3d')!.manifest;
 const actions = [
-  'deep-dance', 'deep-bubble-blow', 'deep-think-eureka', 'deep-maid-curtsy', 'deep-tail-boogie',
+  'deep-dance',
+  'deep-bubble-blow',
+  'deep-think-eureka',
+  'deep-maid-curtsy',
+  'deep-tail-boogie',
 ] as const;
 const baseline = process.env.VRMA_CLEARANCE_BASELINE;
 const report = Boolean(baseline || process.env.VRMA_CLEARANCE_REPORT);
 
-const regions = ['L', 'R', 'L_upper', 'R_upper', 'head', 'hair', 'torso', 'skirt', 'legs', 'tail'] as const;
-type Region = typeof regions[number];
+const regions = [
+  'L',
+  'R',
+  'L_upper',
+  'R_upper',
+  'head',
+  'hair',
+  'torso',
+  'skirt',
+  'legs',
+  'tail',
+] as const;
+type Region = (typeof regions)[number];
 const pairs: [Region, Region][] = [
   ...(['L', 'R', 'L_upper', 'R_upper'] as const).flatMap((arm) =>
-    (['head', 'hair', 'torso', 'skirt'] as const).map((body): [Region, Region] => [arm, body])),
-  ['L', 'R'], ['L', 'R_upper'], ['L_upper', 'R'], ['L_upper', 'R_upper'],
-  ['legs', 'skirt'], ['legs', 'tail'],
+    (['head', 'hair', 'torso', 'skirt'] as const).map((body): [Region, Region] => [arm, body]),
+  ),
+  ['L', 'R'],
+  ['L', 'R_upper'],
+  ['L_upper', 'R'],
+  ['L_upper', 'R_upper'],
+  ['legs', 'skirt'],
+  ['legs', 'tail'],
 ];
 
 function regionOf(bone: string): Region | undefined {
@@ -59,7 +79,12 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-function measure(action: typeof actions[number] | undefined, fps: 30 | 60, idleSeconds: number, includeEndpoint: boolean) {
+function measure(
+  action: (typeof actions)[number] | undefined,
+  fps: 30 | 60,
+  idleSeconds: number,
+  includeEndpoint: boolean,
+) {
   const dt = 1 / fps;
   const scene = new THREE.Scene();
   scene.add(asset.root);
@@ -71,24 +96,31 @@ function measure(action: typeof actions[number] | undefined, fps: 30 | 60, idleS
 
   const peak = new Uint32Array(pairs.length);
   const peakAt = Array<string>(pairs.length).fill('');
-  const sample = (at: string) => surface.sample().forEach((value, i) => {
-    if (value > peak[i]) {
-      peak[i] = value;
-      peakAt[i] = at;
-    }
-  });
+  const sample = (at: string) =>
+    surface.sample().forEach((value, i) => {
+      if (value > peak[i]!) {
+        peak[i] = value;
+        peakAt[i] = at;
+      }
+    });
   try {
     // 先让 idle 及弹簧稳定，再走实际的 idle → 专属动作 → idle 淡化。
-    for (let frame = 0; frame < Math.round(idleSeconds * fps); frame++) animator.update(dt, { clipId: 'idle' });
+    for (let frame = 0; frame < Math.round(idleSeconds * fps); frame++)
+      animator.update(dt, { clipId: 'idle' });
     if (action) {
       const spec = IDLE_ACTIONS[action];
       const frames = Math.ceil(spec.durationMs / (dt * 1000));
-      const context = { petId: manifest.id, hasLookDirections: true, availableStates: new Set(asset.clips.keys()), side: 1 };
+      const context = {
+        petId: manifest.id,
+        hasLookDirections: true,
+        availableStates: new Set(asset.clips.keys()),
+        side: 1,
+      };
       let expression: ReturnType<typeof spec.pose>['expression'];
       let expressionFrames = 0;
       const sampledFrames = frames + Number(includeEndpoint);
       for (let frame = 0; frame < sampledFrames; frame++) {
-        const progress = Math.min(1, frame * dt * 1000 / spec.durationMs);
+        const progress = Math.min(1, (frame * dt * 1000) / spec.durationMs);
         const pose = spec.pose(progress, context);
         expressionFrames = pose.expression === expression ? expressionFrames + 1 : 0;
         expression = pose.expression;
@@ -96,7 +128,7 @@ function measure(action: typeof actions[number] | undefined, fps: 30 | 60, idleS
           clipId: pose.clipId ?? 'idle',
           clipProgress: progress,
           expression,
-          expressionWeight: Math.min(1, expressionFrames * dt / 0.14),
+          expressionWeight: Math.min(1, (expressionFrames * dt) / 0.14),
           lookX: pose.lookX,
           lookY: pose.lookY,
           lookActive: pose.lookX !== undefined || pose.lookY !== undefined,
@@ -120,18 +152,28 @@ function measure(action: typeof actions[number] | undefined, fps: 30 | 60, idleS
   }
 }
 
-it.each(['idle', ...actions] as const)('真实 DeepSeek 蒙皮 %s 逐帧避开头、头发、衣裙、另一只手臂和鲸尾', (clipId) => {
-  const { peak, peakAt } = measure(clipId === 'idle' ? undefined : clipId, 60, 1.5, true);
-  if (clipId !== 'idle') {
-    // 默认 30 FPS 下按正常时间结束，并从另一个待机相位开始混合。
-    const normalPlayback = measure(clipId, 30, 2.4, false);
-    normalPlayback.peak.forEach((value, i) => {
-      if (value <= peak[i]) return;
-      peak[i] = value;
-      peakAt[i] = normalPlayback.peakAt[i];
-    });
-  }
-  const overlaps = Object.fromEntries(pairNames.flatMap((name, i) => peak[i] ? [[name, `${peak[i]}（${peakAt[i]}）`]] : []));
-  if (report) console.log(clipId, JSON.stringify(Object.fromEntries(pairNames.map((name, i) => [name, peak[i]]))));
-  expect(overlaps).toEqual({});
-}, 30_000);
+it.each(['idle', ...actions] as const)(
+  '真实 DeepSeek 蒙皮 %s 逐帧避开头、头发、衣裙、另一只手臂和鲸尾',
+  (clipId) => {
+    const { peak, peakAt } = measure(clipId === 'idle' ? undefined : clipId, 60, 1.5, true);
+    if (clipId !== 'idle') {
+      // 默认 30 FPS 下按正常时间结束，并从另一个待机相位开始混合。
+      const normalPlayback = measure(clipId, 30, 2.4, false);
+      normalPlayback.peak.forEach((value, i) => {
+        if (value <= peak[i]!) return;
+        peak[i] = value;
+        peakAt[i] = normalPlayback.peakAt[i]!;
+      });
+    }
+    const overlaps = Object.fromEntries(
+      pairNames.flatMap((name, i) => (peak[i] ? [[name, `${peak[i]}（${peakAt[i]}）`]] : [])),
+    );
+    if (report)
+      console.log(
+        clipId,
+        JSON.stringify(Object.fromEntries(pairNames.map((name, i) => [name, peak[i]]))),
+      );
+    expect(overlaps).toEqual({});
+  },
+  30_000,
+);

@@ -42,7 +42,13 @@ it('Antigravity 接入卡片显示 Hooks 安装与撤销入口及分级能力', 
     ],
   };
   document.body.append(renderSource(document, status, action, true));
-  for (const text of ['Antigravity（桌面 / IDE / CLI）', '安装或更新 Hooks', '撤销自有 Hooks', '不支持', '未验证'])
+  for (const text of [
+    'Antigravity（桌面 / IDE / CLI）',
+    '安装或更新 Hooks',
+    '撤销自有 Hooks',
+    '不支持',
+    '未验证',
+  ])
     expect(document.body.textContent).toContain(text);
   expect(action).not.toHaveBeenCalled();
 });
@@ -84,7 +90,9 @@ it('设置页支持填写 DeepSeek API Key、切换模型、测试连接与触�
       deepseekModel: patch.deepseekModel ?? state.deepseekModel,
       deepseekEnabled: patch.deepseekEnabled ?? state.deepseekEnabled,
       deepseekApiKeyConfigured:
-        patch.deepseekApiKey !== undefined ? patch.deepseekApiKey.length > 0 : state.deepseekApiKeyConfigured,
+        patch.deepseekApiKey !== undefined
+          ? patch.deepseekApiKey.length > 0
+          : state.deepseekApiKeyConfigured,
       deepseekApiKeyHint:
         patch.deepseekApiKey !== undefined
           ? patch.deepseekApiKey
@@ -116,14 +124,18 @@ it('设置页支持填写 DeepSeek API Key、切换模型、测试连接与触�
     ]);
 
     const form = root.querySelector<HTMLFieldSetElement>('fieldset')!;
-    modelSelect.options[0].selected = false;
-    modelSelect.options[1].selected = true;
+    modelSelect.options[0]!.selected = false;
+    modelSelect.options[1]!.selected = true;
     modelSelect.onchange?.(new Event('change'));
-    await vi.waitFor(() => expect(update).toHaveBeenCalledWith({ deepseekModel: 'deepseek-reasoner' }));
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ deepseekModel: 'deepseek-reasoner' }),
+    );
     await vi.waitFor(() => expect(form.disabled).toBe(false));
 
     keyInput.value = 'sk-test-key-7890';
-    const saveButton = Array.from(root.querySelectorAll('button')).find((b) => b.textContent === '保存 API Key')!;
+    const saveButton = Array.from(root.querySelectorAll('button')).find(
+      (b) => b.textContent === '保存 API Key',
+    )!;
     saveButton.click();
     await vi.waitFor(() =>
       expect(update).toHaveBeenCalledWith({
@@ -136,18 +148,24 @@ it('设置页支持填写 DeepSeek API Key、切换模型、测试连接与触�
     expect(keyInput.value).toBe('');
     expect(keyInput.placeholder).toContain('sk-t•••7890');
 
-    const testButton = Array.from(root.querySelectorAll('button')).find((b) => b.textContent === '测试连接')!;
+    const testButton = Array.from(root.querySelectorAll('button')).find(
+      (b) => b.textContent === '测试连接',
+    )!;
     testButton.click();
     await vi.waitFor(() => expect(testConn).toHaveBeenCalledWith(undefined, 'deepseek-reasoner'));
     await vi.waitFor(() => expect(form.disabled).toBe(false));
     expect(root.textContent).toContain('你好呀，准备去桌面逛逛！');
 
-    const triggerButton = Array.from(root.querySelectorAll('button')).find((b) => b.textContent === '立即活动一次')!;
+    const triggerButton = Array.from(root.querySelectorAll('button')).find(
+      (b) => b.textContent === '立即活动一次',
+    )!;
     triggerButton.click();
     await vi.waitFor(() => expect(trigger).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(form.disabled).toBe(false));
 
-    const clearButton = Array.from(root.querySelectorAll('button')).find((b) => b.textContent === '清除 Key')!;
+    const clearButton = Array.from(root.querySelectorAll('button')).find(
+      (b) => b.textContent === '清除 Key',
+    )!;
     clearButton.click();
     await vi.waitFor(() => expect(update).toHaveBeenCalledWith({ deepseekApiKey: '' }));
     await vi.waitFor(() => expect(form.disabled).toBe(false));
@@ -231,9 +249,15 @@ it('设置页将常规配置与各程序配置分标签展示，并在对应程�
   const stop = await mountSettings(root);
   try {
     const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.map((t) => t.dataset.tab)).toEqual(['general', 'codex', 'deepseek', 'antigravity', 'claude_code']);
-    expect(tabs[0].textContent).toContain('常规');
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(tabs.map((t) => t.dataset.tab)).toEqual([
+      'general',
+      'codex',
+      'deepseek',
+      'antigravity',
+      'claude_code',
+    ]);
+    expect(tabs[0]!.textContent).toContain('常规');
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
 
     const generalPanel = root.querySelector<HTMLElement>('[data-panel="general"]')!;
     const codexPanel = root.querySelector<HTMLElement>('[data-panel="codex"]')!;
@@ -258,12 +282,16 @@ it('设置页将常规配置与各程序配置分标签展示，并在对应程�
     expect(deepseekPanel.querySelectorAll('.source').length).toBe(1);
     expect(antigravityPanel.querySelectorAll('.source').length).toBe(1);
 
-    expect(tabs[1].querySelector<HTMLElement>('.nav-status-dot')?.dataset.status).toBe('connected');
-    expect(tabs[2].querySelector<HTMLElement>('.nav-status-dot')?.dataset.status).toBe('muted');
-    expect(tabs[3].querySelector<HTMLElement>('.nav-status-dot')?.dataset.status).toBe('disconnected');
+    expect(tabs[1]!.querySelector<HTMLElement>('.nav-status-dot')?.dataset.status).toBe(
+      'connected',
+    );
+    expect(tabs[2]!.querySelector<HTMLElement>('.nav-status-dot')?.dataset.status).toBe('muted');
+    expect(tabs[3]!.querySelector<HTMLElement>('.nav-status-dot')?.dataset.status).toBe(
+      'disconnected',
+    );
 
     // 切换到 Codex 标签页，仅显示 Codex 的配置和接入卡片
-    tabs[1].click();
+    tabs[1]!.click();
     expect(generalPanel.hidden).toBe(true);
     expect(codexPanel.hidden).toBe(false);
     expect(codexPanel.textContent).toContain('静音 Codex');
@@ -276,11 +304,13 @@ it('设置页将常规配置与各程序配置分标签展示，并在对应程�
     expect(muteCodex.checked).toBe(false);
     muteCodex.checked = true;
     muteCodex.onchange?.(new Event('change'));
-    await vi.waitFor(() => expect(update).toHaveBeenCalledWith({ mutedSources: ['codex', 'deepseek'] }));
-    expect(tabs[1].querySelector<HTMLElement>('.nav-status-dot')?.dataset.status).toBe('muted');
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ mutedSources: ['codex', 'deepseek'] }),
+    );
+    expect(tabs[1]!.querySelector<HTMLElement>('.nav-status-dot')?.dataset.status).toBe('muted');
 
     // 切换到 Antigravity 标签页
-    tabs[3].click();
+    tabs[3]!.click();
     expect(codexPanel.hidden).toBe(true);
     expect(antigravityPanel.hidden).toBe(false);
     expect(antigravityPanel.textContent).toContain('静音 Antigravity');
@@ -333,7 +363,9 @@ it('设置页支持配置自由活动范围（预设与自定义预览）与跑�
   const stop = await mountSettings(root);
   try {
     const form = root.querySelector<HTMLFieldSetElement>('fieldset')!;
-    const rangeSelect = root.querySelector<HTMLSelectElement>('select[name="activityRangePreset"]')!;
+    const rangeSelect = root.querySelector<HTMLSelectElement>(
+      'select[name="activityRangePreset"]',
+    )!;
     const rangeZone = root.querySelector<HTMLElement>('[data-role="range-zone"]')!;
     const rangeSummary = root.querySelector<HTMLElement>('[data-role="range-summary"]')!;
     const rangeCoverage = root.querySelector<HTMLElement>('[data-role="range-coverage"]')!;
@@ -502,7 +534,9 @@ it('设置页支持配置任务气泡自动关闭时长与禁用自动关闭', a
     // 兼容配置文件中非预设的自定义秒数
     receiveSettings({ ...state, revision: state.revision + 1, bubbleAutoCloseSeconds: 45 });
     expect(select.value).toBe('45');
-    expect(Array.from(select.options).some((opt) => opt.value === '45' && opt.textContent === '45 秒')).toBe(true);
+    expect(
+      Array.from(select.options).some((opt) => opt.value === '45' && opt.textContent === '45 秒'),
+    ).toBe(true);
   } finally {
     stop();
     vi.restoreAllMocks();
@@ -556,7 +590,9 @@ it('设置页支持独立开关宠物音效、切换音色主题、调节音量�
   const stop = await mountSettings(root);
   try {
     const form = root.querySelector<HTMLFieldSetElement>('fieldset')!;
-    const interactionToggle = root.querySelector<HTMLInputElement>('input[name="interactionSound"]')!;
+    const interactionToggle = root.querySelector<HTMLInputElement>(
+      'input[name="interactionSound"]',
+    )!;
     const ambientToggle = root.querySelector<HTMLInputElement>('input[name="ambientSound"]')!;
     const alertToggle = root.querySelector<HTMLInputElement>('input[name="sound"]')!;
     const packSelect = root.querySelector<HTMLSelectElement>('select[name="soundPack"]')!;
@@ -609,9 +645,13 @@ it('设置页支持独立开关宠物音效、切换音色主题、调节音量�
     volumeSlider.value = '0';
     volumeSlider.oninput?.(new Event('input'));
     expect(volumeBadge.textContent).toBe('0%');
-    const headPreview = root.querySelector<HTMLButtonElement>('button[data-preview-cue="pet_head"]')!;
+    const headPreview = root.querySelector<HTMLButtonElement>(
+      'button[data-preview-cue="pet_head"]',
+    )!;
     headPreview.click();
-    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain('30% 临时音量试听'));
+    await vi.waitFor(() =>
+      expect(root.querySelector('[role="status"]')?.textContent).toContain('30% 临时音量试听'),
+    );
   } finally {
     stop();
     vi.restoreAllMocks();
@@ -786,9 +826,14 @@ it('设置页仅对已导入模型显示删除入口，支持二次确认删除�
     await vi.waitFor(() => expect(deletePet).toHaveBeenCalledWith('custom-alpha'));
     await vi.waitFor(() => expect(form.disabled).toBe(false));
     expect(petSelect.value).toBe('chatgpt-dragon-3d');
-    expect(Array.from(petSelect.options).map((o) => o.value)).toEqual(['chatgpt-dragon-3d', 'mio-3d']);
+    expect(Array.from(petSelect.options).map((o) => o.value)).toEqual([
+      'chatgpt-dragon-3d',
+      'mio-3d',
+    ]);
     expect(importedBlock.hidden).toBe(true);
-    expect(root.querySelector('[role="status"]')?.textContent).toBe('已删除模型「阿尔法」，已切换回默认宠物');
+    expect(root.querySelector('[role="status"]')?.textContent).toBe(
+      '已删除模型「阿尔法」，已切换回默认宠物',
+    );
   } finally {
     stop();
     vi.restoreAllMocks();

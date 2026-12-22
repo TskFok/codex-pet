@@ -36,10 +36,17 @@ function sha256(buf) {
 }
 
 async function sourcePetChecksums(petOutput) {
-  const entries = builtinPetIds.flatMap((id) => ['pet.json', 'model.vrm'].map((file) => `${id}/package/${file}`));
-  return Object.fromEntries(await Promise.all(entries.map(async (relative) =>
-    [relative, sha256(await readFile(join(petOutput, relative)))],
-  )));
+  const entries = builtinPetIds.flatMap((id) =>
+    ['pet.json', 'model.vrm'].map((file) => `${id}/package/${file}`),
+  );
+  return Object.fromEntries(
+    await Promise.all(
+      entries.map(async (relative) => [
+        relative,
+        sha256(await readFile(join(petOutput, relative))),
+      ]),
+    ),
+  );
 }
 
 async function createFakeCompleteRelease(baseDir, opts = {}) {
@@ -49,7 +56,9 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
   await mkdir(artifacts, { recursive: true });
   await mkdir(reports, { recursive: true });
   for (const id of builtinPetIds) {
-    await cp(join(sourcePetOutput, id, 'package'), join(petOutput, id, 'package'), { recursive: true });
+    await cp(join(sourcePetOutput, id, 'package'), join(petOutput, id, 'package'), {
+      recursive: true,
+    });
   }
   const sourcePetOutputChecksums = await sourcePetChecksums(petOutput);
   if (opts.rehashMutatedSource) {
@@ -90,8 +99,12 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
       await writeFile(full, 'placeholder-artifact');
     }
     const indexJs = Buffer.from('export const ok = true;\n');
-    const patchJson = Buffer.from('[{"insert":[{"id":"desktop-pet-notify","name":"@codex-pet/deepseek-integration","config":{"installationId":"00000000-0000-4000-8000-000000000000","bridgePath":"/abs/pet-bridge"}}]}]\n');
-    const pkgJson = Buffer.from('{"name":"@codex-pet/deepseek-integration","dsh":{"bundle":{"patch":"./cordis.patch.json"}}}\n');
+    const patchJson = Buffer.from(
+      '[{"insert":[{"id":"desktop-pet-notify","name":"@codex-pet/deepseek-integration","config":{"installationId":"00000000-0000-4000-8000-000000000000","bridgePath":"/abs/pet-bridge"}}]}]\n',
+    );
+    const pkgJson = Buffer.from(
+      '{"name":"@codex-pet/deepseek-integration","dsh":{"bundle":{"patch":"./cordis.patch.json"}}}\n',
+    );
     await writeFile(join(dir, 'harness-bundle/dist/index.js'), indexJs);
     await writeFile(join(dir, 'harness-bundle/cordis.patch.json'), patchJson);
     await writeFile(join(dir, 'harness-bundle/package.json'), pkgJson);
@@ -142,8 +155,14 @@ async function createFakeCompleteRelease(baseDir, opts = {}) {
   }
 
   if (!opts.omitCompatReports) {
-    await cp(join(repoRoot, 'integrations/codex/compatibility.json'), join(reports, 'codex-compatibility.json'));
-    await cp(join(repoRoot, 'integrations/deepseek-harness/compatibility.json'), join(reports, 'harness-compatibility.json'));
+    await cp(
+      join(repoRoot, 'integrations/codex/compatibility.json'),
+      join(reports, 'codex-compatibility.json'),
+    );
+    await cp(
+      join(repoRoot, 'integrations/deepseek-harness/compatibility.json'),
+      join(reports, 'harness-compatibility.json'),
+    );
   }
 
   const guiReport = {
@@ -226,9 +245,12 @@ test('validate-release 检查转发器、兼容和 GUI 报告以及内置桌宠�
       process.execPath,
       [
         validateScript,
-        '--artifacts', complete.artifacts,
-        '--reports', complete.reports,
-        '--pet-output', complete.petOutput,
+        '--artifacts',
+        complete.artifacts,
+        '--reports',
+        complete.reports,
+        '--pet-output',
+        complete.petOutput,
       ],
       { encoding: 'utf8' },
     );
@@ -239,22 +261,86 @@ test('validate-release 检查转发器、兼容和 GUI 报告以及内置桌宠�
       ['错架构', { wrongArm64Arch: true }, /架构|arm64/],
       ['缺 Windows 真实 GUI 报告', { windowsGuiPending: true }, /windowsX64|Windows/],
       ['缺兼容版本报告', { omitCompatReports: true }, /兼容/],
-      ['默认桌宠源素材被覆盖', { mutateSourcePetOutput: 'chatgpt-dragon-3d/package/pet.json' }, /pet-output\/chatgpt-dragon-3d\/package\/pet\.json.*哈希/],
-      ['ChatGPT 娘模型被覆盖', { mutateSourcePetOutput: 'chatgpt-dragon-3d/package/model.vrm' }, /pet-output\/chatgpt-dragon-3d\/package\/model\.vrm.*哈希/],
-      ['内置清单缺少 ChatGPT 娘', { omitBuiltinFromManifest: 'chatgpt-dragon-3d' }, /资源清单内置桌宠.*chatgpt-dragon-3d/],
-      ['圣诞尼禄模型被覆盖', { mutateSourcePetOutput: 'nero-padoru-3d/package/model.vrm' }, /pet-output\/nero-padoru-3d\/package\/model\.vrm.*哈希/],
-      ['内置清单缺少圣诞尼禄', { omitBuiltinFromManifest: 'nero-padoru-3d' }, /资源清单内置桌宠.*nero-padoru-3d/],
-      ['暗黑天使模型被覆盖', { mutateSourcePetOutput: 'dark-angel-3d/package/model.vrm' }, /pet-output\/dark-angel-3d\/package\/model\.vrm.*哈希/],
-      ['内置清单缺少暗黑天使', { omitBuiltinFromManifest: 'dark-angel-3d' }, /资源清单内置桌宠.*dark-angel-3d/],
-      ['deepseek 清单被覆盖并重算摘要', { mutateSourcePetOutput: 'deep-3d/package/pet.json', rehashMutatedSource: true }, /pet-output\/deep-3d\/package\/pet\.json.*哈希/],
-      ['deepseek 模型被覆盖并重算摘要', { mutateSourcePetOutput: 'deep-3d/package/model.vrm', rehashMutatedSource: true }, /pet-output\/deep-3d\/package\/model\.vrm.*哈希/],
-      ['deepseek 源清单缺失', { omitSourcePetOutput: 'deep-3d/package/pet.json' }, /pet-output 缺少 deep-3d\/package\/pet\.json/],
-      ['deepseek 源模型缺失', { omitSourcePetOutput: 'deep-3d/package/model.vrm' }, /pet-output 缺少 deep-3d\/package\/model\.vrm/],
-      ['内置清单缺少 deepseek', { omitBuiltinFromManifest: 'deep-3d' }, /资源清单内置桌宠.*deep-3d/],
-      ['Mio 清单被覆盖并重算摘要', { mutateSourcePetOutput: 'mio-3d/package/pet.json', rehashMutatedSource: true }, /pet-output\/mio-3d\/package\/pet\.json.*哈希/],
-      ['Mio 模型被覆盖并重算摘要', { mutateSourcePetOutput: 'mio-3d/package/model.vrm', rehashMutatedSource: true }, /pet-output\/mio-3d\/package\/model\.vrm.*哈希/],
-      ['Mio 源清单缺失', { omitSourcePetOutput: 'mio-3d/package/pet.json' }, /pet-output 缺少 mio-3d\/package\/pet\.json/],
-      ['Mio 源模型缺失', { omitSourcePetOutput: 'mio-3d/package/model.vrm' }, /pet-output 缺少 mio-3d\/package\/model\.vrm/],
+      [
+        '默认桌宠源素材被覆盖',
+        { mutateSourcePetOutput: 'chatgpt-dragon-3d/package/pet.json' },
+        /pet-output\/chatgpt-dragon-3d\/package\/pet\.json.*哈希/,
+      ],
+      [
+        'ChatGPT 娘模型被覆盖',
+        { mutateSourcePetOutput: 'chatgpt-dragon-3d/package/model.vrm' },
+        /pet-output\/chatgpt-dragon-3d\/package\/model\.vrm.*哈希/,
+      ],
+      [
+        '内置清单缺少 ChatGPT 娘',
+        { omitBuiltinFromManifest: 'chatgpt-dragon-3d' },
+        /资源清单内置桌宠.*chatgpt-dragon-3d/,
+      ],
+      [
+        '圣诞尼禄模型被覆盖',
+        { mutateSourcePetOutput: 'nero-padoru-3d/package/model.vrm' },
+        /pet-output\/nero-padoru-3d\/package\/model\.vrm.*哈希/,
+      ],
+      [
+        '内置清单缺少圣诞尼禄',
+        { omitBuiltinFromManifest: 'nero-padoru-3d' },
+        /资源清单内置桌宠.*nero-padoru-3d/,
+      ],
+      [
+        '暗黑天使模型被覆盖',
+        { mutateSourcePetOutput: 'dark-angel-3d/package/model.vrm' },
+        /pet-output\/dark-angel-3d\/package\/model\.vrm.*哈希/,
+      ],
+      [
+        '内置清单缺少暗黑天使',
+        { omitBuiltinFromManifest: 'dark-angel-3d' },
+        /资源清单内置桌宠.*dark-angel-3d/,
+      ],
+      [
+        'deepseek 清单被覆盖并重算摘要',
+        { mutateSourcePetOutput: 'deep-3d/package/pet.json', rehashMutatedSource: true },
+        /pet-output\/deep-3d\/package\/pet\.json.*哈希/,
+      ],
+      [
+        'deepseek 模型被覆盖并重算摘要',
+        { mutateSourcePetOutput: 'deep-3d/package/model.vrm', rehashMutatedSource: true },
+        /pet-output\/deep-3d\/package\/model\.vrm.*哈希/,
+      ],
+      [
+        'deepseek 源清单缺失',
+        { omitSourcePetOutput: 'deep-3d/package/pet.json' },
+        /pet-output 缺少 deep-3d\/package\/pet\.json/,
+      ],
+      [
+        'deepseek 源模型缺失',
+        { omitSourcePetOutput: 'deep-3d/package/model.vrm' },
+        /pet-output 缺少 deep-3d\/package\/model\.vrm/,
+      ],
+      [
+        '内置清单缺少 deepseek',
+        { omitBuiltinFromManifest: 'deep-3d' },
+        /资源清单内置桌宠.*deep-3d/,
+      ],
+      [
+        'Mio 清单被覆盖并重算摘要',
+        { mutateSourcePetOutput: 'mio-3d/package/pet.json', rehashMutatedSource: true },
+        /pet-output\/mio-3d\/package\/pet\.json.*哈希/,
+      ],
+      [
+        'Mio 模型被覆盖并重算摘要',
+        { mutateSourcePetOutput: 'mio-3d/package/model.vrm', rehashMutatedSource: true },
+        /pet-output\/mio-3d\/package\/model\.vrm.*哈希/,
+      ],
+      [
+        'Mio 源清单缺失',
+        { omitSourcePetOutput: 'mio-3d/package/pet.json' },
+        /pet-output 缺少 mio-3d\/package\/pet\.json/,
+      ],
+      [
+        'Mio 源模型缺失',
+        { omitSourcePetOutput: 'mio-3d/package/model.vrm' },
+        /pet-output 缺少 mio-3d\/package\/model\.vrm/,
+      ],
       ['内置清单缺少 Mio', { omitBuiltinFromManifest: 'mio-3d' }, /资源清单内置桌宠.*mio-3d/],
       ['源素材被转换为 CRLF', { crlfSourcePetJson: true }, /CRLF.*\.gitattributes/],
     ];
@@ -265,9 +351,12 @@ test('validate-release 检查转发器、兼容和 GUI 报告以及内置桌宠�
         process.execPath,
         [
           validateScript,
-          '--artifacts', fixture.artifacts,
-          '--reports', fixture.reports,
-          '--pet-output', fixture.petOutput,
+          '--artifacts',
+          fixture.artifacts,
+          '--reports',
+          fixture.reports,
+          '--pet-output',
+          fixture.petOutput,
         ],
         { encoding: 'utf8' },
       );
@@ -290,8 +379,14 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
     const fakeTemplate = join(base, 'template');
     await mkdir(join(fakeTemplate, 'dist'), { recursive: true });
     await writeFile(join(fakeTemplate, 'dist/index.js'), 'export default {};\n');
-    await writeFile(join(fakeTemplate, 'package.json'), '{"name":"@codex-pet/deepseek-integration","dsh":{"bundle":{"patch":"./cordis.patch.json"}}}\n');
-    await writeFile(join(fakeTemplate, 'cordis.patch.json'), '[{"insert":[{"id":"desktop-pet-notify","name":"@codex-pet/deepseek-integration","config":{"installationId":"00000000-0000-4000-8000-000000000000","bridgePath":"/tmp/pet-bridge"}}]}]\n');
+    await writeFile(
+      join(fakeTemplate, 'package.json'),
+      '{"name":"@codex-pet/deepseek-integration","dsh":{"bundle":{"patch":"./cordis.patch.json"}}}\n',
+    );
+    await writeFile(
+      join(fakeTemplate, 'cordis.patch.json'),
+      '[{"insert":[{"id":"desktop-pet-notify","name":"@codex-pet/deepseek-integration","config":{"installationId":"00000000-0000-4000-8000-000000000000","bridgePath":"/tmp/pet-bridge"}}]}]\n',
+    );
     await writeFile(join(fakeTemplate, 'README.md'), '# template\n');
     await writeFile(join(fakeTemplate, 'compatibility.json'), '{"manifestVersion":1}\n');
 
@@ -301,20 +396,29 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
       process.execPath,
       [
         prepareScript,
-        '--target', 'aarch64-apple-darwin',
-        '--bridge', fakeBridge,
-        '--harness-template', fakeTemplate,
-        '--output', outDir,
+        '--target',
+        'aarch64-apple-darwin',
+        '--bridge',
+        fakeBridge,
+        '--harness-template',
+        fakeTemplate,
+        '--output',
+        outDir,
       ],
       { encoding: 'utf8' },
     );
 
     assert.deepEqual(await sourcePetChecksums(sourcePetOutput), sourceBefore);
 
-    const manifest = JSON.parse(await readFile(join(outDir, 'resources/resource-manifest.json'), 'utf8'));
+    const manifest = JSON.parse(
+      await readFile(join(outDir, 'resources/resource-manifest.json'), 'utf8'),
+    );
     assert.equal(manifest.target, 'aarch64-apple-darwin');
     assert.equal(manifest.defaultPet.id, 'chatgpt-dragon-3d');
-    assert.equal(manifest.defaultPet.files['model.vrm'], sourceBefore['chatgpt-dragon-3d/package/model.vrm']);
+    assert.equal(
+      manifest.defaultPet.files['model.vrm'],
+      sourceBefore['chatgpt-dragon-3d/package/model.vrm'],
+    );
     assert.deepEqual(manifest.builtinPets, builtinPetIds);
     assert.deepEqual(manifest.sourcePetOutputChecksums, sourceBefore);
     assert.equal(manifest.bridge.fileName, 'pet-bridge');
@@ -326,10 +430,14 @@ test('prepare-resources 只复制发行所需素材到构建目录，校验转�
       process.execPath,
       [
         prepareScript,
-        '--target', 'aarch64-apple-darwin',
-        '--bridge', wrongBridge,
-        '--harness-template', fakeTemplate,
-        '--output', join(base, 'stage-bad'),
+        '--target',
+        'aarch64-apple-darwin',
+        '--bridge',
+        wrongBridge,
+        '--harness-template',
+        fakeTemplate,
+        '--output',
+        join(base, 'stage-bad'),
       ],
       { encoding: 'utf8' },
     );

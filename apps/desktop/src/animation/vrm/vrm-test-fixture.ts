@@ -43,7 +43,9 @@ export function mockVrmAssetFetch(baseline?: string): void {
   vi.stubGlobal('fetch', async (url: string) => {
     let bytes: Buffer;
     if (url.startsWith('model:')) {
-      bytes = withoutTextures(await readFile(new URL(`${url.slice(6)}/package/model.vrm`, modelPackages)));
+      bytes = withoutTextures(
+        await readFile(new URL(`${url.slice(6)}/package/model.vrm`, modelPackages)),
+      );
     } else if (baseline && url.startsWith('baseline:')) {
       bytes = await readFile(join(baseline, `${url.slice(9)}.vrma`));
     } else if (propUrls.has(url)) {

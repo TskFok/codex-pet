@@ -23,7 +23,11 @@ import { createBubbleStack, type BubbleActionPayload } from './bubble-stack';
 import { createEdgeDragController } from './edge-drag';
 import { IdleMurmurController } from './idle-murmurs';
 import { keyId } from './notifications';
-import { notifySubagentsEnabled, type PetBindingContext, type PetHandle } from './pet-binding-context';
+import {
+  notifySubagentsEnabled,
+  type PetBindingContext,
+  type PetHandle,
+} from './pet-binding-context';
 import { PetInteractionController, type PetClickEvent } from './pet-interactions';
 import { isSubagentSession } from './reminder';
 
@@ -108,7 +112,7 @@ export function bindReminder(
     ctx.selectedPet = petId;
     const token = ++change;
     try {
-      const asset = builtinPets.get(petId) ?? await api.asset(petId);
+      const asset = builtinPets.get(petId) ?? (await api.asset(petId));
       if (token !== change || ctx.stopped) return;
       await pet.renderer.mount(
         canvas,
@@ -159,10 +163,10 @@ export function bindReminder(
           notificationSoundPriority(b) - notificationSoundPriority(a) ||
           b.occurredAtMs - a.occurredAtMs,
       );
-      const chosen = freshList[0];
-      void Promise.resolve(
-        api.playAlert(chosen.key.source, alertCueForNotification(chosen)),
-      ).catch(console.error);
+      const chosen = freshList[0]!;
+      void Promise.resolve(api.playAlert(chosen.key.source, alertCueForNotification(chosen))).catch(
+        console.error,
+      );
     }
   }
 
@@ -198,17 +202,31 @@ export function bindReminder(
   );
   subscribe(listen<PetClickEvent>('pet:click', (event) => handlePetClick(event.payload)));
   if (!validationState) {
-    subscribe(listen<PetPointerEvent>('pet:pointer', (event) => activity.handlePointer(event.payload)));
-    subscribe(listen<PetDragMoveEvent>('pet:drag-move', (event) => edge.handleDragMove(event.payload)));
-    subscribe(listen<EdgePeekState>('pet:edge-state', (event) => edge.receive(event.payload)).then((stop) => {
-      edge.restore();
-      return stop;
-    }));
+    subscribe(
+      listen<PetPointerEvent>('pet:pointer', (event) => activity.handlePointer(event.payload)),
+    );
+    subscribe(
+      listen<PetDragMoveEvent>('pet:drag-move', (event) => edge.handleDragMove(event.payload)),
+    );
+    subscribe(
+      listen<EdgePeekState>('pet:edge-state', (event) => edge.receive(event.payload)).then(
+        (stop) => {
+          edge.restore();
+          return stop;
+        },
+      ),
+    );
   }
   subscribe(listen<PetDragEndEvent>('pet:drag-end', (event) => edge.handleDragEnd(event.payload)));
-  subscribe(listen<PetActivityEvent>('pet:activity', (event) => activity.handleActivityEvent(event.payload)));
   subscribe(
-    listen<BubbleActionPayload>('pet:bubble-action', (event) => bubbles.handleNativeAction(event.payload)),
+    listen<PetActivityEvent>('pet:activity', (event) =>
+      activity.handleActivityEvent(event.payload),
+    ),
+  );
+  subscribe(
+    listen<BubbleActionPayload>('pet:bubble-action', (event) =>
+      bubbles.handleNativeAction(event.payload),
+    ),
   );
 
   return {

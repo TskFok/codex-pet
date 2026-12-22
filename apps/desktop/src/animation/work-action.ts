@@ -60,13 +60,34 @@ const TYPING_LOOK_SEQUENCE: readonly WorkLookTarget[] = ['screen', 'screen', 'ke
 
 // 语义化 3D 发射锚点 + 贴近 3D 下半舞台的兜底坐标
 const PULSES: readonly WorkPulse[] = [
-  { at: 820, effect: { anchor: 'keyboard', kind: 'sparkle', x: 0.52, y: 0.81, count: 1, bounce: 0 } },
-  { at: SPRINT_AT + 380, effect: { anchor: 'screen', kind: 'code', x: 0.27, y: 0.69, count: 2, bounce: 0 } },
-  { at: SPRINT_AT + 960, effect: { anchor: 'head', kind: 'sweat', x: 0.69, y: 0.66, count: 1, bounce: 0 } },
-  { at: THINKING_AT + 480, effect: { anchor: 'thought', kind: 'bubble', x: 0.29, y: 0.61, count: 1, bounce: 0 } },
-  { at: THINKING_AT + 1940, effect: { anchor: 'thought', kind: 'sparkle', x: 0.30, y: 0.61, count: 1, bounce: 0 } },
-  { at: CONFIRM_AT + 160, effect: { anchor: 'keyboard', kind: 'sparkle', x: 0.52, y: 0.80, count: 2, bounce: 0 } },
-  { at: CONFIRM_AT + 320, effect: { anchor: 'screen', kind: 'code', x: 0.27, y: 0.69, count: 1, bounce: 0 } },
+  {
+    at: 820,
+    effect: { anchor: 'keyboard', kind: 'sparkle', x: 0.52, y: 0.81, count: 1, bounce: 0 },
+  },
+  {
+    at: SPRINT_AT + 380,
+    effect: { anchor: 'screen', kind: 'code', x: 0.27, y: 0.69, count: 2, bounce: 0 },
+  },
+  {
+    at: SPRINT_AT + 960,
+    effect: { anchor: 'head', kind: 'sweat', x: 0.69, y: 0.66, count: 1, bounce: 0 },
+  },
+  {
+    at: THINKING_AT + 480,
+    effect: { anchor: 'thought', kind: 'bubble', x: 0.29, y: 0.61, count: 1, bounce: 0 },
+  },
+  {
+    at: THINKING_AT + 1940,
+    effect: { anchor: 'thought', kind: 'sparkle', x: 0.3, y: 0.61, count: 1, bounce: 0 },
+  },
+  {
+    at: CONFIRM_AT + 160,
+    effect: { anchor: 'keyboard', kind: 'sparkle', x: 0.52, y: 0.8, count: 2, bounce: 0 },
+  },
+  {
+    at: CONFIRM_AT + 320,
+    effect: { anchor: 'screen', kind: 'code', x: 0.27, y: 0.69, count: 1, bounce: 0 },
+  },
 ];
 
 const NO_EFFECTS: readonly WorkEffect[] = [];
@@ -147,9 +168,14 @@ export class WorkChoreographer {
     }
     const progress = smoothstep(phaseMs / WORK_EXIT_MS);
     const entrance = this.exitFromEntrance * (1 - progress);
-    const expression = this.exitState === 'failed' ? 'sad'
-      : this.exitState === 'interrupted' ? 'surprised'
-        : this.exitState === 'waiting' || this.exitState === 'review' ? 'confused' : 'happy';
+    const expression =
+      this.exitState === 'failed'
+        ? 'sad'
+        : this.exitState === 'interrupted'
+          ? 'surprised'
+          : this.exitState === 'waiting' || this.exitState === 'review'
+            ? 'confused'
+            : 'happy';
     this.lastEntrance = entrance;
     return {
       phase: 'exit',
@@ -176,7 +202,9 @@ export class WorkChoreographer {
     this.startedAt ??= nowMs;
     const elapsedMs = Math.max(this.lastElapsed, nowMs - this.startedAt, 0);
     const transform = { ...IDENTITY_TRANSFORM };
-    const spriteState = ['idle', 'waiting', 'review', 'running'].find((state) => options.availableStates.has(state));
+    const spriteState = ['idle', 'waiting', 'review', 'running'].find((state) =>
+      options.availableStates.has(state),
+    );
 
     // 阶段 1：work-enter（0 ~ 450ms），轻跃落座并展开全息屏与悬浮键带
     if (elapsedMs < WORK_ENTER_MS) {
@@ -234,12 +262,12 @@ export class WorkChoreographer {
       Math.min(time, WORK_TYPING_MS) * 0.009 +
       Math.min(WORK_SPRINT_MS, Math.max(0, time - SPRINT_AT)) * 0.025;
 
-    let spriteMs = phaseMs;
+    const spriteMs = phaseMs;
     let keyIndex = -1;
     let keyGlow = 0;
     let completion = 0;
     let lookDirectionIndex: number | undefined;
-    let lookTarget: WorkLookTarget = 'screen';
+    let lookTarget: WorkLookTarget;
     let expression: PetExpressionId | undefined;
     let expressionWeight: number | undefined;
     let resolvedSpriteState = spriteState;
@@ -271,10 +299,11 @@ export class WorkChoreographer {
           expressionWeight = 0.45;
         }
       } else {
-        lookTarget = TYPING_LOOK_SEQUENCE[Math.floor(phaseMs / 650) % TYPING_LOOK_SEQUENCE.length];
+        lookTarget = TYPING_LOOK_SEQUENCE[Math.floor(phaseMs / 650) % TYPING_LOOK_SEQUENCE.length]!;
       }
       if (options.hasLookDirections) {
-        lookDirectionIndex = SCREEN_GLANCES[Math.floor(phaseMs / (sprint ? 300 : 440)) % SCREEN_GLANCES.length];
+        lookDirectionIndex =
+          SCREEN_GLANCES[Math.floor(phaseMs / (sprint ? 300 : 440)) % SCREEN_GLANCES.length];
       }
     } else if (phase === 'thinking') {
       const strength = smoothstep(phaseMs / 250) * smoothstep((WORK_THINKING_MS - phaseMs) / 220);

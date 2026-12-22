@@ -9,6 +9,10 @@
   "scripts": {
     "test": "pnpm --filter @codex-pet/desktop --filter @codex-pet/deepseek-integration --fail-if-no-match -r test && node --test scripts/desktop-pet/release-scripts.test.mjs scripts/release.node-test.mjs scripts/clean.node-test.mjs",
     "test:release": "node --test scripts/release.node-test.mjs",
+    "lint": "eslint . --max-warnings 0",
+    "lint:fix": "eslint . --max-warnings 0 --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "typecheck": "pnpm --filter @codex-pet/desktop --filter @codex-pet/deepseek-integration --fail-if-no-match -r typecheck",
     "build": "pnpm --filter @codex-pet/desktop --filter @codex-pet/deepseek-integration --fail-if-no-match -r build",
     "clean": "node scripts/clean.mjs",
@@ -16,5 +20,14 @@
     "tauri": "pnpm --filter @codex-pet/desktop tauri",
     "prepare:resources": "node scripts/desktop-pet/prepare-resources.mjs",
     "validate:release": "node scripts/desktop-pet/validate-release.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "globals": "17.15.1",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0"
   }
 }

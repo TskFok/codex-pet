@@ -26,14 +26,28 @@ it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名�
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
   vi.stubGlobal('window', { devicePixelRatio: 1 });
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   const prefs: Settings = {
-    revision: 1, fps: 30, sound: false, autostart: false, mutedSources: [], petId: 'custom-vrm',
+    revision: 1,
+    fps: 30,
+    sound: false,
+    autostart: false,
+    mutedSources: [],
+    petId: 'custom-vrm',
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   let receive!: (value: Settings) => void;
   vi.spyOn(api, 'settings').mockResolvedValue(prefs);
-  vi.spyOn(api, 'settingsEvents').mockImplementation(async (update) => { receive = update; return () => {}; });
+  vi.spyOn(api, 'settingsEvents').mockImplementation(async (update) => {
+    receive = update;
+    return () => {};
+  });
   vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
   vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
   const asset = vi.spyOn(api, 'asset').mockResolvedValue({
@@ -41,7 +55,14 @@ it('在自定义和内置 VRM 桌宠间切换时加载对应资源并更新名�
       version: 2,
       id: 'custom-vrm',
       name: '自定义3D宠',
-      model: { path: 'model.vrm', scale: 1, yOffset: 0, cameraFov: 26, cameraDistance: 2.45, cameraTargetY: 0.52 },
+      model: {
+        path: 'model.vrm',
+        scale: 1,
+        yOffset: 0,
+        cameraFov: 26,
+        cameraDistance: 2.45,
+        cameraTargetY: 0.52,
+      },
     },
     modelUrl: 'pet-asset://localhost/custom-vrm/model.vrm',
   });
@@ -211,7 +232,7 @@ it('设置读取失败或晚到时，连续快照也不泄露已静音的项目�
     return () => {};
   });
   const snapshot = structuredClone(fixture.expected) as PetSnapshot;
-  snapshot.sessions[0].project = { name: '私有项目' };
+  snapshot.sessions[0]!.project = { name: '私有项目' };
   vi.spyOn(api, 'snapshot').mockResolvedValue(snapshot);
   const renderer = { setState: vi.fn(), setFps: vi.fn() };
   const handle = bindReminder(
@@ -231,7 +252,9 @@ it('设置读取失败或晚到时，连续快照也不泄露已静音的项目�
     placement: { x: 0, y: 0, scale: 1, monitorId: null },
   };
   try {
-    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('review', expect.any(Number)));
+    await vi.waitFor(() =>
+      expect(renderer.setState).toHaveBeenCalledWith('review', expect.any(Number)),
+    );
     expect(stack.hidden).toBe(true);
     expect(stack.textContent).toBe('');
     fail(new Error('读取失败'));
@@ -258,7 +281,13 @@ it('设置读取失败或晚到时，连续快照也不泄露已静音的项目�
 it('任务完成动作播完后自动切回待机或运行中，无关刷新不重播，新完成或失败再触发一次', async () => {
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   let update!: (value: PetSnapshot) => void;
   const keyA = { source: 'codex' as const, installationId: 'i1', sessionId: 'a' };
   const keyB = { source: 'codex' as const, installationId: 'i1', sessionId: 'b' };
@@ -295,7 +324,10 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
   });
   vi.spyOn(api, 'snapshot').mockResolvedValue(initial);
   const renderer = {
-    setState: vi.fn(), setFps: vi.fn(), setEdgePeekUrgent: vi.fn(), setMouseReactionEnabled: vi.fn(),
+    setState: vi.fn(),
+    setFps: vi.fn(),
+    setEdgePeekUrgent: vi.fn(),
+    setMouseReactionEnabled: vi.fn(),
   };
   const handle = bindReminder(
     document.querySelector('canvas')!,
@@ -304,7 +336,9 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
     vi.fn(),
   );
   try {
-    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('waving', expect.any(Number)));
+    await vi.waitFor(() =>
+      expect(renderer.setState).toHaveBeenCalledWith('waving', expect.any(Number)),
+    );
 
     // 单次 waving 播完后回到 idle
     handle.animationEnded('waving', 700);
@@ -320,7 +354,14 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
       revision: 3,
       sessions: [
         ...initial.sessions,
-        { key: keyB, turnId: 't2', status: 'running', pending: [], unread: false, lastEventAtMs: 200 },
+        {
+          key: keyB,
+          turnId: 't2',
+          status: 'running',
+          pending: [],
+          unread: false,
+          lastEventAtMs: 200,
+        },
       ],
     };
     update(runningB);
@@ -330,7 +371,7 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
     const endedB: PetSnapshot = {
       revision: 4,
       sessions: [
-        initial.sessions[0],
+        initial.sessions[0]!,
         { key: keyB, turnId: 't2', status: 'ended', pending: [], unread: true, lastEventAtMs: 300 },
       ],
       notifications: [
@@ -354,7 +395,14 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
     const failedB: PetSnapshot = {
       revision: 5,
       sessions: [
-        { key: keyB, turnId: 't3', status: 'failed', pending: [], unread: true, lastEventAtMs: 400 },
+        {
+          key: keyB,
+          turnId: 't3',
+          status: 'failed',
+          pending: [],
+          unread: true,
+          lastEventAtMs: 400,
+        },
       ],
       notifications: [
         {
@@ -377,13 +425,16 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
     update({
       ...failedB,
       revision: 6,
-      sessions: [{ ...failedB.sessions[0], unread: false }],
-      notifications: [{ ...failedB.notifications[0], read: true }],
+      sessions: [{ ...failedB.sessions[0]!, unread: false }],
+      notifications: [{ ...failedB.notifications[0]!, read: true }],
     });
     expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
 
     const stopped = {
-      ...failedB.sessions[0], status: 'interrupted' as const, turnId: 't4', lastEventAtMs: 500,
+      ...failedB.sessions[0]!,
+      status: 'interrupted' as const,
+      turnId: 't4',
+      lastEventAtMs: 500,
     };
     update({ revision: 7, sessions: [stopped], notifications: [] });
     expect(renderer.setState).toHaveBeenLastCalledWith('interrupted', expect.any(Number));
@@ -397,13 +448,19 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
     expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
 
     const question = {
-      ...stopped, status: 'needs_attention' as const, pending: [{ id: 'q1', reason: 'answer' as const }],
+      ...stopped,
+      status: 'needs_attention' as const,
+      pending: [{ id: 'q1', reason: 'answer' as const }],
     };
     update({ revision: 9, sessions: [question], notifications: [] });
     expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number));
     update({ revision: 10, sessions: [question], notifications: [] });
     expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number));
-    update({ revision: 11, sessions: [{ ...question, pending: [{ ...question.pending[0], id: 'q2' }] }], notifications: [] });
+    update({
+      revision: 11,
+      sessions: [{ ...question, pending: [{ ...question.pending[0]!, id: 'q2' }] }],
+      notifications: [],
+    });
     expect(renderer.setState).toHaveBeenLastCalledWith('waiting', expect.any(Number), true);
     update({ revision: 12, sessions: [{ ...question, turnId: 't5' }], notifications: [] });
     update({ revision: 13, sessions: [{ ...question, turnId: 't6' }], notifications: [] });
@@ -418,9 +475,18 @@ it('任务完成动作播完后自动切回待机或运行中，无关刷新不�
 it('按独立音效开关触发桌面互动、同一自由活动去重轻音效与分级任务提醒音', async () => {
   const { document, window } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height } as DOMRect);
-  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height }) as DOMRect;
+  vi.spyOn(window.HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
     if (this.localName === 'canvas') return rect(0, 0, 240, 440);
     return rect(8, 120, 224, 68);
   });
@@ -459,15 +525,24 @@ it('按独立音效开关触发桌面互动、同一自由活动去重轻音效�
   canvas.width = 240;
   canvas.height = 440;
   const renderer = { setState: vi.fn(), setFps: vi.fn(), triggerInteractionEffect: vi.fn() };
-  const handle = bindReminder(canvas, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const handle = bindReminder(
+    canvas,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
   const deliverEvent = (name: string, payload: unknown) => {
-    const call = [...vi.mocked(listen).mock.calls].reverse().find(([eventName]) => eventName === name);
+    const call = [...vi.mocked(listen).mock.calls]
+      .reverse()
+      .find(([eventName]) => eventName === name);
     if (!call) throw new Error(`缺少 ${name} 事件监听`);
     call[1]({ event: name, id: 1, payload });
   };
 
   try {
-    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)));
+    await vi.waitFor(() =>
+      expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)),
+    );
 
     // 1. 桌面互动音效：摸头与拖拽落地触发对应 cue，关闭 interactionSound 后静音
     handle.click({ x: 0.5, y: 0.68, clickCount: 1 });
@@ -593,7 +668,14 @@ it('关闭提示 Subagent 信息开关后，子代理完成与待处理不弹气
   const initialSnap: PetSnapshot = {
     revision: 1,
     sessions: [
-      { key: mainKey, turnId: 't1', status: 'running', pending: [], unread: false, lastEventAtMs: 100 },
+      {
+        key: mainKey,
+        turnId: 't1',
+        status: 'running',
+        pending: [],
+        unread: false,
+        lastEventAtMs: 100,
+      },
     ],
     notifications: [],
   };
@@ -617,7 +699,9 @@ it('关闭提示 Subagent 信息开关后，子代理完成与待处理不弹气
   );
   const stack = document.querySelector<HTMLElement>('.bubble-stack')!;
   try {
-    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('running', expect.any(Number)));
+    await vi.waitFor(() =>
+      expect(renderer.setState).toHaveBeenCalledWith('running', expect.any(Number)),
+    );
     expect(stack.hidden).toBe(true);
 
     // 子代理完成任务：关闭开关时不弹气泡、不切 waving、不播放提醒音
@@ -655,8 +739,15 @@ it('关闭提示 Subagent 信息开关后，子代理完成与待处理不弹气
     const withMainDone: PetSnapshot = {
       revision: 3,
       sessions: [
-        { key: mainKey, turnId: 't1', status: 'ended', pending: [], unread: true, lastEventAtMs: 300 },
-        withSubagentDone.sessions[1],
+        {
+          key: mainKey,
+          turnId: 't1',
+          status: 'ended',
+          pending: [],
+          unread: true,
+          lastEventAtMs: 300,
+        },
+        withSubagentDone.sessions[1]!,
       ],
       notifications: [
         ...withSubagentDone.notifications,

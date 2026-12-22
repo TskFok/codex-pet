@@ -21,7 +21,14 @@ let stopped = false;
 
 function report(): void {
   const boundary = performance.now() - startedAt;
-  void recordReport(meter, startedAt, drawCount, animation, segmentStartedElapsedMs, boundary).catch(console.error);
+  void recordReport(
+    meter,
+    startedAt,
+    drawCount,
+    animation,
+    segmentStartedElapsedMs,
+    boundary,
+  ).catch(console.error);
   segmentStartedElapsedMs = boundary;
 }
 
@@ -45,8 +52,11 @@ async function start(): Promise<void> {
   }
   unlisten = listener;
   const runtime = await runtimeInfo().catch(async () => ({
-    os: /windows/i.test(navigator.userAgent) ? 'windows' : 'macos', phase: 'animation',
-    playback: await invoke<PlaybackSignal>('get_playback'), validationState: undefined, validationFps: undefined,
+    os: /windows/i.test(navigator.userAgent) ? 'windows' : 'macos',
+    phase: 'animation',
+    playback: await invoke<PlaybackSignal>('get_playback'),
+    validationState: undefined,
+    validationFps: undefined,
   }));
   if (stopped) return;
   document.body.classList.toggle('native-blur', runtime.os === 'macos');
@@ -67,7 +77,10 @@ async function start(): Promise<void> {
       } catch (error) {
         console.error(error);
         pendingMask ??= mask;
-        retry = window.setTimeout(() => { retry = undefined; void updateRegion(); }, 250);
+        retry = window.setTimeout(() => {
+          retry = undefined;
+          void updateRegion();
+        }, 250);
         break;
       }
     }
@@ -103,14 +116,26 @@ async function start(): Promise<void> {
       }
     },
   });
-  reminder = bindReminder(canvas,pet,pose => {pendingMask=pose; if (retry===undefined) void updateRegion();},
-    value => {fps=value;},runtime.validationState,runtime.validationFps);
+  reminder = bindReminder(
+    canvas,
+    pet,
+    (pose) => {
+      pendingMask = pose;
+      if (retry === undefined) void updateRegion();
+    },
+    (value) => {
+      fps = value;
+    },
+    runtime.validationState,
+    runtime.validationFps,
+  );
   visibility = new PetVisibility(
     (visible, now) => pet.renderer.setVisible(visible, now),
     () => meter.breakContinuity(),
   );
 
-  const documentVisibility = () => visibility?.setDocumentVisible(!document.hidden, performance.now());
+  const documentVisibility = () =>
+    visibility?.setDocumentVisible(!document.hidden, performance.now());
   const unbindInput = bindPetInput(
     window,
     canvas,
@@ -118,8 +143,11 @@ async function start(): Promise<void> {
     (command) => invoke(command),
     (event) => reminder?.click(event),
   );
-  const resize = () => pet.renderer.resize(Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio)),
-    Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio)));
+  const resize = () =>
+    pet.renderer.resize(
+      Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio)),
+      Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio)),
+    );
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   let density = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
@@ -141,28 +169,43 @@ async function start(): Promise<void> {
   };
 
   documentVisibility();
-  visibility.update(pending && pending.revision > runtime.playback.revision ? pending : runtime.playback, performance.now());
+  visibility.update(
+    pending && pending.revision > runtime.playback.revision ? pending : runtime.playback,
+    performance.now(),
+  );
   await pet.ready;
   if (stopped) return;
   report();
   if (diagnosticTimer === undefined) scheduleReports();
 }
 
-window.addEventListener('pagehide', () => {
-  stopped = true;
-  if (diagnosticTimer !== undefined) window.clearInterval(diagnosticTimer);
-  unlisten?.();
-  dispose?.();
-}, { once: true });
+window.addEventListener(
+  'pagehide',
+  () => {
+    stopped = true;
+    if (diagnosticTimer !== undefined) window.clearInterval(diagnosticTimer);
+    unlisten?.();
+    dispose?.();
+  },
+  { once: true },
+);
 
 const panelTitle = { '#notifications': '通知', '#settings': '设置' }[window.location.hash];
 if (panelTitle) {
   document.title = panelTitle;
   const isNotifications = window.location.hash === '#notifications';
   document.body.className = isNotifications ? 'panel panel-notifications' : 'panel panel-settings';
-  const root = document.createElement('main'); canvas.replaceWith(root);
+  const root = document.createElement('main');
+  canvas.replaceWith(root);
   const mount = isNotifications ? mountNotifications : mountSettings;
-  void mount(root).then(stop => { if (stopped) stop(); else dispose = stop; }).catch(e => { root.textContent = String(e); });
+  void mount(root)
+    .then((stop) => {
+      if (stopped) stop();
+      else dispose = stop;
+    })
+    .catch((e) => {
+      root.textContent = String(e);
+    });
 } else {
   void start().catch(console.error);
 }

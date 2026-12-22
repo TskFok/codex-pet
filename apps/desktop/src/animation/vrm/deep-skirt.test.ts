@@ -40,12 +40,22 @@ it('真实 deepseek 裙摆在静止时不偏折，切换动作时不突然甩动
 
     const deepActions = petExclusiveIdleActions(manifest.id);
     const choreography = new IdleChoreographer(() => 0);
-    const options = { enabled: true, hasLookDirections: true, availableStates: new Set(asset.clips.keys()), petId: manifest.id };
+    const options = {
+      enabled: true,
+      hasLookDirections: true,
+      availableStates: new Set(asset.clips.keys()),
+      petId: manifest.id,
+    };
     const phases: { clipId: VrmClipId; frames: number; action?: IdleActionId }[] = [
-      ...(['idle', 'running', 'sit-enter', 'sit-idle', 'work-typing', 'work-exit', 'idle'] as const)
-        .map((clipId) => ({ clipId, frames: 90 })),
+      ...(
+        ['idle', 'running', 'sit-enter', 'sit-idle', 'work-typing', 'work-exit', 'idle'] as const
+      ).map((clipId) => ({ clipId, frames: 90 })),
       ...deepActions.flatMap((action) => [
-        { clipId: 'idle' as const, action, frames: Math.ceil(IDLE_ACTIONS[action].durationMs / 1000 / dt) },
+        {
+          clipId: 'idle' as const,
+          action,
+          frames: Math.ceil(IDLE_ACTIONS[action].durationMs / 1000 / dt),
+        },
         { clipId: 'idle' as const, frames: 36 },
       ]),
     ];
@@ -81,14 +91,22 @@ it('真实 deepseek 裙摆在静止时不偏折，切换动作时不突然甩动
       animator.update(dt, { clipId: 'deep-tail-boogie', clipProgress: 0.5, inertiaX: -0.7 });
     }
     for (const [index, group] of springGroups.entries()) {
-      const angles = group.map((bone, i) => THREE.MathUtils.radToDeg(poses[index][i].angleTo(bone.quaternion)));
+      const angles = group.map((bone, i) =>
+        THREE.MathUtils.radToDeg(poses[index]![i]!.angleTo(bone.quaternion)),
+      );
       expect(Math.max(...angles), group[0]?.name).toBeGreaterThan(0.5);
     }
     // 拖拽方向反转时裙摆仍会响应惯性。
-    for (let frame = 0; frame < 60; frame++) animator.update(dt, { clipId: 'drag-dangle', inertiaX: 1 });
+    for (let frame = 0; frame < 60; frame++)
+      animator.update(dt, { clipId: 'drag-dangle', inertiaX: 1 });
     const dragPose = skirt.map(({ bone }) => bone.quaternion.clone());
-    for (let frame = 0; frame < 60; frame++) animator.update(dt, { clipId: 'drag-dangle', inertiaX: -1 });
-    const swing = Math.max(...skirt.map(({ bone }, i) => THREE.MathUtils.radToDeg(dragPose[i].angleTo(bone.quaternion))));
+    for (let frame = 0; frame < 60; frame++)
+      animator.update(dt, { clipId: 'drag-dangle', inertiaX: -1 });
+    const swing = Math.max(
+      ...skirt.map(({ bone }, i) =>
+        THREE.MathUtils.radToDeg(dragPose[i]!.angleTo(bone.quaternion)),
+      ),
+    );
     expect(swing).toBeGreaterThan(0.1);
     expect(swing).toBeLessThan(15);
   } finally {

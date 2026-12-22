@@ -1,9 +1,9 @@
-import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { describe, it } from "node:test";
-import { CLEAN_TARGETS, cleanWorkspace } from "./clean.mjs";
+import assert from 'node:assert/strict';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { CLEAN_TARGETS, cleanWorkspace } from './clean.mjs';
 
 async function exists(targetPath) {
   try {
@@ -14,27 +14,27 @@ async function exists(targetPath) {
   }
 }
 
-describe("cleanWorkspace", () => {
-  it("清理构建产物与 Vite 缓存，同时保留依赖与源码文件", async () => {
-    const tempRoot = await mkdtemp(path.join(os.tmpdir(), "codex-pet-clean-"));
+describe('cleanWorkspace', () => {
+  it('清理构建产物与 Vite 缓存，同时保留依赖与源码文件', async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-pet-clean-'));
     try {
       for (const relativePath of CLEAN_TARGETS) {
         const dirPath = path.join(tempRoot, relativePath);
         await mkdir(dirPath, { recursive: true });
-        await writeFile(path.join(dirPath, "artifact.tmp"), "generated", "utf8");
+        await writeFile(path.join(dirPath, 'artifact.tmp'), 'generated', 'utf8');
       }
 
       const preservedFiles = [
-        "node_modules/.modules.yaml",
-        "apps/desktop/node_modules/vite/package.json",
-        "apps/desktop/src-tauri/permissions/custom.toml",
-        "pet-output/default/package/model.vrm",
-        "diagnostics/session.log",
+        'node_modules/.modules.yaml',
+        'apps/desktop/node_modules/vite/package.json',
+        'apps/desktop/src-tauri/permissions/custom.toml',
+        'pet-output/default/package/model.vrm',
+        'diagnostics/session.log',
       ];
       for (const relativePath of preservedFiles) {
         const filePath = path.join(tempRoot, relativePath);
         await mkdir(path.dirname(filePath), { recursive: true });
-        await writeFile(filePath, "keep", "utf8");
+        await writeFile(filePath, 'keep', 'utf8');
       }
 
       await cleanWorkspace({ repoRoot: tempRoot });

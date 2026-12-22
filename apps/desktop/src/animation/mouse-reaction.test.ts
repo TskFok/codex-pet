@@ -4,14 +4,23 @@ import { IDENTITY_TRANSFORM } from './idle-actions';
 import { lookDirection, MouseReaction } from './mouse-reaction';
 
 function pointer(overrides: Partial<PetPointerEvent> = {}): PetPointerEvent {
-  return { x: 0.8, y: 0.72, dx: 72, dy: 0, hoveringPet: false, hoveringBubble: false, pressed: false, ...overrides };
+  return {
+    x: 0.8,
+    y: 0.72,
+    dx: 72,
+    dy: 0,
+    hoveringPet: false,
+    hoveringBubble: false,
+    pressed: false,
+    ...overrides,
+  };
 }
 
 const head = (dx: number) => pointer({ x: 0.5 + dx / 240, y: 0.7, dx, hoveringPet: true });
 
 it('从正北顺时针映射全部 16 个扇区，并在两侧的边界和 0° 接缝保持迟滞', () => {
   const at = (degrees: number, previous?: number) => {
-    const a = degrees * Math.PI / 180;
+    const a = (degrees * Math.PI) / 180;
     return lookDirection(Math.sin(a), -Math.cos(a), previous);
   };
   for (let i = 0; i < 16; i++) expect(at(i * 22.5)).toBe(i);
@@ -58,12 +67,15 @@ it('头部要有来回行程才会出现爱心，音效使用更长的冷却', (
   expect(controller.handlePointer(head(12), 'head', 140)).toBeUndefined();
   expect(controller.handlePointer(head(-10), 'head', 210)).toBeUndefined();
   expect(controller.handlePointer(head(9), 'head', 280)).toMatchObject({
-    effect: { kind: 'heart' }, sound: 'pet_head',
+    effect: { kind: 'heart' },
+    sound: 'pet_head',
   });
   expect(controller.sample(390, false).transform.offsetY).toBeLessThan(-0.01);
   const rubAgain = (start: number) => {
     controller.handlePointer(pointer({ hoveringBubble: true }), undefined, start - 10);
-    const results = [-14, 8, -12, 9].map((dx, i) => controller.handlePointer(head(dx), 'head', start + 70 * i));
+    const results = [-14, 8, -12, 9].map((dx, i) =>
+      controller.handlePointer(head(dx), 'head', start + 70 * i),
+    );
     return results[results.length - 1];
   };
   expect(rubAgain(480)).toBeUndefined();
@@ -75,9 +87,13 @@ it('快速划过沿运动方向倾身，离开宠物也能识别，且粒子有�
   for (const side of [-1, 1]) {
     const controller = new MouseReaction();
     controller.handlePointer(pointer({ dx: -side * 45, hoveringPet: true }), 'body-center', 0);
-    expect(controller.handlePointer(pointer({ dx: side * 55 }), undefined, 50)?.effect?.kind).toBe('note');
+    expect(controller.handlePointer(pointer({ dx: side * 55 }), undefined, 50)?.effect?.kind).toBe(
+      'note',
+    );
     expect(side * controller.sample(145, false).transform.rotation).toBeGreaterThan(0.08);
-    expect(controller.handlePointer(pointer({ dx: -side * 45, hoveringPet: true }), 'body-center', 180)).toBeUndefined();
+    expect(
+      controller.handlePointer(pointer({ dx: -side * 45, hoveringPet: true }), 'body-center', 180),
+    ).toBeUndefined();
   }
 });
 
@@ -113,8 +129,12 @@ it('气泡屏蔽移入、轻抚和划过反馈，按住移动也不会抚摸宠�
   const bubble = { ...head(70), hoveringBubble: true, pressed: true };
   expect(controller.handlePointer(bubble, 'head', 50)).toBeUndefined();
   for (const [i, dx] of [15, -15, 15, -15].entries()) {
-    expect(controller.handlePointer({ ...bubble, dx, pressed: false }, 'head', 100 + i * 60)).toBeUndefined();
-    expect(controller.handlePointer({ ...head(dx), pressed: true }, 'head', 500 + i * 60)).toBeUndefined();
+    expect(
+      controller.handlePointer({ ...bubble, dx, pressed: false }, 'head', 100 + i * 60),
+    ).toBeUndefined();
+    expect(
+      controller.handlePointer({ ...head(dx), pressed: true }, 'head', 500 + i * 60),
+    ).toBeUndefined();
   }
 });
 
@@ -148,13 +168,18 @@ it('宠物点击的位置产生轻微回弹，重置后清除方向和姿态', (
 it('累计 20Hz 采样的小幅位移，忽略回转前的短抖动', () => {
   const controller = new MouseReaction();
   const positions = [-10, -8, -6, -4, -2, 0, -2, 1, -1, -3, -5, -7, -9, -7, -5, -3, -1, 1];
-  const feedback = positions.map((dx, i) => controller.handlePointer(head(dx), 'head', i * 50)?.effect?.kind);
+  const feedback = positions.map(
+    (dx, i) => controller.handlePointer(head(dx), 'head', i * 50)?.effect?.kind,
+  );
   expect(feedback.filter((kind) => kind === 'heart')).toHaveLength(1);
 });
 
 it('快速划过完整轮廓时用缓存的 alpha 跨度识别，两端都透明也能响应', () => {
   const mask = { width: 100, height: 100, runs: [[71, 40, 60] as [number, number, number]] };
-  for (const [y, expected] of [[0.715, 'note'], [0.73, undefined]] as const) {
+  for (const [y, expected] of [
+    [0.715, 'note'],
+    [0.73, undefined],
+  ] as const) {
     const controller = new MouseReaction();
     controller.handlePointer(pointer({ x: 0.1, y, dx: -96 }), undefined, 0, mask);
     const result = controller.handlePointer(pointer({ x: 0.9, y, dx: 96 }), undefined, 50, mask);

@@ -67,9 +67,11 @@ export const api = {
   settingsEvents: event<Settings>('pet:settings'),
   getEdgeState: (): Promise<EdgePeekState> => invoke('get_edge_state'),
   undockPetEdge: (): Promise<boolean> => invoke('undock_pet_edge'),
-  repositionPetEdge: (deltaY: number): Promise<boolean> => invoke('reposition_pet_edge', { deltaY }),
+  repositionPetEdge: (deltaY: number): Promise<boolean> =>
+    invoke('reposition_pet_edge', { deltaY }),
   update: (patch: SettingsPatch): Promise<Settings> => invoke('update_settings', { patch }),
-  deepseekActivityStatus: (): Promise<DeepSeekActivityStatus> => invoke('get_deepseek_activity_status'),
+  deepseekActivityStatus: (): Promise<DeepSeekActivityStatus> =>
+    invoke('get_deepseek_activity_status'),
   deepseekActivityStatusEvents: event<DeepSeekActivityStatus>('pet:activity-status'),
   testDeepSeekConnection: (apiKey?: string, model?: DeepSeekModel): Promise<DeepSeekTestResult> =>
     invoke('test_deepseek_connection', { apiKey, model }),

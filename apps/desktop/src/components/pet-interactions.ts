@@ -104,23 +104,11 @@ const BODY_CENTER_LINES = [
   '轻轻戳一下就好啦~',
 ];
 
-const BODY_LEFT_LINES = [
-  '诶嘿，向右闪避 →',
-  '别戳左边啦，痒痒的~',
-  '反应够快吧，抓不到我！',
-];
+const BODY_LEFT_LINES = ['诶嘿，向右闪避 →', '别戳左边啦，痒痒的~', '反应够快吧，抓不到我！'];
 
-const BODY_RIGHT_LINES = [
-  '← 向左闪避成功！',
-  '这边也会怕痒的哦~',
-  '灵活走位，躲开啦！',
-];
+const BODY_RIGHT_LINES = ['← 向左闪避成功！', '这边也会怕痒的哦~', '灵活走位，躲开啦！'];
 
-const FEET_LINES = [
-  '好痒！差点原地起飞啦',
-  '别挠脚底板呀~',
-  '哇！跳起来躲一躲！',
-];
+const FEET_LINES = ['好痒！差点原地起飞啦', '别挠脚底板呀~', '哇！跳起来躲一躲！'];
 
 const FEED_LINES = [
   '啊呜~ 点心真好吃！亲密度 +2',
@@ -134,15 +122,9 @@ const PLAY_LINES = [
   '嘿咻！和你一起玩最开心啦~',
 ];
 
-const DIZZY_LINES = [
-  '别再猛戳啦，头要转成小风车了…',
-  '好晕好晕，让我缓两秒钟~',
-];
+const DIZZY_LINES = ['别再猛戳啦，头要转成小风车了…', '好晕好晕，让我缓两秒钟~'];
 
-const DRAG_LINES = [
-  '换个舒服的新位置待着~',
-  '新视野不错，这里很稳！',
-];
+const DRAG_LINES = ['换个舒服的新位置待着~', '新视野不错，这里很稳！'];
 
 const EDGE_DROP_LINES = [
   '深海隐身术启动！只露一撮呆毛应该不会被发现吧~',
@@ -185,7 +167,9 @@ const INTERACTION_LINES = {
 };
 
 type InteractionLine = keyof typeof INTERACTION_LINES;
-const PET_INTERACTION_LINES: Partial<Record<string, Partial<Record<InteractionLine, readonly string[]>>>> = {
+const PET_INTERACTION_LINES: Partial<
+  Record<string, Partial<Record<InteractionLine, readonly string[]>>>
+> = {
   'mio-3d': {
     head: [
       '耳朵很灵的……想摸的话，记得先叫我一声。',
@@ -221,26 +205,14 @@ const PET_INTERACTION_LINES: Partial<Record<string, Partial<Record<InteractionLi
       '三声都收到了，羁绊满格！这段路我陪你冲过去。',
       '连着三个拍子？好，双环跟上，我们一起收尾！',
     ],
-    dizzy: [
-      '呜，猫耳都跟着打转了……让我踩实地面。',
-      '等一下，桌面怎么在绕着我的双环转？',
-    ],
-    'dizzy-recover': [
-      '耳朵还没找准方向呢。陪我缓一口气吧。',
-      '等那些小星星停一停，我就能站稳了。',
-    ],
-    drag: [
-      '短靴先着地。好了，这边看过去视野真开阔。',
-      '占到一块新高地啦。我就在这儿陪你。',
-    ],
+    dizzy: ['呜，猫耳都跟着打转了……让我踩实地面。', '等一下，桌面怎么在绕着我的双环转？'],
+    'dizzy-recover': ['耳朵还没找准方向呢。陪我缓一口气吧。', '等那些小星星停一停，我就能站稳了。'],
+    drag: ['短靴先着地。好了，这边看过去视野真开阔。', '占到一块新高地啦。我就在这儿陪你。'],
     'edge-drop': [
       '我从屏幕边绕过去。耳朵要是露了尖，你就当没看见。',
       '把银发往里拢一点……好，你现在找不到我了。',
     ],
-    'edge-click': [
-      '被抓到啦！是不是红发卡先露出来了？',
-      '哎呀，刚把猫耳收好，银发就露了馅。',
-    ],
+    'edge-click': ['被抓到啦！是不是红发卡先露出来了？', '哎呀，刚把猫耳收好，银发就露了馅。'],
     'edge-surrender': [
       '好，这回是你赢了。双击一下，我就跳出来陪你。',
       '猫耳先探出来认输。来，接我回桌面吧。',
@@ -249,10 +221,7 @@ const PET_INTERACTION_LINES: Partial<Record<string, Partial<Record<InteractionLi
       '光标来了！贴着边框侧滑一步，没看见我吧？',
       '耳朵听见你靠近了，先把红发卡也藏起来。',
     ],
-    'edge-undock': [
-      '短靴落地，归队。接下来还并肩走吧？',
-      '呼，猫耳终于可以伸直啦。我回来了。',
-    ],
+    'edge-undock': ['短靴落地，归队。接下来还并肩走吧？', '呼，猫耳终于可以伸直啦。我回来了。'],
   },
 };
 
@@ -313,7 +282,8 @@ function summarizeStatus(
       if (session.status === 'needs_attention') pendingCount += Math.max(1, session.pending.length);
       else if (session.status === 'running') runningCount += 1;
     }
-    if (pendingCount > 0) return `有 ${pendingCount} 项待处理请求 · 已互动 ${stats.interactions} 次`;
+    if (pendingCount > 0)
+      return `有 ${pendingCount} 项待处理请求 · 已互动 ${stats.interactions} 次`;
     if (runningCount > 0) return `${runningCount} 个会话运行中 · 正在认真值守`;
   }
   return `当前空闲中 · 已互动 ${stats.interactions} 次，投喂 ${stats.feeds} 次`;
@@ -326,9 +296,18 @@ function loadStats(): PetInteractionStats {
     if (!raw) return { affinity: 0, interactions: 0, feeds: 0 };
     const parsed = JSON.parse(raw) as Partial<PetInteractionStats>;
     return {
-      affinity: typeof parsed.affinity === 'number' && Number.isFinite(parsed.affinity) ? Math.max(0, Math.floor(parsed.affinity)) : 0,
-      interactions: typeof parsed.interactions === 'number' && Number.isFinite(parsed.interactions) ? Math.max(0, Math.floor(parsed.interactions)) : 0,
-      feeds: typeof parsed.feeds === 'number' && Number.isFinite(parsed.feeds) ? Math.max(0, Math.floor(parsed.feeds)) : 0,
+      affinity:
+        typeof parsed.affinity === 'number' && Number.isFinite(parsed.affinity)
+          ? Math.max(0, Math.floor(parsed.affinity))
+          : 0,
+      interactions:
+        typeof parsed.interactions === 'number' && Number.isFinite(parsed.interactions)
+          ? Math.max(0, Math.floor(parsed.interactions))
+          : 0,
+      feeds:
+        typeof parsed.feeds === 'number' && Number.isFinite(parsed.feeds)
+          ? Math.max(0, Math.floor(parsed.feeds))
+          : 0,
     };
   } catch {
     return { affinity: 0, interactions: 0, feeds: 0 };
@@ -367,7 +346,11 @@ export class PetInteractionController {
     return { ...this.stats };
   }
 
-  handleClick(event: PetClickEvent, nowMs: number, context: InteractionContext): InteractionOutcome {
+  handleClick(
+    event: PetClickEvent,
+    nowMs: number,
+    context: InteractionContext,
+  ): InteractionOutcome {
     const x = clamp(Number.isFinite(event.x) ? event.x : 0.5, 0, 1);
     const y = clamp(Number.isFinite(event.y) ? event.y : 0.72, 0, 1);
 
@@ -394,9 +377,14 @@ export class PetInteractionController {
       this.recordInteraction(1, 0);
       const petId = context.petId ?? '';
       const exclusive = petExclusiveIdleActions(petId);
-      const index = exclusive.length > 0
-        ? this.nextExclusiveIndex(this.exclusiveShowcaseIndices, petId, exclusive.length + SHOWCASE_SEQUENCE.length)
-        : this.showcaseIndex++ % SHOWCASE_SEQUENCE.length;
+      const index =
+        exclusive.length > 0
+          ? this.nextExclusiveIndex(
+              this.exclusiveShowcaseIndices,
+              petId,
+              exclusive.length + SHOWCASE_SEQUENCE.length,
+            )
+          : this.showcaseIndex++ % SHOWCASE_SEQUENCE.length;
       const idleAction = exclusive[index];
       if (idleAction) {
         const { label, durationMs } = IDLE_ACTIONS[idleAction];
@@ -412,10 +400,12 @@ export class PetInteractionController {
           ),
         };
       }
-      const item = SHOWCASE_SEQUENCE[index - exclusive.length];
+      const item = SHOWCASE_SEQUENCE[index - exclusive.length]!;
       return {
         ...(item.state ? { steps: [{ state: item.state, durationMs: item.durationMs }] } : {}),
-        ...(item.expression ? { expression: item.expression, expressionDurationMs: item.durationMs ?? 2400 } : {}),
+        ...(item.expression
+          ? { expression: item.expression, expressionDurationMs: item.durationMs ?? 2400 }
+          : {}),
         effect: { x, y, kind: 'star', bounce: 0.9 },
         sound: 'showcase',
         bubble: this.makeBubble(
@@ -581,7 +571,8 @@ export class PetInteractionController {
     }
 
     this.recordInteraction(1, 0);
-    const centerExpression: PetExpressionId = this.centerAlternator++ % 2 === 0 ? 'happy' : 'confused';
+    const centerExpression: PetExpressionId =
+      this.centerAlternator++ % 2 === 0 ? 'happy' : 'confused';
     return {
       steps: [{ state: 'waving' }],
       expression: centerExpression,
@@ -597,7 +588,11 @@ export class PetInteractionController {
     };
   }
 
-  handleAction(action: InteractionBubbleAction, nowMs: number, context: InteractionContext): InteractionOutcome {
+  handleAction(
+    action: InteractionBubbleAction,
+    nowMs: number,
+    context: InteractionContext,
+  ): InteractionOutcome {
     if (action === 'pet_notifications') {
       return { openNotifications: true, closeBubble: true };
     }
@@ -609,19 +604,28 @@ export class PetInteractionController {
         expressionDurationMs: 2800,
         effect: { x: 0.5, y: 0.68, kind: 'snack', bounce: 1.15, count: 6 },
         sound: 'feed',
-        bubble: this.makePanelBubble(context.petName, this.interactionLine(context.petId, 'feed'), nowMs),
+        bubble: this.makePanelBubble(
+          context.petName,
+          this.interactionLine(context.petId, 'feed'),
+          nowMs,
+        ),
       };
     }
     this.recordInteraction(2, 0);
     const petId = context.petId ?? '';
     const exclusive = petExclusiveIdleActions(petId);
     if (exclusive.length > 0) {
-      const idleAction = exclusive[this.nextExclusiveIndex(this.exclusivePlayIndices, petId, exclusive.length)];
+      const idleAction =
+        exclusive[this.nextExclusiveIndex(this.exclusivePlayIndices, petId, exclusive.length)]!;
       return {
         idleAction,
         idleActionDurationMs: IDLE_ACTIONS[idleAction].durationMs,
         sound: idleActionSoundCue(idleAction) ?? 'play',
-        bubble: this.makePanelBubble(context.petName, this.pickLine(idleAction, IDLE_ACTION_MURMURS[idleAction]), nowMs),
+        bubble: this.makePanelBubble(
+          context.petName,
+          this.pickLine(idleAction, IDLE_ACTION_MURMURS[idleAction]),
+          nowMs,
+        ),
       };
     }
     return {
@@ -700,18 +704,32 @@ export class PetInteractionController {
       expressionDurationMs: 2000,
       effect: { x: 0.5, y: 0.72, kind: 'heart', bounce: 0, count: 4 },
       sound: 'double_click',
-      bubble: this.makeBubble(context.petName, this.interactionLine(context.petId, 'edge-undock'), [], nowMs + QUIP_DURATION_MS),
+      bubble: this.makeBubble(
+        context.petName,
+        this.interactionLine(context.petId, 'edge-undock'),
+        [],
+        nowMs + QUIP_DURATION_MS,
+      ),
     };
   }
 
-  handleDragEnd(nowMs: number, context: InteractionContext, edge?: EdgeSide | null): InteractionOutcome | undefined {
+  handleDragEnd(
+    nowMs: number,
+    context: InteractionContext,
+    edge?: EdgeSide | null,
+  ): InteractionOutcome | undefined {
     if (edge) {
       return {
         expression: 'shy',
         expressionDurationMs: 2000,
         effect: { x: edge === 'left' ? 0.08 : 0.92, y: 0.72, kind: 'sparkle', bounce: 0, count: 3 },
         sound: 'drag_drop',
-        bubble: this.makeBubble(context.petName, this.interactionLine(context.petId, 'edge-drop'), [], nowMs + QUIP_DURATION_MS),
+        bubble: this.makeBubble(
+          context.petName,
+          this.interactionLine(context.petId, 'edge-drop'),
+          [],
+          nowMs + QUIP_DURATION_MS,
+        ),
       };
     }
     if (nowMs - this.lastDragReactAtMs < DRAG_REACT_COOLDOWN_MS) return undefined;
@@ -748,13 +766,15 @@ export class PetInteractionController {
 
   private interactionLine(petId: string | undefined, bucket: InteractionLine): string {
     const lines = petId ? PET_INTERACTION_LINES[petId]?.[bucket] : undefined;
-    return lines ? this.pickLine(`${petId}:${bucket}`, lines) : this.pickLine(bucket, INTERACTION_LINES[bucket]);
+    return lines
+      ? this.pickLine(`${petId}:${bucket}`, lines)
+      : this.pickLine(bucket, INTERACTION_LINES[bucket]);
   }
 
   private pickLine(bucket: string, lines: readonly string[]): string {
     const index = this.lineCounters.get(bucket) ?? 0;
     this.lineCounters.set(bucket, index + 1);
-    return lines[index % lines.length];
+    return lines[index % lines.length]!;
   }
 
   private makePanelBubble(petName: string, detail: string, nowMs: number): InteractionBubble {

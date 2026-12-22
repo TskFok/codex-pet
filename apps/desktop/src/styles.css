@@ -328,7 +328,9 @@ input[type='checkbox'].toggle {
   border: 0;
   background: var(--ui-toggle-off);
   cursor: pointer;
-  transition: background-color 160ms ease, box-shadow 160ms ease;
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease;
 }
 
 input[type='checkbox'].toggle::after {

@@ -5,7 +5,11 @@ import type { LoadedVrmAsset } from './vrm-loader';
 import type { WorkScene3D } from './work-scene-3d';
 
 const WORK_CLIPS = new Set<VrmClipId>([
-  'work-enter', 'work-typing', 'work-sprint', 'work-think', 'work-confirm',
+  'work-enter',
+  'work-typing',
+  'work-sprint',
+  'work-think',
+  'work-confirm',
 ]);
 const CARRY_TILT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.07);
 
@@ -63,18 +67,33 @@ class NeroArm {
     const upperLength = this.shoulder.distanceTo(this.elbow);
     const lowerLength = this.elbow.distanceTo(this.wrist);
     this.axis.subVectors(target, this.shoulder);
-    const distance = THREE.MathUtils.clamp(this.axis.length(), Math.abs(upperLength - lowerLength) + 0.001, upperLength + lowerLength - 0.001);
+    const distance = THREE.MathUtils.clamp(
+      this.axis.length(),
+      Math.abs(upperLength - lowerLength) + 0.001,
+      upperLength + lowerLength - 0.001,
+    );
     this.axis.normalize();
 
     // 肘尖留在身体外下侧。两段骨长决定肘弯，短臂伸不到的目标落在可及范围内。
     this.pole.copy(outward).addScaledVector(this.axis, -outward.dot(this.axis)).normalize();
     const along = (upperLength ** 2 + distance ** 2 - lowerLength ** 2) / (2 * distance);
-    this.elbow.copy(this.shoulder)
+    this.elbow
+      .copy(this.shoulder)
       .addScaledVector(this.axis, along)
       .addScaledVector(this.pole, Math.sqrt(Math.max(0, upperLength ** 2 - along ** 2)));
     this.wrist.copy(this.shoulder).addScaledVector(this.axis, distance);
-    this.rotateSegment(this.upper, this.lower, this.segment.subVectors(this.elbow, this.shoulder), weight);
-    this.rotateSegment(this.lower, this.hand, this.segment.subVectors(this.wrist, this.elbow), weight);
+    this.rotateSegment(
+      this.upper,
+      this.lower,
+      this.segment.subVectors(this.elbow, this.shoulder),
+      weight,
+    );
+    this.rotateSegment(
+      this.lower,
+      this.hand,
+      this.segment.subVectors(this.wrist, this.elbow),
+      weight,
+    );
 
     // 归一化腕骨的 ±X 指向指尖。以世界上方建立掌面，避免折腕时手套翻转。
     this.axis.copy(palm).normalize().multiplyScalar(this.side);
@@ -94,7 +113,12 @@ class NeroArm {
     this.applied = true;
   }
 
-  private rotateSegment(bone: THREE.Object3D, child: THREE.Object3D, direction: THREE.Vector3, weight: number): void {
+  private rotateSegment(
+    bone: THREE.Object3D,
+    child: THREE.Object3D,
+    direction: THREE.Vector3,
+    weight: number,
+  ): void {
     bone.parent!.getWorldQuaternion(this.parentRotation).invert();
     direction.applyQuaternion(this.parentRotation).normalize();
     this.restAxis.copy(child.position).normalize();
@@ -143,15 +167,17 @@ export class NeroWorkRig {
     const bag = vrm.scene.getObjectByName('Nero_GiftBag_Mesh');
     const springs = vrm.springBoneManager;
     if (!anchor?.parent || !(bag instanceof THREE.SkinnedMesh) || !springs || !vrm.humanoid) return;
-    const arms: NeroArm[] = [];
-    for (const side of ['left', 'right'] as const) {
+    const createArm = (side: 'left' | 'right'): NeroArm | undefined => {
       const upper = vrm.humanoid.getNormalizedBoneNode(`${side}UpperArm`);
       const lower = vrm.humanoid.getNormalizedBoneNode(`${side}LowerArm`);
       const hand = vrm.humanoid.getNormalizedBoneNode(`${side}Hand`);
       if (!upper?.parent || !lower || !hand) return;
-      arms.push(new NeroArm(upper, lower, hand, side === 'left' ? 1 : -1));
-    }
-    return new NeroWorkRig(asset, anchor, bag, springs, arms, workScene);
+      return new NeroArm(upper, lower, hand, side === 'left' ? 1 : -1);
+    };
+    const left = createArm('left');
+    const right = createArm('right');
+    if (!left || !right) return;
+    return new NeroWorkRig(asset, anchor, bag, springs, [left, right], workScene);
   }
 
   private constructor(
@@ -159,7 +185,7 @@ export class NeroWorkRig {
     private readonly anchor: THREE.Object3D,
     bag: THREE.SkinnedMesh,
     private readonly springs: VRMSpringBoneManager,
-    private readonly arms: NeroArm[],
+    private readonly arms: readonly [left: NeroArm, right: NeroArm],
     private readonly workScene?: WorkScene3D,
   ) {
     asset.root.updateMatrixWorld(true);
@@ -167,7 +193,8 @@ export class NeroWorkRig {
     this.anchorRestRotation = anchor.quaternion.clone();
     anchor.getWorldQuaternion(this.bagRestRotation);
     this.bagRestRotation.premultiply(asset.root.getWorldQuaternion(this.rootRotation).invert());
-    this.bagFloorOffset = anchor.getWorldPosition(this.bagPosition).y - new THREE.Box3().setFromObject(bag, true).min.y;
+    this.bagFloorOffset =
+      anchor.getWorldPosition(this.bagPosition).y - new THREE.Box3().setFromObject(bag, true).min.y;
     this.bagJoints = [...springs.joints]
       .filter(({ bone }) => bone.parent === anchor || bone.parent?.parent === anchor)
       .map((joint) => ({
@@ -200,7 +227,8 @@ export class NeroWorkRig {
     this.tapWeight = THREE.MathUtils.lerp(this.tapWeight, tapping ? 1 : 0, blend);
     this.waveBlend = THREE.MathUtils.lerp(this.waveBlend, clip === 'waving' ? 1 : 0, blend);
     this.idleBlend = THREE.MathUtils.lerp(this.idleBlend, clip === 'idle' ? 1 : 0, blend);
-    this.tapPhase = (this.tapPhase + dt * Math.PI * (clip === 'work-sprint' ? 14 : 8)) % (2 * Math.PI);
+    this.tapPhase =
+      (this.tapPhase + dt * Math.PI * (clip === 'work-sprint' ? 14 : 8)) % (2 * Math.PI);
     const parked = THREE.MathUtils.smoothstep(this.bagProgress, 0, 1);
 
     this.asset.root.getWorldQuaternion(this.rootRotation);
@@ -223,7 +251,12 @@ export class NeroWorkRig {
       if (weight < 0.001) continue;
 
       arm.upper.getWorldPosition(this.armTarget);
-      this.armTarget.add(this.forward.set(side * 0.116, -0.008, 0.025).multiplyScalar(modelHeight).applyQuaternion(this.rootRotation));
+      this.armTarget.add(
+        this.forward
+          .set(side * 0.116, -0.008, 0.025)
+          .multiplyScalar(modelHeight)
+          .applyQuaternion(this.rootRotation),
+      );
       this.palm.set(side * 0.86, -0.16, 0.46).applyQuaternion(this.rootRotation);
       if (keyboard && keyboardBlend > 0.001) {
         const lifted = (1 + Math.sin(this.tapPhase) * side) * 0.5;
@@ -231,7 +264,7 @@ export class NeroWorkRig {
         const contactY = side > 0 ? 0.034 : 0.0325;
         this.keyboardTarget.set(side * 0.097, contactY + strike * 0.028, -0.022 - strike * 0.017);
         keyboard.localToWorld(this.keyboardTarget);
-        const reach = keyboardBlend * (1 - carrying) / weight;
+        const reach = (keyboardBlend * (1 - carrying)) / weight;
         this.armTarget.lerp(this.keyboardTarget, reach);
         this.forward.set(0, -0.08, 1).transformDirection(keyboard.matrixWorld);
         this.palm.lerp(this.forward, reach);
@@ -245,11 +278,15 @@ export class NeroWorkRig {
     const hand = this.arms[1].hand;
     hand.getWorldPosition(this.carryPosition);
     hand.getWorldQuaternion(this.handRotation);
-    this.carryPosition.add(this.forward.set(-0.022 * this.asset.normalizedHeight, 0, 0).applyQuaternion(this.handRotation));
+    this.carryPosition.add(
+      this.forward
+        .set(-0.022 * this.asset.normalizedHeight, 0, 0)
+        .applyQuaternion(this.handRotation),
+    );
     this.carryRotation.copy(this.rootRotation).multiply(CARRY_TILT).multiply(this.bagRestRotation);
 
     const seat = this.workScene?.seatPosition;
-    this.parkedPosition.set((seat?.x ?? 0.14) - 0.39, this.bagFloorOffset, (seat?.z ?? 0.06) - 0.10);
+    this.parkedPosition.set((seat?.x ?? 0.14) - 0.39, this.bagFloorOffset, (seat?.z ?? 0.06) - 0.1);
     this.bagPosition.copy(this.carryPosition).lerp(this.parkedPosition, parked);
     if (parked > 0 && parked < 1) {
       const arc = Math.sin(Math.PI * parked);
@@ -260,7 +297,9 @@ export class NeroWorkRig {
     this.bagRotation.copy(this.carryRotation).slerp(this.bagRestRotation, parked);
     const parent = this.anchor.parent!;
     this.anchor.position.copy(parent.worldToLocal(this.bagPosition));
-    this.anchor.quaternion.copy(parent.getWorldQuaternion(this.parentRotation).invert()).multiply(this.bagRotation);
+    this.anchor.quaternion
+      .copy(parent.getWorldQuaternion(this.parentRotation).invert())
+      .multiply(this.bagRotation);
     this.anchor.updateWorldMatrix(false, true);
 
     if (parked > 0) {

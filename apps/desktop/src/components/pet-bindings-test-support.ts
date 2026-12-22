@@ -12,8 +12,10 @@ export function deliverBubbleAction(stamp: number, action: string, bubble = 0) {
 
 export function singleAttentionSnapshot(): PetSnapshot {
   const snap = structuredClone(fixture.expected) as PetSnapshot;
-  snap.sessions = [snap.sessions[0]];
-  snap.notifications = snap.notifications.filter((n) => n.key.sessionId === snap.sessions[0].key.sessionId);
+  snap.sessions = [snap.sessions[0]!];
+  snap.notifications = snap.notifications.filter(
+    (n) => n.key.sessionId === snap.sessions[0]!.key.sessionId,
+  );
   return snap;
 }
 

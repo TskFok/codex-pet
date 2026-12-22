@@ -51,7 +51,10 @@ export interface ApplyInteractionOptions {
 }
 
 export interface ActivitySchedulerDeps {
-  bubbles: Pick<BubbleStack, 'render' | 'pushInteraction' | 'pushActivity' | 'closeInteractionBubble' | 'hasEphemeral'>;
+  bubbles: Pick<
+    BubbleStack,
+    'render' | 'pushInteraction' | 'pushActivity' | 'closeInteractionBubble' | 'hasEphemeral'
+  >;
   /** 贴边状态由贴边拖拽模块持有，活动调度只读取。 */
   edgeState: () => EdgePeekState;
   interactions: PetInteractionController;
@@ -87,15 +90,32 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
   }
 
   function mouseAllowed() {
-    return !ctx.stopped && !validationState && !deps.edgeState().dragging && !autonomousActivity &&
-      !interactiveIdleAction && !activeAnimation && !mouseTaskBlocked && desiredState === 'idle';
+    return (
+      !ctx.stopped &&
+      !validationState &&
+      !deps.edgeState().dragging &&
+      !autonomousActivity &&
+      !interactiveIdleAction &&
+      !activeAnimation &&
+      !mouseTaskBlocked &&
+      desiredState === 'idle'
+    );
   }
 
   function syncIdleChoreography(nowMs: number) {
-    const enabled = !ctx.stopped && !validationState && !deps.edgeState().dragging && !interactionStep &&
-      !autonomousActivity && !activeAnimation && desiredState === 'idle';
+    const enabled =
+      !ctx.stopped &&
+      !validationState &&
+      !deps.edgeState().dragging &&
+      !interactionStep &&
+      !autonomousActivity &&
+      !activeAnimation &&
+      desiredState === 'idle';
     const mouseEnabled = mouseAllowed();
-    pet.renderer.setMouseReactionEnabled?.(mouseEnabled && !interactionStep, mouseEnabled && Boolean(interactionStep));
+    pet.renderer.setMouseReactionEnabled?.(
+      mouseEnabled && !interactionStep,
+      mouseEnabled && Boolean(interactionStep),
+    );
     // 自主活动期间可能有显式动作，只有自动编排条件变化时才通知渲染器。
     if (enabled === idleChoreographyEnabled) return;
     idleChoreographyEnabled = enabled;
@@ -126,7 +146,11 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
     idleMurmurs.noteExternalSpeech(nowMs, isAutonomyActive(ctx));
   }
 
-  function showActivityThought(event: PetActivityEvent, nowMs: number, options?: { fromExternal?: boolean }) {
+  function showActivityThought(
+    event: PetActivityEvent,
+    nowMs: number,
+    options?: { fromExternal?: boolean },
+  ) {
     if (!event.thought) return;
     if (options?.fromExternal !== false) {
       idleMurmurs.noteExternalSpeech(nowMs, isAutonomyActive(ctx));
@@ -187,12 +211,19 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
     restoreAfterInteraction(nowMs);
   }
 
-  function playInteractiveIdleAction(action: IdleActionId, nowMs: number, durationMs?: number): boolean {
+  function playInteractiveIdleAction(
+    action: IdleActionId,
+    nowMs: number,
+    durationMs?: number,
+  ): boolean {
     const edge = deps.edgeState();
     if (
-      edge.side || edge.dragging || !isIdleActionAvailable(action, ctx.selectedPet) ||
+      edge.side ||
+      edge.dragging ||
+      !isIdleActionAvailable(action, ctx.selectedPet) ||
       !pet.renderer.playIdleAction?.(action, nowMs, durationMs)
-    ) return false;
+    )
+      return false;
     clearInteractionAnimation();
     clearAutonomousActivity();
     activeAnimation = undefined;
@@ -209,7 +240,9 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
   ) {
     if (!outcome || ctx.stopped) return false;
     const wasAutonomous = Boolean(autonomousActivity);
-    const playedIdleAction = !validationState && outcome.idleAction !== undefined &&
+    const playedIdleAction =
+      !validationState &&
+      outcome.idleAction !== undefined &&
       playInteractiveIdleAction(outcome.idleAction, nowMs, outcome.idleActionDurationMs);
     if (playedIdleAction && (wasAutonomous || options?.fromAction)) {
       void api.interruptPetActivity().catch(() => {});
@@ -272,20 +305,35 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
       if (!playInteractiveIdleAction(event.idleAction, now, event.idleActionDurationMs)) return;
       if (event.thought) showActivityThought(event, now);
       const actionCue = idleActionSoundCue(event.idleAction);
-      if ((ctx.settings?.ambientSound ?? true) || (actionCue && (ctx.settings?.interactionSound ?? true))) {
+      if (
+        (ctx.settings?.ambientSound ?? true) ||
+        (actionCue && (ctx.settings?.interactionSound ?? true))
+      ) {
         playPetSound(actionCue ?? 'ambient_murmur');
       }
       return;
     }
-    const isMenuExpression = event.id.startsWith('menu-expression:') && event.expression !== undefined;
+    const isMenuExpression =
+      event.id.startsWith('menu-expression:') && event.expression !== undefined;
     const edge = deps.edgeState();
     if (
       !isMenuExpression &&
-      (edge.side || edge.dragging || interactionStep || interactiveIdleAction || hasUrgentAttention(ctx) ||
-        activeAnimation || (event.idleAction && desiredState !== 'idle'))
-    ) return;
+      (edge.side ||
+        edge.dragging ||
+        interactionStep ||
+        interactiveIdleAction ||
+        hasUrgentAttention(ctx) ||
+        activeAnimation ||
+        (event.idleAction && desiredState !== 'idle'))
+    )
+      return;
     // 休息间隔中的纯碎碎念或右键触发的纯表情演示不抢占鼠标视线追踪与待机动作编排。
-    if (event.phase === 'update' && !event.state && !event.idleAction && (!autonomousActivity || event.expression)) {
+    if (
+      event.phase === 'update' &&
+      !event.state &&
+      !event.idleAction &&
+      (!autonomousActivity || event.expression)
+    ) {
       if (event.expression && isPetExpressionId(event.expression)) {
         pet.renderer.setExpression?.(event.expression, now, {
           durationMs: event.expressionDurationMs,
@@ -311,7 +359,10 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
       idleAction: autonomousActivity?.idleAction,
     };
     syncIdleChoreography(now);
-    if (event.idleAction && pet.renderer.playIdleAction?.(event.idleAction, now, event.idleActionDurationMs)) {
+    if (
+      event.idleAction &&
+      pet.renderer.playIdleAction?.(event.idleAction, now, event.idleActionDurationMs)
+    ) {
       autonomousActivity.idleAction = true;
       autonomousActivity.state = undefined;
       pet.renderer.setState('idle', now);
@@ -345,25 +396,36 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
     if (!snapshot) return;
     const result = presentation(snapshot, ctx.settings?.mutedSources, notifySubagentsEnabled(ctx));
     const now = performance.now();
-    const taskKey = JSON.stringify([result.state, result.animationKey ?? '', result.attentionKey ?? result.reminderId ?? '']);
+    const taskKey = JSON.stringify([
+      result.state,
+      result.animationKey ?? '',
+      result.attentionKey ?? result.reminderId ?? '',
+    ]);
     const taskChanged = taskKey !== lastTaskKey;
     lastTaskKey = taskKey;
-    const restartAttention = Boolean(result.attentionKey && lastAttentionKey && result.attentionKey !== lastAttentionKey);
+    const restartAttention = Boolean(
+      result.attentionKey && lastAttentionKey && result.attentionKey !== lastAttentionKey,
+    );
     lastAttentionKey = result.attentionKey;
-    const animationCompleted = Boolean(result.animationKey && completedAnimations.has(result.animationKey));
+    const animationCompleted = Boolean(
+      result.animationKey && completedAnimations.has(result.animationKey),
+    );
     const pendingAnimation = Boolean(result.animationKey && !animationCompleted);
-    taskPeek = !validationState && pendingAnimation &&
-      (result.state === 'failed' || result.state === 'interrupted') && result.state;
+    taskPeek =
+      !validationState &&
+      pendingAnimation &&
+      (result.state === 'failed' || result.state === 'interrupted') &&
+      result.state;
     if (!validationState) {
       pet.renderer.setEdgePeekUrgent?.(hasUrgentAttention(ctx) ? 'attention' : taskPeek, now);
     }
     desiredState = animationCompleted ? result.fallbackState : result.state;
-    mouseTaskBlocked = result.state === 'review' || result.state === 'waiting' ||
-      result.state === 'running' || (pendingAnimation && (result.state === 'failed' || result.state === 'interrupted'));
-    const urgentTask =
+    mouseTaskBlocked =
       result.state === 'review' ||
       result.state === 'waiting' ||
-      pendingAnimation;
+      result.state === 'running' ||
+      (pendingAnimation && (result.state === 'failed' || result.state === 'interrupted'));
+    const urgentTask = result.state === 'review' || result.state === 'waiting' || pendingAnimation;
     if (taskChanged && desiredState !== 'idle') {
       interactiveIdleAction = false;
       pet.renderer.interruptIdleAction?.(now);
@@ -380,7 +442,12 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
       clearAutonomousActivity();
       activeAnimation = undefined;
       pet.renderer.setState(validationState, now);
-    } else if (!interactionStep && !interactiveIdleAction && !autonomousActivity?.state && !autonomousActivity?.idleAction) {
+    } else if (
+      !interactionStep &&
+      !interactiveIdleAction &&
+      !autonomousActivity?.state &&
+      !autonomousActivity?.idleAction
+    ) {
       if (animationCompleted) {
         activeAnimation = undefined;
         pet.renderer.setState(result.fallbackState, now);
@@ -472,10 +539,11 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
     },
     handlePointer(event: PetPointerEvent) {
       const edge = deps.edgeState();
-      if (ctx.stopped || edge.dragging || (!edge.side && (!mouseAllowed() || interactionStep))) return;
+      if (ctx.stopped || edge.dragging || (!edge.side && (!mouseAllowed() || interactionStep)))
+        return;
       const zone =
         !edge.side && event.hoveringPet && !event.hoveringBubble
-          ? pet.renderer.hitZoneAt?.(event.x, event.y) ?? classifyHitZone(event.x, event.y)
+          ? (pet.renderer.hitZoneAt?.(event.x, event.y) ?? classifyHitZone(event.x, event.y))
           : undefined;
       const sound = pet.renderer.handlePointer?.(event, zone, performance.now());
       if (sound && (ctx.settings?.interactionSound ?? true)) {

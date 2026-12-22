@@ -61,11 +61,21 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
   function undock() {
     clearEdgeRepositionTimer();
     undocking = true;
-    void api.undockPetEdge().then((moved) => {
-      if (!moved || ctx.stopped || edgeState.dragging) return;
-      const time = performance.now();
-      deps.activity.applyInteraction(interactions.handleEdgeUndock(time, petIdentity(ctx)), time, { fromClick: true });
-    }).catch(console.error).finally(() => { undocking = false; });
+    void api
+      .undockPetEdge()
+      .then((moved) => {
+        if (!moved || ctx.stopped || edgeState.dragging) return;
+        const time = performance.now();
+        deps.activity.applyInteraction(
+          interactions.handleEdgeUndock(time, petIdentity(ctx)),
+          time,
+          { fromClick: true },
+        );
+      })
+      .catch(console.error)
+      .finally(() => {
+        undocking = false;
+      });
   }
 
   function catchPeek(event: PetClickEvent, now: number) {
@@ -86,7 +96,10 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
       edgeRepositionTimer = setTimeout(() => {
         edgeRepositionTimer = undefined;
         if (
-          ctx.stopped || undocking || edgeState.dragging || edgeState.side !== dockedSide ||
+          ctx.stopped ||
+          undocking ||
+          edgeState.dragging ||
+          edgeState.side !== dockedSide ||
           deps.activity.hasUrgentEdgeReminder()
         ) {
           return;
@@ -109,9 +122,12 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
     restore() {
       const revision = edgeRevision;
       if (ctx.stopped) return;
-      void api.getEdgeState().then((state) => {
-        if (revision === edgeRevision) applyEdgeState(state);
-      }).catch(console.error);
+      void api
+        .getEdgeState()
+        .then((state) => {
+          if (revision === edgeRevision) applyEdgeState(state);
+        })
+        .catch(console.error);
     },
     /** 贴边时的点击：双击脱离边缘，单击触发惊跳或被捉住的反应。 */
     handleDockedClick(event: PetClickEvent, now: number) {
@@ -137,7 +153,10 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
     },
     handleRecoil(side: EdgeSide, timestamp: number) {
       if (
-        ctx.stopped || validationState || edgeState.dragging || edgeState.side !== side ||
+        ctx.stopped ||
+        validationState ||
+        edgeState.dragging ||
+        edgeState.side !== side ||
         deps.activity.hasUrgentEdgeReminder()
       ) {
         return;

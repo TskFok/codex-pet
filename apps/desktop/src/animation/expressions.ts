@@ -140,7 +140,9 @@ export class PetExpressionController {
     }
     const progress = clamp01(elapsedMs / active.durationMs);
     const fadeIn = smoothstep(elapsedMs / Math.min(FADE_IN_MS, active.durationMs * 0.35));
-    const fadeOut = smoothstep((active.durationMs - elapsedMs) / Math.min(FADE_OUT_MS, active.durationMs * 0.35));
+    const fadeOut = smoothstep(
+      (active.durationMs - elapsedMs) / Math.min(FADE_OUT_MS, active.durationMs * 0.35),
+    );
     return {
       id: active.id,
       elapsedMs,
@@ -296,7 +298,14 @@ function canDrawAccent(ctx: Context): boolean {
   );
 }
 
-function drawFourPointStar(ctx: Context, x: number, y: number, r: number, fill: string, stroke: string): void {
+function drawFourPointStar(
+  ctx: Context,
+  x: number,
+  y: number,
+  r: number,
+  fill: string,
+  stroke: string,
+): void {
   ctx.beginPath();
   ctx.moveTo(x, y - r);
   ctx.quadraticCurveTo(x + r * 0.2, y - r * 0.2, x + r * 0.85, y);
@@ -338,7 +347,14 @@ function drawAngerMark(ctx: Context, x: number, y: number, size: number): void {
   ctx.restore();
 }
 
-function drawHaloText(ctx: Context, text: string, x: number, y: number, fontSize: number, fill: string): void {
+function drawHaloText(
+  ctx: Context,
+  text: string,
+  x: number,
+  y: number,
+  fontSize: number,
+  fill: string,
+): void {
   if (typeof ctx.fillText !== 'function' || typeof ctx.strokeText !== 'function') return;
   ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
   ctx.textAlign = 'center';
@@ -367,7 +383,14 @@ function drawSmallHeart(ctx: Context, x: number, y: number, r: number, fill: str
   ctx.restore();
 }
 
-function drawCheekGlow(ctx: Context, cx: number, cy: number, spread: number, radius: number, alpha: number): void {
+function drawCheekGlow(
+  ctx: Context,
+  cx: number,
+  cy: number,
+  spread: number,
+  radius: number,
+  alpha: number,
+): void {
   if (typeof ctx.createRadialGradient !== 'function' || typeof ctx.ellipse !== 'function') return;
   for (const side of [-1, 1]) {
     const x = cx + side * spread;
@@ -428,8 +451,21 @@ export function drawExpressionAccent(
       }
       if (typeof ctx.quadraticCurveTo === 'function') {
         const pulse = 0.85 + 0.15 * Math.sin(sec * 8);
-        drawFourPointStar(ctx, topRightX, topRightY + Math.sin(sec * 5) * unit * 0.015, unit * 0.068 * pop * pulse, '#fff3ba', '#eab308');
-        drawSmallHeart(ctx, topLeftX, h * 0.21 - Math.sin(sec * 4.2) * unit * 0.015, unit * 0.044 * pop, '#ff7aa2');
+        drawFourPointStar(
+          ctx,
+          topRightX,
+          topRightY + Math.sin(sec * 5) * unit * 0.015,
+          unit * 0.068 * pop * pulse,
+          '#fff3ba',
+          '#eab308',
+        );
+        drawSmallHeart(
+          ctx,
+          topLeftX,
+          h * 0.21 - Math.sin(sec * 4.2) * unit * 0.015,
+          unit * 0.044 * pop,
+          '#ff7aa2',
+        );
       }
       break;
     }
@@ -437,9 +473,23 @@ export function drawExpressionAccent(
       if (typeof ctx.quadraticCurveTo === 'function') {
         const p1 = 0.86 + 0.2 * Math.sin(sec * 10);
         const p2 = 0.86 + 0.2 * Math.cos(sec * 10);
-        drawFourPointStar(ctx, topRightX + dir * unit * 0.02, topRightY, unit * 0.095 * pop * p1, '#fbd77e', '#d97706');
+        drawFourPointStar(
+          ctx,
+          topRightX + dir * unit * 0.02,
+          topRightY,
+          unit * 0.095 * pop * p1,
+          '#fbd77e',
+          '#d97706',
+        );
         drawFourPointStar(ctx, topLeftX, h * 0.19, unit * 0.062 * pop * p2, '#fff5cc', '#f59e0b');
-        drawFourPointStar(ctx, topRightX - dir * unit * 0.07, topRightY + unit * 0.1, unit * 0.044 * pop * p2, '#90c8ff', '#3b82f6');
+        drawFourPointStar(
+          ctx,
+          topRightX - dir * unit * 0.07,
+          topRightY + unit * 0.1,
+          unit * 0.044 * pop * p2,
+          '#90c8ff',
+          '#3b82f6',
+        );
       }
       break;
     }
@@ -495,8 +545,20 @@ export function drawExpressionAccent(
         hasSpriteExpression ? 0.26 : 0.55,
       );
       const drift = Math.sin(sec * 4.2) * unit * 0.018;
-      drawSmallHeart(ctx, topRightX, topRightY + unit * 0.02 - Math.abs(drift), unit * 0.056 * pop, '#ff7ca8');
-      drawSmallHeart(ctx, topRightX - dir * unit * 0.07, topRightY + unit * 0.1 - drift * 0.7, unit * 0.036 * pop, '#ffa3c1');
+      drawSmallHeart(
+        ctx,
+        topRightX,
+        topRightY + unit * 0.02 - Math.abs(drift),
+        unit * 0.056 * pop,
+        '#ff7ca8',
+      );
+      drawSmallHeart(
+        ctx,
+        topRightX - dir * unit * 0.07,
+        topRightY + unit * 0.1 - drift * 0.7,
+        unit * 0.036 * pop,
+        '#ffa3c1',
+      );
       break;
     }
     case 'sleepy': {
@@ -555,7 +617,14 @@ export function drawExpressionAccent(
     case 'wink': {
       if (typeof ctx.quadraticCurveTo === 'function') {
         const pulse = 0.86 + 0.16 * Math.sin(sec * 8.5);
-        drawFourPointStar(ctx, topRightX, topRightY, unit * 0.072 * pop * pulse, '#fff3ba', '#f59e0b');
+        drawFourPointStar(
+          ctx,
+          topRightX,
+          topRightY,
+          unit * 0.072 * pop * pulse,
+          '#fff3ba',
+          '#f59e0b',
+        );
         drawSmallHeart(
           ctx,
           topRightX - dir * unit * 0.075,

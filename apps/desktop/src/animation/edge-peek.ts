@@ -307,8 +307,7 @@ export class EdgePeek {
 
     // 缩回瞬间漫画速度线闪现（180ms 淡出）
     const recoilElapsed = now - this.recoilAt;
-    const recoilFlash =
-      recoilElapsed >= 0 && recoilElapsed < 180 ? 1 - recoilElapsed / 180 : 0;
+    const recoilFlash = recoilElapsed >= 0 && recoilElapsed < 180 ? 1 - recoilElapsed / 180 : 0;
 
     let exposure = interpolate(this.exposure, now);
     if (phase === 'caught-startle') {
@@ -520,7 +519,11 @@ export class EdgePeek {
 }
 
 /** 偏移以精灵宽高为单位，旋转以脚下为支点，让头朝屏幕内侧倾。 */
-export function edgeTransform(pose: Geometry, canvasWidth: number, spriteWidth: number): SpriteTransform {
+export function edgeTransform(
+  pose: Geometry,
+  canvasWidth: number,
+  spriteWidth: number,
+): SpriteTransform {
   const strength = Math.abs(pose.dock);
   return {
     offsetX: pose.dock * (canvasWidth / (2 * spriteWidth) + 0.16 - 0.5 * pose.exposure),

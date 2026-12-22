@@ -24,9 +24,11 @@ export function selectForearmProbes(
   if (length === 0) return probes;
   armAxis.divideScalar(length);
   const point = new THREE.Vector3();
-  const directions = [-1, 0, 1].flatMap((x) => [-1, 0, 1].flatMap((y) =>
-    [-1, 0, 1].flatMap((z) => x || y || z ? [new THREE.Vector3(x, y, z)] : []),
-  ));
+  const directions = [-1, 0, 1].flatMap((x) =>
+    [-1, 0, 1].flatMap((y) =>
+      [-1, 0, 1].flatMap((z) => (x || y || z ? [new THREE.Vector3(x, y, z)] : [])),
+    ),
+  );
 
   vrm.scene.traverse((mesh) => {
     if (!(mesh instanceof THREE.SkinnedMesh)) return;
@@ -49,7 +51,7 @@ export function selectForearmProbes(
       }
       if (weight < 0.8) continue;
       point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).sub(elbow);
-      const segment = Math.floor(4 * point.dot(armAxis) / length);
+      const segment = Math.floor((4 * point.dot(armAxis)) / length);
       directions.forEach((direction, axis) => {
         const key = segment * directions.length + axis;
         const projection = point.dot(direction);
@@ -76,27 +78,35 @@ export class SkinnedTorsoEnvelope {
   private readonly supports: Float64Array;
 
   constructor(
-    vrm: VRM, hips: THREE.Object3D, bottom: number, top: number,
+    vrm: VRM,
+    hips: THREE.Object3D,
+    bottom: number,
+    top: number,
     skirtBones: readonly THREE.Object3D[] = [],
   ) {
     const hipsInverse = hips.matrixWorld.clone().invert();
-    const torsoBones = new Set<THREE.Object3D | null>(
-      [...TORSO_BONES.map((name) => vrm.humanoid.getRawBoneNode(name)), ...skirtBones],
-    );
+    const torsoBones = new Set<THREE.Object3D | null>([
+      ...TORSO_BONES.map((name) => vrm.humanoid.getRawBoneNode(name)),
+      ...skirtBones,
+    ]);
     const point = new THREE.Vector3();
     for (const y of [0, -0.3, 0.3, -0.6, 0.6, -0.87, 0.87, -1, 1]) {
       const count = Math.abs(y) === 1 ? 1 : SECTORS;
       for (let i = 0; i < count; i++) {
-        const angle = 2 * Math.PI * i / count;
+        const angle = (2 * Math.PI * i) / count;
         const radius = Math.sqrt(1 - y * y);
-        this.directions.push(new THREE.Vector3(radius * Math.cos(angle), y, radius * Math.sin(angle)));
+        this.directions.push(
+          new THREE.Vector3(radius * Math.cos(angle), y, radius * Math.sin(angle)),
+        );
       }
     }
 
     this.supports = new Float64Array(this.directions.length);
     vrm.scene.traverse((mesh) => {
       if (!(mesh instanceof THREE.SkinnedMesh)) return;
-      const torsoSlots = new Set(mesh.skeleton.bones.flatMap((bone, i) => torsoBones.has(bone) ? [i] : []));
+      const torsoSlots = new Set(
+        mesh.skeleton.bones.flatMap((bone, i) => (torsoBones.has(bone) ? [i] : [])),
+      );
       if (!torsoSlots.size) return;
       const position = mesh.geometry.getAttribute('position');
       const joints = mesh.geometry.getAttribute('skinIndex');
@@ -116,12 +126,16 @@ export class SkinnedTorsoEnvelope {
         if (weight < BODY_WEIGHT) continue;
 
         const height = Math.floor((point.y - bottom) * 12);
-        const sector = Math.floor((Math.atan2(point.z, point.x) + Math.PI) / (2 * Math.PI) * SECTORS) % SECTORS;
+        const sector =
+          Math.floor(((Math.atan2(point.z, point.x) + Math.PI) / (2 * Math.PI)) * SECTORS) %
+          SECTORS;
         const key = height * SECTORS + sector;
         const radiusSq = point.x * point.x + point.z * point.z;
-        if (radiusSq > (extremes.get(key)?.radiusSq ?? -Infinity)) extremes.set(key, { index: i, radiusSq });
+        if (radiusSq > (extremes.get(key)?.radiusSq ?? -Infinity))
+          extremes.set(key, { index: i, radiusSq });
       }
-      for (const { index } of extremes.values()) this.anchors.push({ mesh, index, point: new THREE.Vector3() });
+      for (const { index } of extremes.values())
+        this.anchors.push({ mesh, index, point: new THREE.Vector3() });
     });
   }
 
@@ -132,28 +146,34 @@ export class SkinnedTorsoEnvelope {
       sampleMeshProbe(anchor, hipsInverse);
       this.bounds.expandByPoint(anchor.point);
       for (let i = 0; i < this.directions.length; i++) {
-        this.supports[i] = Math.max(this.supports[i], this.directions[i].dot(anchor.point));
+        this.supports[i] = Math.max(this.supports[i]!, this.directions[i]!.dot(anchor.point));
       }
     }
   }
 
   penetration(point: THREE.Vector3, margin: number, normal?: THREE.Vector3): number {
     const { min, max } = this.bounds;
-    if (point.x < min.x - margin || point.x > max.x + margin
-      || point.y < min.y - margin || point.y > max.y + margin
-      || point.z < min.z - margin || point.z > max.z + margin) return 0;
+    if (
+      point.x < min.x - margin ||
+      point.x > max.x + margin ||
+      point.y < min.y - margin ||
+      point.y > max.y + margin ||
+      point.z < min.z - margin ||
+      point.z > max.z + margin
+    )
+      return 0;
 
     let depth = Infinity;
     let axis = 0;
     for (let i = 0; i < this.directions.length; i++) {
-      const separation = this.supports[i] + margin - this.directions[i].dot(point);
+      const separation = this.supports[i]! + margin - this.directions[i]!.dot(point);
       if (separation <= 0) return 0;
       if (separation < depth) {
         depth = separation;
         axis = i;
       }
     }
-    normal?.copy(this.directions[axis]);
+    normal?.copy(this.directions[axis]!);
     return depth;
   }
 }

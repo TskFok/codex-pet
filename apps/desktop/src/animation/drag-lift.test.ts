@@ -89,7 +89,7 @@ it('拖拽位移驱动阻尼钟摆惯性摆动，方向正确且对极端跃变�
   // 停手悬停后阻尼衰减回到基准斜悬角度附近（含小幅挣扎扭动）
   for (let t = 500; t <= 2200; t += 25) lift.sample(t);
   const settled = lift.sample(2225)!;
-  expect(Math.abs(settled.swingAngle - (-0.13))).toBeLessThan(0.14);
+  expect(Math.abs(settled.swingAngle - -0.13)).toBeLessThan(0.14);
 });
 
 it('提起挣扎初期触发惊讶表情，长时间悬空切换生气表情并维持交替挥手节律', () => {
@@ -126,7 +126,10 @@ it('掩码包络向上覆盖虚拟手并钳制在画布内，精简绘图上下�
   expect(transform.offsetY).toBe(pose.liftOffsetY);
 
   // 仅包含 clearRect/drawImage 的精简上下文应安全忽略虚拟手绘制
-  const minimalCtx = { clearRect: vi.fn(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+  const minimalCtx = {
+    clearRect: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
   expect(() => drawDragGroundShadow(minimalCtx, bounds, pose)).not.toThrow();
   expect(() => drawDragHandBack(minimalCtx, bounds, pose)).not.toThrow();
   expect(() => drawDragHandFront(minimalCtx, bounds, pose)).not.toThrow();

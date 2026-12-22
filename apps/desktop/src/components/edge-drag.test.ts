@@ -17,24 +17,53 @@ beforeEach(() => {
 it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放、单双击与紧急通知', async () => {
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   vi.spyOn(api, 'settings').mockResolvedValue({
-    revision: 1, fps: 30, sound: false, interactionSound: false, autostart: false, mutedSources: [],
-    petId: 'chatgpt-dragon-3d', placement: { x: 0, y: 0, scale: 1, monitorId: 'left' },
+    revision: 1,
+    fps: 30,
+    sound: false,
+    interactionSound: false,
+    autostart: false,
+    mutedSources: [],
+    petId: 'chatgpt-dragon-3d',
+    placement: { x: 0, y: 0, scale: 1, monitorId: 'left' },
   });
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
   vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
   let update!: (snapshot: PetSnapshot) => void;
-  vi.spyOn(api, 'snapshots').mockImplementation(async (receive) => { update = receive; return () => {}; });
+  vi.spyOn(api, 'snapshots').mockImplementation(async (receive) => {
+    update = receive;
+    return () => {};
+  });
   let resolveState!: (state: EdgePeekState) => void;
-  vi.mocked(api.getEdgeState).mockImplementation(() => new Promise((resolve) => { resolveState = resolve; }));
+  vi.mocked(api.getEdgeState).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveState = resolve;
+      }),
+  );
   const undock = vi.spyOn(api, 'undockPetEdge').mockResolvedValue(true);
   const reposition = vi.spyOn(api, 'repositionPetEdge').mockResolvedValue(true);
   const renderer = {
-    setState: vi.fn(), setFps: vi.fn(), setEdgePeek: vi.fn(), setEdgePeekUrgent: vi.fn(),
-    triggerEdgePeekStartle: vi.fn(), triggerInteractionEffect: vi.fn(),
+    setState: vi.fn(),
+    setFps: vi.fn(),
+    setEdgePeek: vi.fn(),
+    setEdgePeekUrgent: vi.fn(),
+    triggerEdgePeekStartle: vi.fn(),
+    triggerInteractionEffect: vi.fn(),
   };
-  const handle = bindReminder(document.querySelector('canvas')!, { renderer } as unknown as ReturnType<typeof mountPet>, vi.fn(), vi.fn());
+  const handle = bindReminder(
+    document.querySelector('canvas')!,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
   const stack = document.querySelector('.bubble-stack')!;
   const deliver = (name: string, payload: unknown) => {
     const listener = [...vi.mocked(listen).mock.calls].reverse().find(([event]) => event === name);
@@ -45,10 +74,16 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
     deliver('pet:edge-state', { side: 'left', dragging: true });
     resolveState({ side: 'right', dragging: false });
     await Promise.resolve();
-    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: 'left', dragging: true }, expect.any(Number));
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith(
+      { side: 'left', dragging: true },
+      expect.any(Number),
+    );
 
     deliver('pet:drag-end', { edge: 'left', dx: -200, dy: 0 });
-    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: 'left', dragging: false }, expect.any(Number));
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith(
+      { side: 'left', dragging: false },
+      expect.any(Number),
+    );
     expect(stack.textContent).toContain('深海隐身术启动');
     expect(renderer.setState).not.toHaveBeenCalledWith('jumping', expect.any(Number), true);
 
@@ -64,7 +99,10 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
     expect(undock).toHaveBeenCalledOnce();
     deliver('pet:edge-state', { side: null, dragging: false });
     await vi.waitFor(() => expect(stack.textContent).toContain('浮出水面'));
-    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: null, dragging: false }, expect.any(Number));
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith(
+      { side: null, dragging: false },
+      expect.any(Number),
+    );
 
     update({ ...singleAttentionSnapshot(), revision: 2 });
     expect(renderer.setEdgePeekUrgent).toHaveBeenLastCalledWith('attention', expect.any(Number));
@@ -80,10 +118,23 @@ it('同步启动停靠，忽略晚到的状态，并按边缘行为处理拖放�
 it('拖拽移动桌宠时转发 pet:drag-move、暂停待机编排与指针反应，并打断自主活动与在松手后恢复', async () => {
   const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
   vi.stubGlobal('document', document);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   vi.spyOn(api, 'settings').mockResolvedValue({
-    revision: 1, fps: 30, sound: false, interactionSound: false, ambientSound: false, autostart: false,
-    mutedSources: [], petId: 'chatgpt-dragon-3d', placement: { x: 0, y: 0, scale: 1, monitorId: null },
+    revision: 1,
+    fps: 30,
+    sound: false,
+    interactionSound: false,
+    ambientSound: false,
+    autostart: false,
+    mutedSources: [],
+    petId: 'chatgpt-dragon-3d',
+    placement: { x: 0, y: 0, scale: 1, monitorId: null },
   });
   vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
   vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
@@ -112,26 +163,45 @@ it('拖拽移动桌宠时转发 pet:drag-move、暂停待机编排与指针反�
     listener[1]({ event: name, id: 1, payload });
   };
   try {
-    await vi.waitFor(() => expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)));
+    await vi.waitFor(() =>
+      expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)),
+    );
 
     // 自主漫步进行中被用户抓起拖拽：应立刻切入拖拽提起并打断自主活动
     deliver('pet:activity', { id: 'act-1', phase: 'start', state: 'running-right' });
     expect(renderer.setState).toHaveBeenLastCalledWith('running-right', expect.any(Number), true);
 
     deliver('pet:edge-state', { side: null, dragging: true });
-    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: null, dragging: true }, expect.any(Number));
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith(
+      { side: null, dragging: true },
+      expect.any(Number),
+    );
     expect(renderer.setIdleChoreographyEnabled).toHaveBeenLastCalledWith(false, expect.any(Number));
     expect(renderer.setMouseReactionEnabled).toHaveBeenLastCalledWith(false, false);
 
     // 拖拽中转发速度位移并忽略悬停指针事件
     deliver('pet:drag-move', { dx: 24, dy: -4 });
-    expect(renderer.handleDragMove).toHaveBeenLastCalledWith({ dx: 24, dy: -4 }, expect.any(Number));
-    deliver('pet:pointer', { x: 0.5, y: 0.7, dx: 0, dy: 0, hoveringPet: true, hoveringBubble: false, pressed: true });
+    expect(renderer.handleDragMove).toHaveBeenLastCalledWith(
+      { dx: 24, dy: -4 },
+      expect.any(Number),
+    );
+    deliver('pet:pointer', {
+      x: 0.5,
+      y: 0.7,
+      dx: 0,
+      dy: 0,
+      hoveringPet: true,
+      hoveringBubble: false,
+      pressed: true,
+    });
     expect(renderer.handlePointer).not.toHaveBeenCalled();
 
     // 即使 drag-end 未携带 edge 字段也应可靠复位 dragging=false
     deliver('pet:drag-end', {});
-    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith({ side: null, dragging: false }, expect.any(Number));
+    expect(renderer.setEdgePeek).toHaveBeenLastCalledWith(
+      { side: null, dragging: false },
+      expect.any(Number),
+    );
   } finally {
     handle.stop();
     vi.restoreAllMocks();

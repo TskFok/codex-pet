@@ -16,12 +16,17 @@ function newMorph(name: string, count: number): HandMorph {
   return { positions, normals };
 }
 
-function actionWeight(action: THREE.AnimationAction | undefined, envelope: (u: number) => number): number {
-  return action?.isScheduled() ? action.getEffectiveWeight() * envelope(action.time / action.getClip().duration) : 0;
+function actionWeight(
+  action: THREE.AnimationAction | undefined,
+  envelope: (u: number) => number,
+): number {
+  return action?.isScheduled()
+    ? action.getEffectiveWeight() * envelope(action.time / action.getClip().duration)
+    : 0;
 }
 
 function fluteGrip(u: number): number {
-  const hold = smoothstep(u, 0.10, 0.24) * (1 - smoothstep(u, 0.71, 0.90));
+  const hold = smoothstep(u, 0.1, 0.24) * (1 - smoothstep(u, 0.71, 0.9));
   return hold * (0.91 + 0.09 * Math.sin(6 * Math.PI * u - 0.5));
 }
 
@@ -30,21 +35,29 @@ function diaryGrip(u: number): number {
 }
 
 export class MioHandPoses {
-  private constructor(private readonly influences: number[], private readonly fluteIndex: number) {}
+  private constructor(
+    private readonly influences: number[],
+    private readonly fluteIndex: number,
+  ) {}
 
   static attach(vrm: VRM): MioHandPoses | undefined {
     const { humanoid } = vrm;
     const left = humanoid.getRawBoneNode('leftHand');
     const right = humanoid.getRawBoneNode('rightHand');
-    if (!(left instanceof THREE.Bone) || !(right instanceof THREE.Bone)
-      || humanoid.getRawBoneNode('rightIndexProximal')) return;
+    if (
+      !(left instanceof THREE.Bone) ||
+      !(right instanceof THREE.Bone) ||
+      humanoid.getRawBoneNode('rightIndexProximal')
+    )
+      return;
 
     let poses: MioHandPoses | undefined;
     vrm.scene.traverse((mesh) => {
       if (poses || !(mesh instanceof THREE.SkinnedMesh)) return;
       const { position, normal, skinIndex, skinWeight } = mesh.geometry.attributes;
       const morphs = mesh.geometry.morphAttributes;
-      if (!normal || !morphs.position || !morphs.normal || !mesh.geometry.morphTargetsRelative) return;
+      if (!normal || !morphs.position || !morphs.normal || !mesh.geometry.morphTargetsRelative)
+        return;
       const leftIndex = mesh.skeleton.bones.indexOf(left);
       const rightIndex = mesh.skeleton.bones.indexOf(right);
       if (leftIndex < 0 || rightIndex < 0) return;
@@ -67,7 +80,10 @@ export class MioHandPoses {
         const joint = skinIndex.getX(i);
         if (skinWeight.getX(i) < 0.75 || (joint !== leftIndex && joint !== rightIndex)) continue;
         const sign = joint === leftIndex ? 1 : -1;
-        mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld).sub(sign === 1 ? leftWrist : rightWrist);
+        mesh
+          .getVertexPosition(i, point)
+          .applyMatrix4(mesh.matrixWorld)
+          .sub(sign === 1 ? leftWrist : rightWrist);
         const reach = point.x * sign;
         if (reach < 0.024) continue;
         affected = true;
@@ -83,15 +99,22 @@ export class MioHandPoses {
           const sin = Math.sin(angle);
           const cos = Math.cos(angle);
           const thumbPress = thumb * opposition;
-          delta.set(
-            sign * (fromKnuckle * (cos - 1) + height * sin + 0.011 * thumbPress),
-            height * (cos - 1) - fromKnuckle * sin - 0.004 * thumbPress,
-            -0.012 * thumbPress,
-          ).applyMatrix3(toLocal);
+          delta
+            .set(
+              sign * (fromKnuckle * (cos - 1) + height * sin + 0.011 * thumbPress),
+              height * (cos - 1) - fromKnuckle * sin - 0.004 * thumbPress,
+              -0.012 * thumbPress,
+            )
+            .applyMatrix3(toLocal);
           positions.setXYZ(i, delta.x, delta.y, delta.z);
-          bentNormal.copy(baseNormal).applyMatrix3(normalToWorld).normalize()
+          bentNormal
+            .copy(baseNormal)
+            .applyMatrix3(normalToWorld)
+            .normalize()
             .applyAxisAngle(curlAxis, -sign * angle)
-            .applyMatrix3(normalToLocal).normalize().sub(baseNormal);
+            .applyMatrix3(normalToLocal)
+            .normalize()
+            .sub(baseNormal);
           normals.setXYZ(i, bentNormal.x, bentNormal.y, bentNormal.z);
         };
         warp(flute, 24 + 8 * outerFingers, 0.28);

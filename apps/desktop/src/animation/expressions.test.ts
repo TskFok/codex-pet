@@ -113,7 +113,10 @@ describe('PetExpressionController', () => {
     expect(fullCtx.save).toHaveBeenCalled();
     expect(fullCtx.restore).toHaveBeenCalled();
 
-    const minimalCtx = { drawImage: vi.fn(), clearRect: vi.fn() } as unknown as CanvasRenderingContext2D;
+    const minimalCtx = {
+      drawImage: vi.fn(),
+      clearRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
     expect(() =>
       drawExpressionAccent(
         minimalCtx,
@@ -142,13 +145,26 @@ describe('PetExpressionController', () => {
       },
     );
 
-    const canvas = { width: 240, height: 440, clientWidth: 240, clientHeight: 440, getContext: () => null } as unknown as HTMLCanvasElement;
+    const canvas = {
+      width: 240,
+      height: 440,
+      clientWidth: 240,
+      clientHeight: 440,
+      getContext: () => null,
+    } as unknown as HTMLCanvasElement;
 
     const manifest: PetManifest = {
       version: 2,
       id: 'expr-pet',
       name: '表情测试宠',
-      model: { path: 'model.vrm', scale: 1, yOffset: 0, cameraFov: 26, cameraDistance: 2.45, cameraTargetY: 0.52 },
+      model: {
+        path: 'model.vrm',
+        scale: 1,
+        yOffset: 0,
+        cameraFov: 26,
+        cameraDistance: 2.45,
+        cameraTargetY: 0.52,
+      },
       expressionMap: {
         happy: 'happy',
         sleepy: 'relaxed',

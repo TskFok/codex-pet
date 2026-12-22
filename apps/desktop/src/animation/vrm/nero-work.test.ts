@@ -33,7 +33,7 @@ function weightedVertices(mesh: THREE.SkinnedMesh, threshold: number): Map<strin
   for (let i = 0; i < joints.count; i++) {
     for (let slot = 0; slot < 4; slot++) {
       if (weights.getComponent(i, slot) <= threshold) continue;
-      const name = mesh.skeleton.bones[joints.getComponent(i, slot)].name;
+      const name = mesh.skeleton.bones[joints.getComponent(i, slot)]!.name;
       const group = vertices.get(name) ?? [];
       group.push(i);
       vertices.set(name, group);
@@ -112,70 +112,102 @@ async function withNero(
   }
 }
 
-it.each(['work-typing', 'work-sprint'] as const)('圣诞尼禄在 %s 交替敲到键帽，手套始终在键盘上方', async (clip) => {
-  await withNero(({ asset, workScene, update }) => {
-    update('idle', 12);
-    update('work-enter', 27);
-    update(clip, 30);
-    const mesh = skinnedMesh(asset.root, 'Nero_Padoru_Mesh');
-    const vertices = weightedVertices(mesh, 0.85);
-    const keyboard = workScene.keyboard;
-    const keys = keyboard.children.flatMap((object) => {
-      if (!(object instanceof THREE.Mesh) || !(object.geometry instanceof THREE.BoxGeometry)) return [];
-      const { width, height, depth } = object.geometry.parameters;
-      if (width > 0.04) return [];
-      return [{ position: object.position, halfWidth: width / 2, halfDepth: depth / 2, halfHeight: height / 2 }];
-    });
-    expect(keys).toHaveLength(24);
-    const samples = sides.map(() => ({ min: [] as number[], depth: [] as number[], keyGap: Infinity }));
-    const cape = capeTriangles(mesh);
-    const points = new Map(cape.flat().map((id) => [id, new THREE.Vector3()]));
-    expect(cape.length).toBeGreaterThan(500);
-    const triangle = new THREE.Triangle();
-    const palmBounds = new THREE.Box3();
-    // 从键盘后沿往前检测同一高度的斗篷，键盘完全藏在网格内也会触发断言。
-    const keyDeck = new THREE.Box3(new THREE.Vector3(-0.145, -0.008, -0.046), new THREE.Vector3(0.145, 0.006, 1));
-    const overlapsCape = (bounds: THREE.Box3) => cape.some(([a, b, c]) =>
-      bounds.intersectsTriangle(triangle.set(points.get(a)!, points.get(b)!, points.get(c)!)),
-    );
-    for (let frame = 0; frame < 66; frame++) {
-      update(clip, 1);
-      for (const [id, point] of points) keyboard.worldToLocal(mesh.localToWorld(mesh.getVertexPosition(id, point)));
-      expect(overlapsCape(keyDeck), `第 ${frame} 帧斗篷与键盘重叠`).toBe(false);
-      for (const [i, side] of sides.entries()) {
-        const glove = vertices.get(`${side}Hand`)!.map((id) =>
-          keyboard.worldToLocal(mesh.localToWorld(mesh.getVertexPosition(id, new THREE.Vector3()))),
+it.each(['work-typing', 'work-sprint'] as const)(
+  '圣诞尼禄在 %s 交替敲到键帽，手套始终在键盘上方',
+  async (clip) => {
+    await withNero(({ asset, workScene, update }) => {
+      update('idle', 12);
+      update('work-enter', 27);
+      update(clip, 30);
+      const mesh = skinnedMesh(asset.root, 'Nero_Padoru_Mesh');
+      const vertices = weightedVertices(mesh, 0.85);
+      const keyboard = workScene.keyboard;
+      const keys = keyboard.children.flatMap((object) => {
+        if (!(object instanceof THREE.Mesh) || !(object.geometry instanceof THREE.BoxGeometry))
+          return [];
+        const { width, height, depth } = object.geometry.parameters;
+        if (width > 0.04) return [];
+        return [
+          {
+            position: object.position,
+            halfWidth: width / 2,
+            halfDepth: depth / 2,
+            halfHeight: height / 2,
+          },
+        ];
+      });
+      expect(keys).toHaveLength(24);
+      const samples = sides.map(() => ({
+        min: [] as number[],
+        depth: [] as number[],
+        keyGap: Infinity,
+      }));
+      const cape = capeTriangles(mesh);
+      const points = new Map(cape.flat().map((id) => [id, new THREE.Vector3()]));
+      expect(cape.length).toBeGreaterThan(500);
+      const triangle = new THREE.Triangle();
+      const palmBounds = new THREE.Box3();
+      // 从键盘后沿往前检测同一高度的斗篷，键盘完全藏在网格内也会触发断言。
+      const keyDeck = new THREE.Box3(
+        new THREE.Vector3(-0.145, -0.008, -0.046),
+        new THREE.Vector3(0.145, 0.006, 1),
+      );
+      const overlapsCape = (bounds: THREE.Box3) =>
+        cape.some(([a, b, c]) =>
+          bounds.intersectsTriangle(triangle.set(points.get(a)!, points.get(b)!, points.get(c)!)),
         );
-        expect(overlapsCape(palmBounds.setFromPoints(glove)), `第 ${frame} 帧 ${side} 手套穿入斗篷`).toBe(false);
-        const lowest = glove.reduce((bottom, point) => point.y < bottom.y ? point : bottom);
-        expect(Math.abs(lowest.x)).toBeLessThan(0.157);
-        expect(lowest.z).toBeGreaterThan(-0.053);
-        expect(lowest.z).toBeLessThan(0.053);
-        expect(lowest.y).toBeGreaterThan(0.002);
-        samples[i].min.push(lowest.y);
-        samples[i].depth.push(lowest.z);
-        let keyGap = Infinity;
-        for (const point of glove) {
-          for (const { position, halfWidth, halfDepth, halfHeight } of keys) {
-            if (Math.abs(point.x - position.x) > halfWidth || Math.abs(point.z - position.z) > halfDepth) continue;
-            keyGap = Math.min(keyGap, point.y - position.y - halfHeight);
+      for (let frame = 0; frame < 66; frame++) {
+        update(clip, 1);
+        for (const [id, point] of points)
+          keyboard.worldToLocal(mesh.localToWorld(mesh.getVertexPosition(id, point)));
+        expect(overlapsCape(keyDeck), `第 ${frame} 帧斗篷与键盘重叠`).toBe(false);
+        for (const [i, side] of sides.entries()) {
+          const glove = vertices
+            .get(`${side}Hand`)!
+            .map((id) =>
+              keyboard.worldToLocal(
+                mesh.localToWorld(mesh.getVertexPosition(id, new THREE.Vector3())),
+              ),
+            );
+          expect(
+            overlapsCape(palmBounds.setFromPoints(glove)),
+            `第 ${frame} 帧 ${side} 手套穿入斗篷`,
+          ).toBe(false);
+          const lowest = glove.reduce((bottom, point) => (point.y < bottom.y ? point : bottom));
+          expect(Math.abs(lowest.x)).toBeLessThan(0.157);
+          expect(lowest.z).toBeGreaterThan(-0.053);
+          expect(lowest.z).toBeLessThan(0.053);
+          expect(lowest.y).toBeGreaterThan(0.002);
+          samples[i]!.min.push(lowest.y);
+          samples[i]!.depth.push(lowest.z);
+          let keyGap = Infinity;
+          for (const point of glove) {
+            for (const { position, halfWidth, halfDepth, halfHeight } of keys) {
+              if (
+                Math.abs(point.x - position.x) > halfWidth ||
+                Math.abs(point.z - position.z) > halfDepth
+              )
+                continue;
+              keyGap = Math.min(keyGap, point.y - position.y - halfHeight);
+            }
           }
+          expect(keyGap).toBeGreaterThan(-0.0015);
+          samples[i]!.keyGap = Math.min(samples[i]!.keyGap, keyGap);
         }
-        expect(keyGap).toBeGreaterThan(-0.0015);
-        samples[i].keyGap = Math.min(samples[i].keyGap, keyGap);
       }
-    }
-    for (const { min, depth, keyGap } of samples) {
-      expect(Math.min(...min)).toBeLessThan(0.016);
-      expect(Math.max(...min) - Math.min(...min)).toBeGreaterThan(0.016);
-      expect(Math.max(...depth) - Math.min(...depth)).toBeGreaterThan(0.007);
-      expect(keyGap).toBeLessThan(0.003);
-    }
-    const [left, right] = samples.map(({ min }) => min);
-    expect(left.some((y, i) => y < 0.016 && right[i] - y > 0.013)).toBe(true);
-    expect(right.some((y, i) => y < 0.016 && left[i] - y > 0.013)).toBe(true);
-  });
-}, 30_000);
+      for (const { min, depth, keyGap } of samples) {
+        expect(Math.min(...min)).toBeLessThan(0.016);
+        expect(Math.max(...min) - Math.min(...min)).toBeGreaterThan(0.016);
+        expect(Math.max(...depth) - Math.min(...depth)).toBeGreaterThan(0.007);
+        expect(keyGap).toBeLessThan(0.003);
+      }
+      const [left, right] = samples.map(({ min }) => min);
+      expect(left!.some((y, i) => y < 0.016 && right![i]! - y > 0.013)).toBe(true);
+      expect(right!.some((y, i) => y < 0.016 && left![i]! - y > 0.013)).toBe(true);
+    });
+  },
+  30_000,
+);
 
 it('圣诞尼禄进出工位时平滑放下和收回礼物袋，地面上停止晃动', async () => {
   await withNero(({ asset, workScene, update, resetWorkPose }) => {
@@ -183,27 +215,38 @@ it('圣诞尼禄进出工位时平滑放下和收回礼物袋，地面上停止�
     const anchor = asset.root.getObjectByName('Nero_GiftBag_Anchor')!;
     const hand = asset.vrm.humanoid.getRawBoneNode('rightHand')!;
     const manager = asset.vrm.springBoneManager!;
-    const isSimulated = () => Array.from(manager.joints).some(({ bone }) => bagBones.has(bone.name));
-    const handDistance = () => anchor.getWorldPosition(new THREE.Vector3()).distanceTo(hand.getWorldPosition(new THREE.Vector3()));
+    const isSimulated = () =>
+      Array.from(manager.joints).some(({ bone }) => bagBones.has(bone.name));
+    const handDistance = () =>
+      anchor
+        .getWorldPosition(new THREE.Vector3())
+        .distanceTo(hand.getWorldPosition(new THREE.Vector3()));
     const bounds = () => new THREE.Box3().setFromObject(bag, true);
     const stoolObject = workScene.group.getObjectByName('work-stool')!;
     const stool = new THREE.Box3().setFromObject(stoolObject);
     const stoolSolids: { inverse: THREE.Matrix4; cylinder: THREE.CylinderGeometry }[] = [];
     stoolObject.traverse((object) => {
       if (object instanceof THREE.Mesh && object.geometry instanceof THREE.CylinderGeometry) {
-        stoolSolids.push({ inverse: object.matrixWorld.clone().invert(), cylinder: object.geometry });
+        stoolSolids.push({
+          inverse: object.matrixWorld.clone().invert(),
+          cylinder: object.geometry,
+        });
       }
     });
     const point = new THREE.Vector3();
     const local = new THREE.Vector3();
     function bagClearsStool() {
-      for (let id = 0; id < bag.geometry.attributes.position.count; id++) {
+      for (let id = 0; id < bag.geometry.attributes.position!.count; id++) {
         bag.getVertexPosition(id, point).applyMatrix4(bag.matrixWorld);
         for (const { inverse, cylinder } of stoolSolids) {
           const { radiusTop, radiusBottom, height } = cylinder.parameters;
           local.copy(point).applyMatrix4(inverse);
           const t = local.y / height + 0.5;
-          if (t > 0 && t < 1 && Math.hypot(local.x, local.z) < THREE.MathUtils.lerp(radiusBottom, radiusTop, t)) {
+          if (
+            t > 0 &&
+            t < 1 &&
+            Math.hypot(local.x, local.z) < THREE.MathUtils.lerp(radiusBottom, radiusTop, t)
+          ) {
             return false;
           }
         }

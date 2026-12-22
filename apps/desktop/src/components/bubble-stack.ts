@@ -229,7 +229,11 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     const keysToMarkRead: SessionKey[] = [];
     const seenKeys = new Set<string>();
     if (ctx.snapshot) {
-      const result = presentation(ctx.snapshot, ctx.settings?.mutedSources, notifySubagentsEnabled(ctx));
+      const result = presentation(
+        ctx.snapshot,
+        ctx.settings?.mutedSources,
+        notifySubagentsEnabled(ctx),
+      );
       for (const item of result.reminders) {
         if (reminders.isEligible(item)) {
           reminderIds.push(item.reminderId);
@@ -250,7 +254,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     ephemeralBubbles.clear();
     renderStack(true);
     if (keysToMarkRead.length === 1) {
-      void Promise.resolve(api.markRead(keysToMarkRead[0])).catch(console.error);
+      void Promise.resolve(api.markRead(keysToMarkRead[0]!)).catch(console.error);
     } else if (keysToMarkRead.length > 1) {
       void Promise.resolve(api.markReadMany(keysToMarkRead)).catch(console.error);
     }
@@ -262,7 +266,11 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     const entries: RenderBubble[] = [];
     const activeReminderIds = new Set<string>();
     if (ctx.snapshot) {
-      const result = presentation(ctx.snapshot, ctx.settings?.mutedSources, notifySubagentsEnabled(ctx));
+      const result = presentation(
+        ctx.snapshot,
+        ctx.settings?.mutedSources,
+        notifySubagentsEnabled(ctx),
+      );
       const eligible = result.reminders.filter(reminders.isEligible);
       const fresh = eligible
         .filter((item) => !reminderOrder.has(item.reminderId))
@@ -403,8 +411,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
       }
     }
 
-    for (let index = 0; index < visible.length; index++) {
-      const entry = visible[index];
+    for (const [index, entry] of visible.entries()) {
       let view = views.get(entry.id);
       if (!view) {
         view = createBubbleView(entry.id);
@@ -451,7 +458,13 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     const entries = collectBubbleEntries();
     const totalCount = entries.length;
     const entriesSignature = JSON.stringify(
-      entries.map((entry) => [entry.id, entry.title, entry.detail, entry.rank, entry.actions ?? null]),
+      entries.map((entry) => [
+        entry.id,
+        entry.title,
+        entry.detail,
+        entry.rank,
+        entry.actions ?? null,
+      ]),
     );
     const canvasHeight = canvas.getBoundingClientRect()?.height ?? 0;
     const previousControlsKeys = new Map<string, string | undefined>();
@@ -485,7 +498,9 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
       totalCount !== renderedTotalCount ||
       visibleIds.length !== renderedIds.length ||
       visibleIds.some((id, index) => renderedIds[index] !== id) ||
-      visible.some((entry) => views.get(entry.id)?.controlsKey !== previousControlsKeys.get(entry.id));
+      visible.some(
+        (entry) => views.get(entry.id)?.controlsKey !== previousControlsKeys.get(entry.id),
+      );
 
     renderedIds = visibleIds;
     renderedTotalCount = totalCount;
@@ -532,7 +547,12 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     const shape = merged.get(mask) ?? withBubbles(mask, rects);
     merged.set(mask, shape);
     // 原生窗口沿用合并热区，指针手势单独使用 Canvas 缓存的身体遮罩。
-    deps.sendPose({ mask: shape, frame, petMask: shape === mask ? undefined : mask, bubbleInput: input });
+    deps.sendPose({
+      mask: shape,
+      frame,
+      petMask: shape === mask ? undefined : mask,
+      bubbleInput: input,
+    });
   }
 
   function measure(forceQueue = false) {
@@ -543,7 +563,11 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     }
     const targetWidth = base?.mask.width ?? canvas.width;
     const targetHeight = base?.mask.height ?? canvas.height;
-    const { rects: nextRects, backdrops, buttons } = measureBubbleHitAreas(
+    const {
+      rects: nextRects,
+      backdrops,
+      buttons,
+    } = measureBubbleHitAreas(
       c,
       { width: targetWidth, height: targetHeight },
       stackEl,
@@ -564,9 +588,10 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     targetChanged = false;
     rects = nextRects;
     if (shapeChanged || sizeChanged) merged = new WeakMap();
-    input = buttons.length || backdrops.length
-      ? { stamp: ++stamp, buttons, ...(backdrops.length ? { backdrops } : {}) }
-      : undefined;
+    input =
+      buttons.length || backdrops.length
+        ? { stamp: ++stamp, buttons, ...(backdrops.length ? { backdrops } : {}) }
+        : undefined;
     queue();
   }
 
@@ -599,12 +624,19 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
       const px = x * base.mask.width;
       const py = y * base.mask.height;
       return input.backdrops.some(
-        (rect) => px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height,
+        (rect) =>
+          px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height,
       );
     },
     /** 原生窗口命中气泡按钮后转发的点击，忽略过期热区的晚到事件。 */
     handleNativeAction(payload: BubbleActionPayload) {
-      if (ctx.stopped || stackEl.hidden || input?.stamp !== payload.stamp || stamp !== payload.stamp) return;
+      if (
+        ctx.stopped ||
+        stackEl.hidden ||
+        input?.stamp !== payload.stamp ||
+        stamp !== payload.stamp
+      )
+        return;
       if (payload.action === 'close_all') {
         if (!closeAllButton.hidden && closeAllButton.parentNode === stackEl) closeAllButton.click();
         return;
@@ -614,9 +646,9 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
         `aside.bubble[data-bubble-index="${bubbleIndex}"]`,
       );
       if (!targetBubble || targetBubble.hidden) return;
-      const button = Array.from(targetBubble.querySelectorAll<HTMLButtonElement>('button[data-action]')).find(
-        (element) => element.dataset.action === payload.action,
-      );
+      const button = Array.from(
+        targetBubble.querySelectorAll<HTMLButtonElement>('button[data-action]'),
+      ).find((element) => element.dataset.action === payload.action);
       if (button && !button.hidden) button.click();
     },
     stop() {

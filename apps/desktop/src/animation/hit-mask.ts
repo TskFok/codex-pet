@@ -9,7 +9,11 @@ export interface AlphaMask {
 type MaskPoint = { x: number; y: number };
 
 /** 在归一化移动路径与不透明跨度的交集内取一点。 */
-export function segmentAlphaHit(mask: AlphaMask, from: MaskPoint, to: MaskPoint): MaskPoint | undefined {
+export function segmentAlphaHit(
+  mask: AlphaMask,
+  from: MaskPoint,
+  to: MaskPoint,
+): MaskPoint | undefined {
   const x = from.x * mask.width;
   const y = from.y * mask.height;
   const endX = to.x * mask.width;
@@ -25,11 +29,11 @@ export function segmentAlphaHit(mask: AlphaMask, from: MaskPoint, to: MaskPoint)
   let hi = mask.runs.length;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
-    if (mask.runs[mid][0] < firstRow) lo = mid + 1;
+    if (mask.runs[mid]![0] < firstRow) lo = mid + 1;
     else hi = mid;
   }
   for (let i = lo; i < mask.runs.length; i++) {
-    const run = mask.runs[i];
+    const run = mask.runs[i]!;
     const row = run[0];
     const left = run[1];
     const right = run[2];
@@ -79,11 +83,20 @@ export class PoseMasks {
     }
     const rx = region ? Math.max(0, Math.floor(region.x)) : 0;
     const ry = region ? Math.max(0, Math.floor(region.y)) : 0;
-    const rw = region ? Math.max(0, Math.min(width - rx, Math.ceil(region.x + region.width) - rx)) : width;
-    const rh = region ? Math.max(0, Math.min(height - ry, Math.ceil(region.y + region.height) - ry)) : height;
-    const key = (variant ? `${variant}|` : '') + [frame.x, frame.y, frame.width, frame.height, rx, ry, rw, rh].join(',');
+    const rw = region
+      ? Math.max(0, Math.min(width - rx, Math.ceil(region.x + region.width) - rx))
+      : width;
+    const rh = region
+      ? Math.max(0, Math.min(height - ry, Math.ceil(region.y + region.height) - ry))
+      : height;
+    const key =
+      (variant ? `${variant}|` : '') +
+      [frame.x, frame.y, frame.width, frame.height, rx, ry, rw, rh].join(',');
     if (frame === this.last && key === this.lastKey) return undefined;
-    if (key === this.lastKey) { this.last = frame; return undefined; }
+    if (key === this.lastKey) {
+      this.last = frame;
+      return undefined;
+    }
     const cached = this.frames.get(key);
     this.last = frame;
     this.lastKey = key;
@@ -94,7 +107,7 @@ export class PoseMasks {
       for (let y = 0; y < rh; y++) {
         let start = -1;
         for (let x = 0; x <= rw; x++) {
-          const solid = x < rw && pixels[(y * rw + x) * 4 + 3] > 0;
+          const solid = x < rw && pixels[(y * rw + x) * 4 + 3]! > 0;
           if (solid && start === -1) start = x;
           if (!solid && start >= 0) {
             runs.push([ry + y, rx + start, rx + x]);

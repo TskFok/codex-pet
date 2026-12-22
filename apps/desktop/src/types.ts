@@ -208,12 +208,7 @@ export type PetSoundCue =
   | 'alert_failed'
   | 'alert_interrupted';
 export type ActivityRangePreset =
-  | 'full'
-  | 'bottom'
-  | 'lower_half'
-  | 'left_edge'
-  | 'right_edge'
-  | 'custom';
+  'full' | 'bottom' | 'lower_half' | 'left_edge' | 'right_edge' | 'custom';
 export interface ActivityRange {
   preset: ActivityRangePreset;
   minX: number;

@@ -1,5 +1,9 @@
 /** 使用 WebView 内的可聚焦对话框；Escape、取消和宿主关闭都不提交操作。 */
-export function confirmChange(root: HTMLElement, description: string, acceptLabel: string): Promise<boolean> {
+export function confirmChange(
+  root: HTMLElement,
+  description: string,
+  acceptLabel: string,
+): Promise<boolean> {
   const doc = root.ownerDocument;
   const dialog = doc.createElement('dialog');
   dialog.setAttribute('aria-label', acceptLabel);

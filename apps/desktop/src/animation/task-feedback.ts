@@ -36,7 +36,11 @@ export class TaskFeedback {
     this.lastPulse = undefined;
   }
 
-  private pulse(key: string, elapsedMs: number, kind: TaskFrame['particle']): TaskFrame['particle'] {
+  private pulse(
+    key: string,
+    elapsedMs: number,
+    kind: TaskFrame['particle'],
+  ): TaskFrame['particle'] {
     const fresh = key !== this.lastPulse;
     this.lastPulse = key;
     return fresh && elapsedMs < PULSE_WINDOW_MS ? kind : undefined;
@@ -56,10 +60,19 @@ export class TaskFeedback {
         const timeLeft = SHARED_VRMA_CLIPS.interrupted.durationMs - elapsedMs;
         return {
           clipId: 'interrupted',
-          expression: timeLeft > 0
-            ? expression(startled ? 'surprised' : 'confused', phaseMs, Math.min(1, timeLeft / 220))
-            : undefined,
-          particle: this.pulse(startled ? 'startle' : 'shrug', phaseMs, startled ? 'sweat' : 'question'),
+          expression:
+            timeLeft > 0
+              ? expression(
+                  startled ? 'surprised' : 'confused',
+                  phaseMs,
+                  Math.min(1, timeLeft / 220),
+                )
+              : undefined,
+          particle: this.pulse(
+            startled ? 'startle' : 'shrug',
+            phaseMs,
+            startled ? 'sweat' : 'question',
+          ),
         };
       }
       case 'waiting':
@@ -83,9 +96,17 @@ export class TaskFeedback {
         const beat = Math.floor(phaseMs / (WAIT_MS / 2));
         return {
           clipId: nudging ? 'ask-nudge' : state,
-          expression: expression(nudging ? 'surprised' : 'confused', phaseMs, nudging ? 0.74 : 0.82),
+          expression: expression(
+            nudging ? 'surprised' : 'confused',
+            phaseMs,
+            nudging ? 0.74 : 0.82,
+          ),
           lookY: nudging ? -0.23 : state === 'review' ? -0.19 : -0.12,
-          particle: this.pulse(`${cycle}:${nudging ? 'nudge' : beat}`, pulseMs, nudging ? 'sweat' : 'question'),
+          particle: this.pulse(
+            `${cycle}:${nudging ? 'nudge' : beat}`,
+            pulseMs,
+            nudging ? 'sweat' : 'question',
+          ),
         };
       }
     }

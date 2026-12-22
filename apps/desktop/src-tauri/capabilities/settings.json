@@ -2,9 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings-window",
   "description": "用户主动管理设置和来源配置",
-  "windows": [
-    "settings"
-  ],
+  "windows": ["settings"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

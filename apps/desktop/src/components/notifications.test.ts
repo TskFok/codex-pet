@@ -7,9 +7,9 @@ import type { PetSnapshot } from '../types';
 it('由快照更新项目、摘要、未读和待处理，同时保留可查看的会话', () => {
   const { document } = parseHTML('<html><body></body></html>');
   const snap = structuredClone(fixture.expected) as PetSnapshot;
-  const row = snap.sessions[0];
+  const row = snap.sessions[0]!;
   row.project = { name: '花园' };
-  row.pending[0].summary = '核对更改';
+  row.pending[0]!.summary = '核对更改';
   const actions = { markRead: vi.fn(), clear: vi.fn(), open: vi.fn(), copy: vi.fn() };
   renderNotifications(document.body, snap, actions);
   for (const label of ['Codex', '花园', '核对更改', '待审批', '未读'])
@@ -32,8 +32,9 @@ it('由快照更新项目、摘要、未读和待处理，同时保留可查看�
 it('从历史可直接点击打开应用，尝试打开会话不会隐式降级，并保留会话与复制操作', async () => {
   const { document } = parseHTML('<html><body></body></html>');
   const snap = structuredClone(fixture.expected) as PetSnapshot;
-  const key = snap.sessions[0].key;
-  const open = vi.fn()
+  const key = snap.sessions[0]!.key;
+  const open = vi
+    .fn()
     .mockResolvedValueOnce({ status: 'application_only', opened: true })
     .mockResolvedValueOnce({ status: 'application_only', opened: false })
     .mockResolvedValueOnce({ status: 'requested' })
@@ -41,11 +42,12 @@ it('从历史可直接点击打开应用，尝试打开会话不会隐式降级�
   const copy = vi.fn().mockResolvedValue(undefined);
   renderNotifications(document.body, snap, { markRead: vi.fn(), clear: vi.fn(), open, copy });
   const entry = Array.from(document.body.querySelectorAll('details')).find(
-    row => row.dataset.key === JSON.stringify([key.source, key.installationId, key.sessionId]),
+    (row) => row.dataset.key === JSON.stringify([key.source, key.installationId, key.sessionId]),
   )!;
-  const button = (label: string) => Array.from(entry.querySelectorAll('button')).find(
-    item => item.closest('details') === entry && item.textContent === label,
-  )!;
+  const button = (label: string) =>
+    Array.from(entry.querySelectorAll('button')).find(
+      (item) => item.closest('details') === entry && item.textContent === label,
+    )!;
   expect(button('打开应用').hidden).toBe(false);
   button('打开应用').click();
   await vi.waitFor(() => expect(entry.textContent).toContain('已发送打开应用请求'));
@@ -87,8 +89,13 @@ it('通知面板为带有 isSubagent 或 parentSessionId 的子代理展示子�
     ],
     notifications: [],
   };
-  renderNotifications(document.body, snap, { markRead: vi.fn(), clear: vi.fn(), open: vi.fn(), copy: vi.fn() });
+  renderNotifications(document.body, snap, {
+    markRead: vi.fn(),
+    clear: vi.fn(),
+    open: vi.fn(),
+    copy: vi.fn(),
+  });
   const cards = Array.from(document.body.querySelectorAll('details.session'));
-  expect(cards[0].querySelector('.subagent')?.textContent).toBe('子代理');
-  expect(cards[1].querySelector('.subagent')).toBeNull();
+  expect(cards[0]!.querySelector('.subagent')?.textContent).toBe('子代理');
+  expect(cards[1]!.querySelector('.subagent')).toBeNull();
 });

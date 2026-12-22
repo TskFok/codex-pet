@@ -10,7 +10,9 @@ import {
 } from './session-links-client.js';
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
-  interface SessionReferenceSourceMap { desktopPetLink: true }
+  interface SessionReferenceSourceMap {
+    desktopPetLink: true;
+  }
 }
 
 /** 等待真实Client导航服务，Host自定义事件不会自动穿透Remote。 */
@@ -24,15 +26,25 @@ export function apply(ctx: Context): void {
       await reference.ready;
       signal.throwIfAborted();
       ctx.uiWorkspace.openSession(reference.sessionId);
-    } finally { reference.release(); }
+    } finally {
+      reference.release();
+    }
   };
-  const report = (): void => { console.warn('目标会话无法打开，请在Harness中检查会话后重试'); };
-  const bridge = (globalThis as typeof globalThis & { dshDesktop?: { sessionLinks?: SessionLinkBridge } }).dshDesktop?.sessionLinks;
+  const report = (): void => {
+    console.warn('目标会话无法打开，请在Harness中检查会话后重试');
+  };
+  const bridge = (
+    globalThis as typeof globalThis & { dshDesktop?: { sessionLinks?: SessionLinkBridge } }
+  ).dshDesktop?.sessionLinks;
   if (bridge !== undefined) {
     ctx.effect(() => {
       const lifetime = new AbortController();
       const consumer = serveSessionLinks(bridge, open, lifetime.signal, report);
-      return async () => { lifetime.abort(); consumer.dispose(); await consumer.settled(); };
+      return async () => {
+        lifetime.abort();
+        consumer.dispose();
+        await consumer.settled();
+      };
     }, 'desktop-pet:session-links');
     return;
   }
@@ -41,6 +53,10 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const lifetime = new AbortController();
     const consumer = consumeWebSessionLink(win, open, lifetime.signal, report);
-    return async () => { lifetime.abort(); consumer.dispose(); await consumer.settled(); };
+    return async () => {
+      lifetime.abort();
+      consumer.dispose();
+      await consumer.settled();
+    };
   }, 'desktop-pet:web-session-links');
 }

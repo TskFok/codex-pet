@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { VRMExpressionPresetName, type VRM, type VRMHumanBoneName, type VRMSpringBoneJoint } from '@pixiv/three-vrm';
+import {
+  VRMExpressionPresetName,
+  type VRM,
+  type VRMHumanBoneName,
+  type VRMSpringBoneJoint,
+} from '@pixiv/three-vrm';
 import { SHARED_VRMA_CLIPS, type VrmClipId } from '../../assets/animations';
 import type { PetExpressionId, PetManifest, PoseCorrectiveConfig } from '../../types';
 import { ArmClearance } from './arm-clearance';
@@ -110,7 +115,11 @@ export class VrmAnimator {
   private readonly helmetFx?: HelmetFxController;
   private readonly neroWorkRig?: NeroWorkRig;
   private readonly actions = new Map<VrmClipId, THREE.AnimationAction>();
-  private readonly rhythmJoints: { settings: VRMSpringBoneJoint['settings']; power: number; gain: number }[] = [];
+  private readonly rhythmJoints: {
+    settings: VRMSpringBoneJoint['settings'];
+    power: number;
+    gain: number;
+  }[] = [];
   private readonly expressionWeights = new Map<string, number>();
   private readonly managedExpressions = new Set<string>(EXPRESSION_PRESETS);
   private readonly correctives: CompiledCorrectiveRule[] = [];
@@ -146,11 +155,12 @@ export class VrmAnimator {
   ) {
     this.mixer = new THREE.AnimationMixer(asset.vrm.scene);
     this.clearArmsAfterSprings = manifest.id === 'deep-3d' || manifest.id === 'mio-3d';
-    const rhythmGain = manifest.id === 'deep-3d'
-      ? (name: string) => name.startsWith('tail_') ? 14 : /^(hair|ahoge)_/.test(name) ? 8 : 0
-      : manifest.id === 'mio-3d'
-        ? (name: string) => name.startsWith('ear_') ? 7 : name.startsWith('hair_') ? 4 : 0
-        : undefined;
+    const rhythmGain =
+      manifest.id === 'deep-3d'
+        ? (name: string) => (name.startsWith('tail_') ? 14 : /^(hair|ahoge)_/.test(name) ? 8 : 0)
+        : manifest.id === 'mio-3d'
+          ? (name: string) => (name.startsWith('ear_') ? 7 : name.startsWith('hair_') ? 4 : 0)
+          : undefined;
     if (rhythmGain && asset.vrm.springBoneManager) {
       // 给耳朵与头发补足横向响应，裙摆仍沿用通用惯性。
       for (const { bone, settings } of asset.vrm.springBoneManager.joints) {
@@ -159,11 +169,18 @@ export class VrmAnimator {
       }
     }
     if (manifest.armClearance) {
-      this.armClearance = new ArmClearance(asset.vrm, manifest.armClearance, this.clearArmsAfterSprings);
+      this.armClearance = new ArmClearance(
+        asset.vrm,
+        manifest.armClearance,
+        this.clearArmsAfterSprings,
+      );
     }
     if (manifest.helmetFx) {
       this.helmetFx = new HelmetFxController(
-        asset.vrm.scene, scene, manifest.helmetFx, asset.vrm.humanoid.getNormalizedBoneNode('head'),
+        asset.vrm.scene,
+        scene,
+        manifest.helmetFx,
+        asset.vrm.humanoid.getNormalizedBoneNode('head'),
       );
     }
     if (manifest.id === 'nero-padoru-3d') {
@@ -297,8 +314,12 @@ export class VrmAnimator {
 
     const { clipId, clipProgress = 0, expressionWeight: targetWeight = 1 } = command;
     // Mio 的表情贴片会接管眨眼。笛曲中间一拍短暂交给双眼闭合的原生贴片。
-    const fluteBlink = this.manifest.id === 'mio-3d' && clipId === 'mio-flute-serenade'
-      && clipProgress >= 0.37 && clipProgress < 0.52 && Boolean(manager.getExpression(VRMExpressionPresetName.Blink));
+    const fluteBlink =
+      this.manifest.id === 'mio-3d' &&
+      clipId === 'mio-flute-serenade' &&
+      clipProgress >= 0.37 &&
+      clipProgress < 0.52 &&
+      Boolean(manager.getExpression(VRMExpressionPresetName.Blink));
     const expression = fluteBlink ? undefined : command.expression;
     const activeName = this.resolveExpressionName(expression);
     if (activeName) this.managedExpressions.add(activeName);
@@ -375,7 +396,8 @@ export class VrmAnimator {
           .normalize();
         const dot = Math.abs(this.tmpQuat.dot(t.target));
         const span = t.high - t.low;
-        const normalized = span > 1e-6 ? THREE.MathUtils.clamp((dot - t.low) / span, 0, 1) : dot >= t.high ? 1 : 0;
+        const normalized =
+          span > 1e-6 ? THREE.MathUtils.clamp((dot - t.low) / span, 0, 1) : dot >= t.high ? 1 : 0;
         weight *= 0.5 - 0.5 * Math.cos(Math.PI * normalized);
       }
       manager.setValue(rule.expression, weight);
@@ -414,16 +436,22 @@ export class VrmAnimator {
       const arm = this.mioArmDirection.set(sign, 0, 0).applyQuaternion(bone.quaternion);
       // 厚肩袖在体侧需要撑开。上臂向前离开躯干后，平滑还原动画的肘位。
       const shoulder = humanoid.getNormalizedBoneNode(`${side}Shoulder`);
-      const forward = shoulder ? this.mioSleeveDirection.copy(arm).applyQuaternion(shoulder.quaternion).z : arm.z;
+      const forward = shoulder
+        ? this.mioSleeveDirection.copy(arm).applyQuaternion(shoulder.quaternion).z
+        : arm.z;
       const support = 1 - THREE.MathUtils.smoothstep(forward, 0.56, 0.82);
       if (arm.y >= 0.38 || support === 0) continue;
       const y = THREE.MathUtils.lerp(arm.y, Math.max(-0.13, arm.y), support);
       const horizontal = Math.sqrt(1 - y * y);
-      const minSpread = 0.86 * (1 - THREE.MathUtils.smoothstep(y, 0.10, 0.38));
+      const minSpread = 0.86 * (1 - THREE.MathUtils.smoothstep(y, 0.1, 0.38));
       const sideLimit = Math.acos(Math.min(1, minSpread / horizontal));
       const limit = THREE.MathUtils.lerp(Math.PI, sideLimit, support);
       const yaw = THREE.MathUtils.clamp(Math.atan2(arm.z, sign * arm.x), -limit, limit);
-      const sleeve = this.mioSleeveDirection.set(sign * horizontal * Math.cos(yaw), y, horizontal * Math.sin(yaw));
+      const sleeve = this.mioSleeveDirection.set(
+        sign * horizontal * Math.cos(yaw),
+        y,
+        horizontal * Math.sin(yaw),
+      );
       if (sleeve.dot(arm) >= 1 - 1e-8) continue;
       this.savePoseOverlay(name, bone);
       this.tmpPoseQuat.setFromUnitVectors(arm, sleeve);
@@ -436,7 +464,9 @@ export class VrmAnimator {
     if (!poseMap) return;
 
     const activePose =
-      command.expression && (command.expressionWeight ?? 1) > 0.25 && BELLY_LAUGH_CLIPS.has(command.clipId)
+      command.expression &&
+      (command.expressionWeight ?? 1) > 0.25 &&
+      BELLY_LAUGH_CLIPS.has(command.clipId)
         ? poseMap[command.expression]
         : undefined;
     const desired = activePose === 'belly-laugh' ? 1 : 0;
@@ -464,7 +494,13 @@ export class VrmAnimator {
       this.savePoseOverlay(name, bone);
     }
 
-    const blendBone = (name: VRMHumanBoneName, rxDeg: number, ryDeg: number, rzDeg: number, mode: 'slerp' | 'offset') => {
+    const blendBone = (
+      name: VRMHumanBoneName,
+      rxDeg: number,
+      ryDeg: number,
+      rzDeg: number,
+      mode: 'slerp' | 'offset',
+    ) => {
       const bone = humanoid.getNormalizedBoneNode(name);
       if (!bone) return;
       this.tmpPoseEuler.set(rxDeg * DEG, ryDeg * DEG, rzDeg * DEG, 'XYZ');
@@ -587,14 +623,18 @@ export class VrmAnimator {
     this.clearAppliedPoseOverlays();
     this.playClip(command.clipId, forceRestart);
     if (this.currentAction && command.clipProgress !== undefined) {
-      this.currentAction.time = THREE.MathUtils.clamp(command.clipProgress, 0, 1) * this.currentAction.getClip().duration;
+      this.currentAction.time =
+        THREE.MathUtils.clamp(command.clipProgress, 0, 1) * this.currentAction.getClip().duration;
       this.currentAction.paused = true;
     } else if (this.currentAction?.paused && !this.clipFinished) {
       this.currentAction.paused = false;
     }
     this.mixer.update(dt);
     this.updateExpressionPose(dt, command);
-    if (this.manifest.id === 'mio-3d' && (command.clipId === 'idle' || command.clipId.startsWith('mio-'))) {
+    if (
+      this.manifest.id === 'mio-3d' &&
+      (command.clipId === 'idle' || command.clipId.startsWith('mio-'))
+    ) {
       this.adjustMioSleeves();
     }
     if (!this.clearArmsAfterSprings) this.armClearance?.update(dt);
@@ -602,7 +642,10 @@ export class VrmAnimator {
     this.neroWorkRig?.update(dt, command.clipId);
     this.updateLookAt(dt, command);
     this.updateExpressions(dt, command);
-    this.asset.mioHands?.update(this.actions.get('mio-flute-serenade'), this.actions.get('mio-diary-jot'));
+    this.asset.mioHands?.update(
+      this.actions.get('mio-flute-serenade'),
+      this.actions.get('mio-diary-jot'),
+    );
     this.updatePoseCorrectives();
     const rhythmic = command.clipId.startsWith('deep-') || command.clipId.startsWith('mio-');
     this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0, rhythmic);

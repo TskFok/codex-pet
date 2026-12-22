@@ -114,7 +114,11 @@ export class ReminderTracker {
     const isStillPossible = (id: string): boolean => {
       try {
         const parsed = JSON.parse(id) as unknown;
-        if (!Array.isArray(parsed) || typeof parsed[0] !== 'string' || typeof parsed[1] !== 'string') {
+        if (
+          !Array.isArray(parsed) ||
+          typeof parsed[0] !== 'string' ||
+          typeof parsed[1] !== 'string'
+        ) {
           return false;
         }
         const kind = parsed[0];
@@ -127,7 +131,8 @@ export class ReminderTracker {
         }
         if (kind === 'attention') {
           const session = sessionsById.get(sid);
-          if (!session || session.status !== 'needs_attention' || !Array.isArray(parsed[2])) return false;
+          if (!session || session.status !== 'needs_attention' || !Array.isArray(parsed[2]))
+            return false;
           const pendingIds = session.pending.map((p) => p.id);
           return (
             pendingIds.length === parsed[2].length &&
@@ -138,9 +143,9 @@ export class ReminderTracker {
           const session = sessionsById.get(sid);
           return Boolean(
             session &&
-              session.unread &&
-              session.status === parsed[2] &&
-              (session.turnId ?? session.lastEventAtMs) === parsed[3],
+            session.unread &&
+            session.status === parsed[2] &&
+            (session.turnId ?? session.lastEventAtMs) === parsed[3],
           );
         }
         return false;
@@ -191,7 +196,8 @@ export class ReminderTracker {
         session.status === 'needs_attention' ||
         (session.status === 'running' &&
           prev !== undefined &&
-          (prev.status !== 'running' || (session.turnId !== undefined && session.turnId !== prev.turnId)));
+          (prev.status !== 'running' ||
+            (session.turnId !== undefined && session.turnId !== prev.turnId)));
       if (!startedNextTurn) return;
       const latestEnd = latestEnds.get(sid);
       if (latestEnd && this.seenTurnEndNotifIds.has(latestEnd.id)) {

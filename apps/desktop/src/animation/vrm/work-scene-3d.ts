@@ -10,14 +10,41 @@ const LOW_STOOL_TOP_Y = 0.14;
 const LOWER_TORSO_CLEARANCE = 0.024;
 const CODE_PALETTE = ['#8df2e6', '#c1b8ff', '#ffc1e0', '#ffe09e', '#86ccff'];
 const CODE_ROWS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
-  [[0, 22], [26, 30], [60, 42]],
-  [[12, 24], [40, 56]],
-  [[18, 34], [56, 26]],
-  [[18, 16], [38, 36], [78, 22]],
-  [[26, 40], [70, 18]],
-  [[12, 22], [38, 48]],
-  [[0, 32], [36, 52]],
-  [[14, 24], [42, 18], [64, 30]],
+  [
+    [0, 22],
+    [26, 30],
+    [60, 42],
+  ],
+  [
+    [12, 24],
+    [40, 56],
+  ],
+  [
+    [18, 34],
+    [56, 26],
+  ],
+  [
+    [18, 16],
+    [38, 36],
+    [78, 22],
+  ],
+  [
+    [26, 40],
+    [70, 18],
+  ],
+  [
+    [12, 22],
+    [38, 48],
+  ],
+  [
+    [0, 32],
+    [36, 52],
+  ],
+  [
+    [14, 24],
+    [42, 18],
+    [64, 30],
+  ],
 ];
 
 export interface WorkSceneCalibration {
@@ -46,11 +73,7 @@ function clamp(value: number, min: number, max: number): number {
 
 function createToonGradient(): THREE.DataTexture {
   // 3 阶清脆二次元卡通明暗阶梯
-  const data = new Uint8Array([
-    155, 155, 165, 255,
-    218, 218, 226, 255,
-    255, 255, 255, 255,
-  ]);
+  const data = new Uint8Array([155, 155, 165, 255, 218, 218, 226, 255, 255, 255, 255, 255]);
   const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
@@ -161,8 +184,16 @@ export class WorkScene3D {
     this.group.name = 'work-scene-3d';
     this.group.visible = false;
     this.gradientMap = createToonGradient();
-    this.outlineMat = new THREE.LineBasicMaterial({ color: STROKE_HEX, transparent: true, opacity: 0.65 });
-    this.holoFrameMat = new THREE.LineBasicMaterial({ color: 0x8be8ff, transparent: true, opacity: 0.85 });
+    this.outlineMat = new THREE.LineBasicMaterial({
+      color: STROKE_HEX,
+      transparent: true,
+      opacity: 0.65,
+    });
+    this.holoFrameMat = new THREE.LineBasicMaterial({
+      color: 0x8be8ff,
+      transparent: true,
+      opacity: 0.85,
+    });
 
     // 主代码屏 Canvas
     this.screenCanvas = document.createElement('canvas');
@@ -295,7 +326,10 @@ export class WorkScene3D {
     this.stoolGroup.add(footRing);
 
     // 蓝白双层圆润软垫以 seatGroup 的 y = 0 为标定基准。
-    const rimShell = this.mesh(new THREE.CylinderGeometry(STOOL_RIM_RADIUS, 0.15, 0.036, 22), ringTrimMat);
+    const rimShell = this.mesh(
+      new THREE.CylinderGeometry(STOOL_RIM_RADIUS, 0.15, 0.036, 22),
+      ringTrimMat,
+    );
     rimShell.scale.set(STOOL_RIM_SCALE_X, 1, 0.95);
     rimShell.position.y = -0.032;
     this.stoolSeatGroup.add(rimShell);
@@ -305,7 +339,11 @@ export class WorkScene3D {
     pad.position.y = -0.012;
     this.stoolSeatGroup.add(pad);
 
-    const topHighlight = this.mesh(new THREE.CylinderGeometry(0.124, 0.138, 0.008, 20), cushionTopMat, false);
+    const topHighlight = this.mesh(
+      new THREE.CylinderGeometry(0.124, 0.138, 0.008, 20),
+      cushionTopMat,
+      false,
+    );
     topHighlight.scale.set(1.04, 1, 0.94);
     topHighlight.position.y = -0.002;
     this.stoolSeatGroup.add(topHighlight);
@@ -451,10 +489,46 @@ export class WorkScene3D {
     });
 
     const specs = [
-      { x: -0.52, y: 0.44, z: 0.06, r: 0.013, speed: 0.45, phase: 0.2, drift: 0.014, diamond: false },
-      { x: -0.21, y: 0.42, z: -0.05, r: 0.011, speed: 0.52, phase: 2.1, drift: 0.012, diamond: true },
-      { x: -0.49, y: 0.72, z: -0.02, r: 0.010, speed: 0.38, phase: 4.0, drift: 0.015, diamond: true },
-      { x: -0.18, y: 0.80, z: -0.06, r: 0.012, speed: 0.42, phase: 5.3, drift: 0.011, diamond: false },
+      {
+        x: -0.52,
+        y: 0.44,
+        z: 0.06,
+        r: 0.013,
+        speed: 0.45,
+        phase: 0.2,
+        drift: 0.014,
+        diamond: false,
+      },
+      {
+        x: -0.21,
+        y: 0.42,
+        z: -0.05,
+        r: 0.011,
+        speed: 0.52,
+        phase: 2.1,
+        drift: 0.012,
+        diamond: true,
+      },
+      {
+        x: -0.49,
+        y: 0.72,
+        z: -0.02,
+        r: 0.01,
+        speed: 0.38,
+        phase: 4.0,
+        drift: 0.015,
+        diamond: true,
+      },
+      {
+        x: -0.18,
+        y: 0.8,
+        z: -0.06,
+        r: 0.012,
+        speed: 0.42,
+        phase: 5.3,
+        drift: 0.011,
+        diamond: false,
+      },
     ];
     for (const s of specs) {
       const geo = s.diamond
@@ -493,12 +567,14 @@ export class WorkScene3D {
     const localSkirtBottomY = seatedLocalHipsY - lowerGarmentDrop;
     const seatRadius = STOOL_RIM_RADIUS * STOOL_RIM_SCALE_X;
     const localTorsoBottomY = seatedLocalHipsY - (metrics.lowerTorso?.drop ?? 0);
-    const supportUnderTorso = !options?.hasPoseCorrectives
-      && (metrics.lowerTorso?.radius ?? 0) >= seatRadius
-      && localTorsoBottomY <= localSoleY;
-    const supportUnderSkirt = lowerGarmentDrop >= 0.12
-      && !options?.hasPoseCorrectives
-      && localSkirtBottomY <= localSoleY + 0.025;
+    const supportUnderTorso =
+      !options?.hasPoseCorrectives &&
+      (metrics.lowerTorso?.radius ?? 0) >= seatRadius &&
+      localTorsoBottomY <= localSoleY;
+    const supportUnderSkirt =
+      lowerGarmentDrop >= 0.12 &&
+      !options?.hasPoseCorrectives &&
+      localSkirtBottomY <= localSoleY + 0.025;
     this.stoolOnlyWhileSeated = options?.petId === 'deep-3d';
     // deepseek 的短腿会扫到坐垫，坐姿抬高 0.04 并沿用低凳标定。
     const seatedLift = this.stoolOnlyWhileSeated ? 0.04 : 0;
@@ -520,14 +596,19 @@ export class WorkScene3D {
     const seatedHeadY = metrics.headY + deltaY;
 
     // 长裙的坐垫沿裙底标定，并为弹簧骨和工作动作的下沉留出间隙。
-    const stoolTopY = supportUnderTorso || this.stoolOnlyWhileSeated
-      ? LOW_STOOL_TOP_Y
-      : supportUnderSkirt
-        ? clamp(localSkirtBottomY + seatOffsetY - 0.018, 0.14, 0.46)
-        : clamp(seatedHipsY - 0.016, 0.22, 0.46);
+    const stoolTopY =
+      supportUnderTorso || this.stoolOnlyWhileSeated
+        ? LOW_STOOL_TOP_Y
+        : supportUnderSkirt
+          ? clamp(localSkirtBottomY + seatOffsetY - 0.018, 0.14, 0.46)
+          : clamp(seatedHipsY - 0.016, 0.22, 0.46);
     const avoidTail = supportUnderSkirt && metrics.hasTail;
     // 给向右后垂落的尾巴让出坐垫边缘的摆动空间。
-    this.stoolGroup.position.set(seatX + (avoidTail ? -0.034 : 0.01), 0, seatZ + (avoidTail ? 0.031 : -0.03));
+    this.stoolGroup.position.set(
+      seatX + (avoidTail ? -0.034 : 0.01),
+      0,
+      seatZ + (avoidTail ? 0.031 : -0.03),
+    );
     const maxRadiusScale = avoidTail ? 0.81 : 0.88;
     const garmentRadius = metrics.lowerGarmentRadius || seatRadius;
     const radiusScale = supportUnderSkirt
@@ -547,7 +628,9 @@ export class WorkScene3D {
     // 尼禄的双手对准正前方的键位，键盘后沿给斗篷留出间隙。
     const compactReach = options?.petId === 'nero-padoru-3d';
     const kbYaw = this.seatYaw - (compactReach ? 0 : 0.12);
-    const kbReach = compactReach ? 0.265 : clamp(metrics.upperArmLen * 0.65 + metrics.forearmLen * 1.45, 0.21, 0.34);
+    const kbReach = compactReach
+      ? 0.265
+      : clamp(metrics.upperArmLen * 0.65 + metrics.forearmLen * 1.45, 0.21, 0.34);
     const kbX = seatX + Math.sin(kbYaw) * kbReach + (compactReach ? 0.015 : -0.012);
     const kbZ = seatZ + Math.cos(kbYaw) * kbReach + (compactReach ? 0 : 0.018);
     this.holoKbGroup.rotation.y = kbYaw;
@@ -674,8 +757,8 @@ export class WorkScene3D {
       const y = 34 + r * rowHeight - (scrollPx % rowHeight);
       ctx.fillStyle = '#6f9ad8';
       ctx.fillRect(40, y, 6, 4.5);
-      CODE_ROWS[idx].forEach(([offset, width], token) => {
-        ctx.fillStyle = CODE_PALETTE[(idx + token) % CODE_PALETTE.length];
+      CODE_ROWS[idx]!.forEach(([offset, width], token) => {
+        ctx.fillStyle = CODE_PALETTE[(idx + token) % CODE_PALETTE.length]!;
         ctx.fillRect(52 + offset, y, width, 4.8);
       });
     }
@@ -687,7 +770,10 @@ export class WorkScene3D {
     const amp = frame.phase === 'sprint' ? 1.25 : frame.phase === 'thinking' ? 0.55 : 0.9;
     for (let i = 0; i < 11; i++) {
       const barH = clamp(
-        8 + 24 * amp * (0.5 + 0.5 * Math.sin(i * 1.35 + frame.scroll * 0.16 + frame.elapsedMs * 0.004)),
+        8 +
+          24 *
+            amp *
+            (0.5 + 0.5 * Math.sin(i * 1.35 + frame.scroll * 0.16 + frame.elapsedMs * 0.004)),
         6,
         34,
       );
@@ -707,9 +793,7 @@ export class WorkScene3D {
     ctx.stroke();
 
     const progressAngle =
-      frame.completion > 0.02
-        ? Math.PI * 2
-        : ((frame.elapsedMs % 4000) / 4000) * Math.PI * 2;
+      frame.completion > 0.02 ? Math.PI * 2 : ((frame.elapsedMs % 4000) / 4000) * Math.PI * 2;
     ctx.strokeStyle = frame.completion > 0.02 ? '#98ffe2' : '#7ae3ff';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -792,12 +876,15 @@ export class WorkScene3D {
     ];
     ctx.strokeStyle = `rgba(148, 238, 255, ${0.28 + pulse * 0.62})`;
     ctx.lineWidth = thinking ? 1.8 : 1.3;
+    const [hubX, hubY] = nodes[6]!;
     for (let i = 0; i < 6; i++) {
+      const [x, y] = nodes[i]!;
+      const [nextX, nextY] = nodes[(i + 1) % 6]!;
       ctx.beginPath();
-      ctx.moveTo(nodes[i][0], nodes[i][1]);
-      ctx.lineTo(nodes[(i + 1) % 6][0], nodes[(i + 1) % 6][1]);
-      ctx.moveTo(nodes[i][0], nodes[i][1]);
-      ctx.lineTo(nodes[6][0], nodes[6][1]);
+      ctx.moveTo(x, y);
+      ctx.lineTo(nextX, nextY);
+      ctx.moveTo(x, y);
+      ctx.lineTo(hubX, hubY);
       ctx.stroke();
     }
 
@@ -871,7 +958,7 @@ export class WorkScene3D {
     // 漂浮深海气泡微动
     const tSec = frame.elapsedMs / 1000;
     for (const b of this.bubbles) {
-      const cycleY = ((tSec * b.speed * 0.14 + b.phase) % 0.22);
+      const cycleY = (tSec * b.speed * 0.14 + b.phase) % 0.22;
       b.mesh.position.set(
         b.baseX + Math.sin(tSec * 1.4 + b.phase) * b.drift,
         b.baseY + cycleY,
@@ -889,7 +976,7 @@ export class WorkScene3D {
 
     // 同步高亮浮空按下的键帽
     if (this.activeKeyIndex >= 0 && this.activeKeyIndex < this.keyCaps.length) {
-      const prev = this.keyCaps[this.activeKeyIndex];
+      const prev = this.keyCaps[this.activeKeyIndex]!;
       prev.material = prev.userData.defaultMat as THREE.Material;
       prev.position.y = prev.userData.baseY as number;
     }
@@ -898,7 +985,7 @@ export class WorkScene3D {
         frame.phase === 'confirm'
           ? this.keyCaps.length - 1
           : (frame.keyIndex * 5 + 3) % this.keyCaps.length;
-      const cap = this.keyCaps[idx];
+      const cap = this.keyCaps[idx]!;
       cap.material = this.keyGlowMat;
       cap.position.y = (cap.userData.baseY as number) - 0.003 * frame.keyGlow;
       this.activeKeyIndex = idx;

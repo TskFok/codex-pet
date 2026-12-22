@@ -22,7 +22,7 @@ class FaceBounds {
   }
 
   private center({ surface: { bindPositions }, offsets: [a, b, c] }: Face, axis: number) {
-    return (bindPositions[a + axis] + bindPositions[b + axis] + bindPositions[c + axis]) / 3;
+    return (bindPositions[a + axis]! + bindPositions[b + axis]! + bindPositions[c + axis]!) / 3;
   }
 
   private splitAxis(): number {
@@ -49,7 +49,8 @@ class FaceBounds {
       return;
     }
     for (const { surface, offsets } of this.faces) {
-      for (const offset of offsets) this.bounds.expandByPoint(point.fromArray(surface.skinnedPositions, offset));
+      for (const offset of offsets)
+        this.bounds.expandByPoint(point.fromArray(surface.skinnedPositions, offset));
     }
   }
 }
@@ -87,11 +88,24 @@ class CrossingFaces {
       for (const other of b.faces) {
         this.setTriangle(this.b, other);
         const { a: x, b: y, c: z } = this.b;
-        if (Math.max(x.x, y.x, z.x) < this.min.x || Math.min(x.x, y.x, z.x) > this.max.x
-          || Math.max(x.y, y.y, z.y) < this.min.y || Math.min(x.y, y.y, z.y) > this.max.y
-          || Math.max(x.z, y.z, z.z) < this.min.z || Math.min(x.z, y.z, z.z) > this.max.z) continue;
-        if (this.crosses(p, q, this.b) || this.crosses(q, r, this.b) || this.crosses(r, p, this.b)
-          || this.crosses(x, y, this.a) || this.crosses(y, z, this.a) || this.crosses(z, x, this.a)) return true;
+        if (
+          Math.max(x.x, y.x, z.x) < this.min.x ||
+          Math.min(x.x, y.x, z.x) > this.max.x ||
+          Math.max(x.y, y.y, z.y) < this.min.y ||
+          Math.min(x.y, y.y, z.y) > this.max.y ||
+          Math.max(x.z, y.z, z.z) < this.min.z ||
+          Math.min(x.z, y.z, z.z) > this.max.z
+        )
+          continue;
+        if (
+          this.crosses(p, q, this.b) ||
+          this.crosses(q, r, this.b) ||
+          this.crosses(r, p, this.b) ||
+          this.crosses(x, y, this.a) ||
+          this.crosses(y, z, this.a) ||
+          this.crosses(z, x, this.a)
+        )
+          return true;
       }
     }
     return false;
@@ -104,8 +118,11 @@ class CrossingFaces {
     this.ray.direction.divideScalar(length);
     if (!this.ray.intersectTriangle(a, b, c, false, this.hit)) return false;
     // 共面或只在顶点相接的蒙皮面没有互相穿过。
-    return this.hit.distanceToSquared(start) > 1e-14 && this.hit.distanceToSquared(end) > 1e-14
-      && this.hit.distanceToSquared(start) < length * length;
+    return (
+      this.hit.distanceToSquared(start) > 1e-14 &&
+      this.hit.distanceToSquared(end) > 1e-14 &&
+      this.hit.distanceToSquared(start) < length * length
+    );
   }
 }
 
@@ -133,17 +150,22 @@ export class SkinIntersections<Region extends string> {
       this.surfaces.push(surface);
       const index = mesh.geometry.getIndex()!;
       for (let i = 0; i < index.count; i += 3) {
-        const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+        const a = index.getX(i),
+          b = index.getX(i + 1),
+          c = index.getX(i + 2);
         // 关节混合权重带属于相连蒙皮。独立面使用三个顶点共有的区域。
-        const bit = surface.regions[a] & surface.regions[b] & surface.regions[c];
-        if (bit) groups[Math.log2(bit)].push({ surface, offsets: [a * 3, b * 3, c * 3] });
+        const bit = surface.regions[a]! & surface.regions[b]! & surface.regions[c]!;
+        if (bit) groups[Math.log2(bit)]!.push({ surface, offsets: [a * 3, b * 3, c * 3] });
       }
     });
     this.bounds = groups.map((faces, i) => {
       expect(faces.length, regions[i]).toBeGreaterThan(0);
       return new FaceBounds(faces);
     });
-    this.pairs = pairs.map(([a, b]) => [this.bounds[regions.indexOf(a)], this.bounds[regions.indexOf(b)]]);
+    this.pairs = pairs.map(([a, b]) => [
+      this.bounds[regions.indexOf(a)]!,
+      this.bounds[regions.indexOf(b)]!,
+    ]);
   }
 
   sample(): (string | undefined)[] {
@@ -151,6 +173,12 @@ export class SkinIntersections<Region extends string> {
     for (const surface of this.surfaces) surface.refit();
     for (const bounds of this.bounds) bounds.refit(this.point);
     return this.pairs.map(([a, b]) =>
-      this.probe.intersects(a, b) ? this.probe.hit.toArray().map((n) => n.toFixed(3)).join(', ') : undefined);
+      this.probe.intersects(a, b)
+        ? this.probe.hit
+            .toArray()
+            .map((n) => n.toFixed(3))
+            .join(', ')
+        : undefined,
+    );
   }
 }

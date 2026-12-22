@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { isVrmClipAvailable, SHARED_VRMA_CLIPS, VRM_CLIP_IDS, type VrmClipId } from '../assets/animations';
+import {
+  isVrmClipAvailable,
+  SHARED_VRMA_CLIPS,
+  VRM_CLIP_IDS,
+  type VrmClipId,
+} from '../assets/animations';
 import type { PetHitZone } from '../components/pet-interactions';
 import { FrameCadence } from '../diagnostics/frame-cadence';
 import type {
@@ -15,12 +20,7 @@ import type {
   PetSoundCue,
   PoseCorrectiveConfig,
 } from '../types';
-import {
-  DragLift,
-  dragLiftExpression,
-  drawDragHandFront,
-  type DragLiftPose,
-} from './drag-lift';
+import { DragLift, dragLiftExpression, drawDragHandFront, type DragLiftPose } from './drag-lift';
 import { EdgePeek, type EdgePeekPhase, type EdgePeekPose, type EdgePeekUrgency } from './edge-peek';
 import { PetEffects, type InteractionEffect } from './effects';
 import {
@@ -59,8 +59,14 @@ const BASE_CAMERA_Y = 1.38;
 const ALL_AVAILABLE_STATES: ReadonlySet<string> = new Set(VRM_CLIP_IDS);
 
 function isWorkExitState(state: string): state is WorkExitState {
-  return state === 'idle' || state === 'failed' || state === 'interrupted' ||
-    state === 'waiting' || state === 'review' || state === 'waving';
+  return (
+    state === 'idle' ||
+    state === 'failed' ||
+    state === 'interrupted' ||
+    state === 'waiting' ||
+    state === 'review' ||
+    state === 'waving'
+  );
 }
 
 interface RendererOptions {
@@ -137,7 +143,10 @@ function createGroundShadowMesh(): THREE.Mesh {
 }
 
 function canUseWebGl(canvas: HTMLCanvasElement): boolean {
-  if (typeof WebGL2RenderingContext === 'undefined' && typeof WebGLRenderingContext === 'undefined') {
+  if (
+    typeof WebGL2RenderingContext === 'undefined' &&
+    typeof WebGLRenderingContext === 'undefined'
+  ) {
     return false;
   }
   try {
@@ -148,9 +157,7 @@ function canUseWebGl(canvas: HTMLCanvasElement): boolean {
     }
     const gl = probe.getContext('webgl2') ?? probe.getContext('webgl');
     if (!gl) return false;
-    (gl as WebGLRenderingContext | WebGL2RenderingContext)
-      .getExtension('WEBGL_lose_context')
-      ?.loseContext();
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
     return true;
   } catch {
     return false;
@@ -286,7 +293,13 @@ export class PetRenderer {
         mount.rig.scene.add(asset.root);
         if (manifest.helmetFx?.angrySteam) mount.rig.camera.layers.enable(HELMET_STEAM_LAYER);
         else mount.rig.camera.layers.disable(HELMET_STEAM_LAYER);
-        mount.animator = new VrmAnimator(asset, manifest, mount.rig.scene, poseCorrectives, mount.rig.workScene);
+        mount.animator = new VrmAnimator(
+          asset,
+          manifest,
+          mount.rig.scene,
+          poseCorrectives,
+          mount.rig.workScene,
+        );
         mount.animator.playClip(this.resolveStateClip(this.state), true);
       } else if (this.options.loadAsset) {
         const asset = await loadFn(manifest, resolvedUrl, overrideUrls);
@@ -436,7 +449,11 @@ export class PetRenderer {
     return mount.rig.hitMask.classifyZone(x, y, mount.anchors);
   }
 
-  setExpression(expression: PetExpressionId, nowMs = performance.now(), options?: ExpressionOptions): boolean {
+  setExpression(
+    expression: PetExpressionId,
+    nowMs = performance.now(),
+    options?: ExpressionOptions,
+  ): boolean {
     if (this.options.staticFrame || !this.mounted) return false;
     return this.expressions.trigger(expression, nowMs, options);
   }
@@ -449,7 +466,11 @@ export class PetRenderer {
     return this.expressions.currentId;
   }
 
-  triggerInteractionEffect(effect: InteractionEffect, nowMs = performance.now(), duringIdleAction = false): void {
+  triggerInteractionEffect(
+    effect: InteractionEffect,
+    nowMs = performance.now(),
+    duringIdleAction = false,
+  ): void {
     if (this.options.staticFrame) return;
     if (!duringIdleAction) {
       this.effects.trigger(effect, nowMs);
@@ -516,7 +537,11 @@ export class PetRenderer {
     this.mouseReactionEnabled = enabled;
   }
 
-  handlePointer(event: PetPointerEvent, zone: PetHitZone | undefined, nowMs = performance.now()): PetSoundCue | undefined {
+  handlePointer(
+    event: PetPointerEvent,
+    zone: PetHitZone | undefined,
+    nowMs = performance.now(),
+  ): PetSoundCue | undefined {
     const previous = this.lastPointer;
     const moved = !previous || event.dx !== previous.dx || event.dy !== previous.dy;
     this.lastPointer = event;
@@ -525,10 +550,12 @@ export class PetRenderer {
     if (this.edgePeek.side && this.visible && !this.options.staticFrame) {
       // 原地点击透明区域时，继续沿用已有的悬停状态。
       if (
-        !event.hoveringPet && !event.hoveringBubble &&
+        !event.hoveringPet &&
+        !event.hoveringBubble &&
         (!previous || (!moved && !previous.hoveringPet && !previous.hoveringBubble)) &&
         event.pressed !== (previous?.pressed ?? false)
-      ) return undefined;
+      )
+        return undefined;
       const side = this.edgePeek.side;
       const reaction = this.edgePeek.handlePointer(event, nowMs);
       // 吸附到侧边后，记录鼠标位置以维持探头时的视线跟随。
@@ -554,7 +581,12 @@ export class PetRenderer {
     if (this.edgePeek.isActive(nowMs) || this.dragLift.isActive(nowMs)) return undefined;
     if (!this.canReactToMouse()) return undefined;
     const resolvedZone = zone ?? (event.hoveringPet ? this.hitZoneAt(event.x, event.y) : undefined);
-    const feedback = this.mouseReaction.handlePointer(event, resolvedZone, nowMs, this.mounted?.poseMask);
+    const feedback = this.mouseReaction.handlePointer(
+      event,
+      resolvedZone,
+      nowMs,
+      this.mounted?.poseMask,
+    );
     if (feedback?.effect) this.mouseEffects.trigger(feedback.effect, nowMs);
     if (feedback?.expression) {
       this.expressions.trigger(feedback.expression, nowMs, {
@@ -572,10 +604,14 @@ export class PetRenderer {
 
   playIdleAction(actionId: IdleActionId, nowMs = performance.now(), durationMs?: number): boolean {
     if (
-      this.options.staticFrame || !this.visible || !this.mounted ||
+      this.options.staticFrame ||
+      !this.visible ||
+      !this.mounted ||
       !isIdleActionAvailable(actionId, this.mounted.manifest.id) ||
-      this.edgePeek.isActive(nowMs) || this.dragLift.isActive(nowMs)
-    ) return false;
+      this.edgePeek.isActive(nowMs) ||
+      this.dragLift.isActive(nowMs)
+    )
+      return false;
     this.resetPointer();
     this.idleEffects.clear();
     this.explicitIdleAction = true;
@@ -591,7 +627,11 @@ export class PetRenderer {
   }
 
   interruptIdleAction(nowMs = performance.now()): void {
-    const canRest = this.visible && !this.options.staticFrame && this.idleChoreographyEnabled && this.state === 'idle';
+    const canRest =
+      this.visible &&
+      !this.options.staticFrame &&
+      this.idleChoreographyEnabled &&
+      this.state === 'idle';
     this.idleChoreographer.interrupt(canRest ? nowMs : undefined);
     this.clearIdlePlayback();
   }
@@ -600,7 +640,12 @@ export class PetRenderer {
     return this.idleChoreographer.activeAction;
   }
 
-  setState(state: string, nowMs: number, restart = false, options?: { taskFeedback?: boolean }): boolean {
+  setState(
+    state: string,
+    nowMs: number,
+    restart = false,
+    options?: { taskFeedback?: boolean },
+  ): boolean {
     if (!this.hasAnimation(state)) {
       if (state !== 'idle') this.interruptIdleAction(nowMs);
       return false;
@@ -616,14 +661,18 @@ export class PetRenderer {
 
     const covered = this.edgePeek.isActive(nowMs) || this.dragLift.isActive(nowMs);
     const canTransition = this.visible && !this.options.staticFrame && !covered;
-    const recoveryAt = canTransition && (state === 'idle' || state === 'running')
-      ? this.failureRecoveryAt ?? (prevState === 'failed' && this.failedPose ? nowMs : undefined)
-      : undefined;
+    const recoveryAt =
+      canTransition && (state === 'idle' || state === 'running')
+        ? (this.failureRecoveryAt ??
+          (prevState === 'failed' && this.failedPose ? nowMs : undefined))
+        : undefined;
     this.resetTaskFeedback();
     this.failureRecoveryAt = recoveryAt;
     this.taskCovered = feedbackEnabled && isTaskFeedbackState(state) && covered;
 
-    const gracefulExit = canTransition && isWorkExitState(state) &&
+    const gracefulExit =
+      canTransition &&
+      isWorkExitState(state) &&
       (prevState === 'running' || this.workChoreographer.isExiting) &&
       this.workChoreographer.beginExit(nowMs, state);
     if (gracefulExit) {
@@ -635,8 +684,8 @@ export class PetRenderer {
 
     this.animationStartedAt = nowMs;
     this.animationEnded = false;
-    this.forceClipRestart = (changed || restart) && !gracefulExit &&
-      (recoveryAt === undefined || recoveryAt === nowMs);
+    this.forceClipRestart =
+      (changed || restart) && !gracefulExit && (recoveryAt === undefined || recoveryAt === nowMs);
     this.forceMaskRefresh = true;
     if (this.options.staticFrame) {
       this.scheduleFrame();
@@ -878,7 +927,10 @@ export class PetRenderer {
   }
 
   private drawFrame(mount: Mount, timestamp: number, staticFrame?: boolean): void {
-    const dtSec = this.lastTickAt === undefined ? 1 / 30 : Math.max(0, Math.min(0.05, (timestamp - this.lastTickAt) / 1000));
+    const dtSec =
+      this.lastTickAt === undefined
+        ? 1 / 30
+        : Math.max(0, Math.min(0.05, (timestamp - this.lastTickAt) / 1000));
     this.lastTickAt = timestamp;
 
     // 衰减拖拽惯性
@@ -890,7 +942,8 @@ export class PetRenderer {
     const edge = staticFrame ? undefined : this.edgePeek.sample(timestamp);
     const drag = staticFrame || edge ? undefined : this.dragLift.sample(timestamp);
     const explicitExpression = staticFrame ? undefined : this.expressions.sample(timestamp);
-    const recovering = this.failureRecoveryAt !== undefined &&
+    const recovering =
+      this.failureRecoveryAt !== undefined &&
       timestamp - this.failureRecoveryAt < SHARED_VRMA_CLIPS['failed-recover'].durationMs;
     if (this.failureRecoveryAt !== undefined && !recovering) {
       this.failureRecoveryAt = undefined;
@@ -923,25 +976,35 @@ export class PetRenderer {
     const elapsedMs = staticFrame ? 0 : Math.max(0, timestamp - startedAt);
     const baseClip = this.resolveStateClip(state);
     const clipSpec = SHARED_VRMA_CLIPS[baseClip];
-    const durationMs = clipSpec.durationMs + (state === 'failed' && this.taskFeedbackEnabled ? FAILED_HOLD_MS : 0);
-    const finishedOnce = !staticFrame && !work && !recovering && !taskCovered &&
-      !clipSpec.loop && elapsedMs >= durationMs;
-    const task = hasTask && !work && !recovering && !taskCovered
-      ? this.taskFeedback.sample(state, elapsedMs)
-      : undefined;
+    const durationMs =
+      clipSpec.durationMs + (state === 'failed' && this.taskFeedbackEnabled ? FAILED_HOLD_MS : 0);
+    const finishedOnce =
+      !staticFrame &&
+      !work &&
+      !recovering &&
+      !taskCovered &&
+      !clipSpec.loop &&
+      elapsedMs >= durationMs;
+    const task =
+      hasTask && !work && !recovering && !taskCovered
+        ? this.taskFeedback.sample(state, elapsedMs)
+        : undefined;
     this.failedPose = !edge && state === 'failed' && task !== undefined && elapsedMs >= 1000;
 
     if (task?.particle) {
       const inward = edge && edge.dock > 0 ? -1 : 1;
       const x = mount.anchors ? mount.anchors.headX + inward * 0.09 : 0.5 + inward * 0.14;
       const y = mount.anchors ? mount.anchors.headY - 0.035 : 0.28;
-      this.taskEffects.trigger({
-        kind: task.particle,
-        x: Math.max(0.08, Math.min(0.92, x)),
-        y: Math.max(0.12, y),
-        count: 1,
-        bounce: 0,
-      }, timestamp);
+      this.taskEffects.trigger(
+        {
+          kind: task.particle,
+          x: Math.max(0.08, Math.min(0.92, x)),
+          y: Math.max(0.12, y),
+          count: 1,
+          bounce: 0,
+        },
+        timestamp,
+      );
     }
 
     let activeExpression: ExpressionSample | undefined;
@@ -961,7 +1024,7 @@ export class PetRenderer {
     if (edge) {
       targetClip = this.resolveEdgeClip(edge);
       // 探头时控制横移幅度，让双手仍贴近边框；受惊后保留缩回屏外的幅度。
-      const travel = edge.exposure < 0 ? 0.30 : 0.23;
+      const travel = edge.exposure < 0 ? 0.3 : 0.23;
       position.x = edge.dock * (0.92 - travel * edge.exposure);
       position.y = Math.abs(edge.dock) * (0.01 * edge.breath + 0.055 * edge.lift);
       rotation.z = edge.dock * (0.26 - 0.12 * Math.max(0, edge.exposure));
@@ -1018,9 +1081,15 @@ export class PetRenderer {
           alpha: Math.min(1, edge.lift * 1.4),
           priority: 4,
         };
-      } else if (explicitExpression && explicitExpression.priority >= (edge.phase === 'urgent' ? 4 : 3)) {
+      } else if (
+        explicitExpression &&
+        explicitExpression.priority >= (edge.phase === 'urgent' ? 4 : 3)
+      ) {
         activeExpression = explicitExpression;
-      } else if (edge.phase === 'urgent' && (state === 'interrupted' || task?.clipId === 'ask-nudge')) {
+      } else if (
+        edge.phase === 'urgent' &&
+        (state === 'interrupted' || task?.clipId === 'ask-nudge')
+      ) {
         activeExpression = task?.expression;
       } else if (edge.expression) {
         activeExpression = {
@@ -1089,8 +1158,10 @@ export class PetRenderer {
       const look = mount.rig
         ? mount.rig.workScene.getLookDirection(work.lookTarget, work.phaseMs)
         : {
-            lookX: work.lookTarget === 'user' ? 0.04 : work.lookTarget === 'keyboard' ? -0.22 : -0.56,
-            lookY: work.lookTarget === 'thought' ? -0.26 : work.lookTarget === 'keyboard' ? 0.42 : 0.06,
+            lookX:
+              work.lookTarget === 'user' ? 0.04 : work.lookTarget === 'keyboard' ? -0.22 : -0.56,
+            lookY:
+              work.lookTarget === 'thought' ? -0.26 : work.lookTarget === 'keyboard' ? 0.42 : 0.06,
           };
       lookX = look.lookX;
       lookY = look.lookY;
@@ -1105,7 +1176,9 @@ export class PetRenderer {
         };
       }
       if (work.effects.length > 0) {
-        const projected = mount.rig ? mount.rig.workScene.getProjectedAnchors(mount.rig.camera) : undefined;
+        const projected = mount.rig
+          ? mount.rig.workScene.getProjectedAnchors(mount.rig.camera)
+          : undefined;
         for (const effect of work.effects) {
           let x = effect.x;
           let y = effect.y;
@@ -1143,7 +1216,8 @@ export class PetRenderer {
       const wasExplicit = this.explicitIdleAction;
       this.explicitIdleAction &&= choreography.activeAction !== undefined;
       explicitIdleActionEnded = wasExplicit && !this.explicitIdleAction;
-      const autoAction = !wasExplicit && !this.explicitIdleAction ? choreography.activeAction : undefined;
+      const autoAction =
+        !wasExplicit && !this.explicitIdleAction ? choreography.activeAction : undefined;
       if (autoAction && autoAction !== this.lastAutoIdleAction) {
         this.lastAutoIdleAction = autoAction;
         this.options.onIdleActionStart?.(autoAction, timestamp);
@@ -1185,12 +1259,19 @@ export class PetRenderer {
       this.idleExpressionId = undefined;
     }
 
-    if (!staticFrame && !edge && !drag && !work && explicitExpression &&
-      (!activeExpression || explicitExpression.priority > activeExpression.priority)) {
+    if (
+      !staticFrame &&
+      !edge &&
+      !drag &&
+      !work &&
+      explicitExpression &&
+      (!activeExpression || explicitExpression.priority > activeExpression.priority)
+    ) {
       activeExpression = explicitExpression;
     }
 
-    const bounce = staticFrame || edge || work || drag?.active ? undefined : this.effects.bounceAt(timestamp);
+    const bounce =
+      staticFrame || edge || work || drag?.active ? undefined : this.effects.bounceAt(timestamp);
     if (bounce) {
       scaleX *= bounce.scaleX;
       scaleY *= bounce.scaleY;
@@ -1199,8 +1280,10 @@ export class PetRenderer {
 
     const command: VrmPoseCommand = {
       clipId: targetClip,
-      clipProgress: choreography?.activeAction && IDLE_ACTIONS[choreography.activeAction].onlyPets
-        ? choreography.progress : undefined,
+      clipProgress:
+        choreography?.activeAction && IDLE_ACTIONS[choreography.activeAction].onlyPets
+          ? choreography.progress
+          : undefined,
       expression: activeExpression?.id,
       expressionWeight: activeExpression?.alpha ?? 1,
       lookActive,
@@ -1268,10 +1351,17 @@ export class PetRenderer {
     if (choreography?.effect) {
       for (const effect of [choreography.effect, ...(choreography.additionalEffects ?? [])]) {
         const anchors = mount.anchors;
-        const origin = effect.anchor === 'face' && anchors
-          ? { x: anchors.headX, y: anchors.headY - 0.025 }
-          : effect.anchor === 'rightHand' ? anchors?.rightHand : undefined;
-        this.idleEffects.trigger(origin ? { ...effect, ...origin } : effect, timestamp, command.clipProgress !== undefined);
+        const origin =
+          effect.anchor === 'face' && anchors
+            ? { x: anchors.headX, y: anchors.headY - 0.025 }
+            : effect.anchor === 'rightHand'
+              ? anchors?.rightHand
+              : undefined;
+        this.idleEffects.trigger(
+          origin ? { ...effect, ...origin } : effect,
+          timestamp,
+          command.clipProgress !== undefined,
+        );
       }
     }
     this.drawFxOverlay(mount, timestamp, stageRect, activeExpression, drag, edge, staticFrame);
@@ -1282,9 +1372,16 @@ export class PetRenderer {
       finished: finishedOnce,
     };
     this.options.onDraw?.(performance.now(), state, sample);
-    if (explicitIdleActionEnded && this.mounted === mount) this.options.onIdleActionEnd?.(timestamp);
-    if (finishedOnce && !this.animationEnded && this.state === state &&
-      this.animationStartedAt === startedAt && this.visible && this.mounted === mount) {
+    if (explicitIdleActionEnded && this.mounted === mount)
+      this.options.onIdleActionEnd?.(timestamp);
+    if (
+      finishedOnce &&
+      !this.animationEnded &&
+      this.state === state &&
+      this.animationStartedAt === startedAt &&
+      this.visible &&
+      this.mounted === mount
+    ) {
       this.animationEnded = true;
       this.options.onAnimationEnd?.(state, timestamp);
     }
@@ -1320,7 +1417,12 @@ export class PetRenderer {
       const accentSide: 'left' | 'right' = edge && edge.dock > 0 ? 'left' : 'right';
       drawExpressionAccent(ctx, accentBounds, identity, activeExpression, true, 0.5, 1, accentSide);
     }
-    if (edge && edge.recoilFlash > 0 && typeof ctx.save === 'function' && typeof ctx.stroke === 'function') {
+    if (
+      edge &&
+      edge.recoilFlash > 0 &&
+      typeof ctx.save === 'function' &&
+      typeof ctx.stroke === 'function'
+    ) {
       const fromLeft = edge.dock < 0;
       const baseY = mount.anchors
         ? mount.anchors.headY * fxCanvas.height

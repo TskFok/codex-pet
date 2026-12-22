@@ -31,7 +31,8 @@ export function hasUrgentAttention(ctx: PetBindingContext): boolean {
   const allowSubagents = notifySubagentsEnabled(ctx);
   return Boolean(
     ctx.snapshot?.sessions.some(
-      (session) => session.status === 'needs_attention' && (allowSubagents || !isSubagentSession(session)),
+      (session) =>
+        session.status === 'needs_attention' && (allowSubagents || !isSubagentSession(session)),
     ),
   );
 }

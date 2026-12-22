@@ -56,7 +56,11 @@ it('深藏后按两段节奏试探偷瞄与得意坏笑，再缩回并开启下�
     const smugAt = reconAt + 1100; // 6320
     const reconUntil = smugAt + 1850; // 8170
 
-    expect(peek.sample(reconAt - 1)).toMatchObject({ phase: 'hiding', clipKind: 'hide', exposure: 0 });
+    expect(peek.sample(reconAt - 1)).toMatchObject({
+      phase: 'hiding',
+      clipKind: 'hide',
+      exposure: 0,
+    });
 
     const shyStart = peek.sample(reconAt)!;
     expect(shyStart).toMatchObject({
@@ -162,7 +166,9 @@ it('两段抓包：首次点击惊跳嘴硬缩回，5.5秒内再点切换 wink �
   // 过渡到后半段后缩回深藏
   peek.sample(c1 + 350);
   expect(peek.sample(c1 + EDGE_CAUGHT_STARTLE_MS + 200)!.phase).toBe('hiding');
-  expect(edgeMaskReference(peek.sample(c1 + EDGE_CAUGHT_STARTLE_MS + 200)!)).toEqual(edgeMaskReference(hiding));
+  expect(edgeMaskReference(peek.sample(c1 + EDGE_CAUGHT_STARTLE_MS + 200)!)).toEqual(
+    edgeMaskReference(hiding),
+  );
 
   // 5.5 秒内第 2 次点击：surrender（大方探身 + wink 认输）
   const c2 = 4000;
@@ -175,9 +181,16 @@ it('两段抓包：首次点击惊跳嘴硬缩回，5.5秒内再点切换 wink �
 
   // 紧急提醒立刻抢占
   peek.setUrgent(true, c2 + 500);
-  expect(peek.sample(c2 + 800)).toMatchObject({ phase: 'urgent', clipKind: 'caught', exposure: 0.96 });
+  expect(peek.sample(c2 + 800)).toMatchObject({
+    phase: 'urgent',
+    clipKind: 'caught',
+    exposure: 0.96,
+  });
   peek.setUrgent(false, c2 + EDGE_CAUGHT_SURRENDER_MS + 100);
-  expect(peek.sample(c2 + EDGE_CAUGHT_SURRENDER_MS + 400)).toMatchObject({ phase: 'hiding', exposure: 0 });
+  expect(peek.sample(c2 + EDGE_CAUGHT_SURRENDER_MS + 400)).toMatchObject({
+    phase: 'hiding',
+    exposure: 0,
+  });
 });
 
 it('深藏潜伏期按节拍吐出单颗小鲸鱼换气泡泡线索', () => {
@@ -196,11 +209,17 @@ it('贴边时用招手回应待处理请求，用失落探头提醒失败', () =
   peek.setState({ side: 'right', dragging: false }, 0);
   peek.setUrgent('attention', 600);
   expect(peek.sample(900)).toMatchObject({
-    phase: 'urgent', clipKind: 'caught', expression: 'confused', exposure: 0.96,
+    phase: 'urgent',
+    clipKind: 'caught',
+    expression: 'confused',
+    exposure: 0.96,
   });
   peek.setUrgent('failed', 1000);
   expect(peek.sample(1300)).toMatchObject({
-    phase: 'urgent', clipKind: 'peek', expression: 'sad', exposure: 0.96,
+    phase: 'urgent',
+    clipKind: 'peek',
+    expression: 'sad',
+    exposure: 0.96,
   });
   peek.setUrgent(false, 1400);
   expect(peek.sample(1700)).toMatchObject({ phase: 'hiding' });
