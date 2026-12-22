@@ -382,12 +382,34 @@ fn update_hit_region(
         .map_err(|e| e.to_string())
 }
 
-fn serve_pet_asset(uri_path: &str) -> tauri::http::Response<Vec<u8>> {
+/// 应用窗口的页面源，与 Tauri 解析 `WebviewUrl::App` 的规则一致：开发态为 `devUrl`，打包后为内置协议。
+fn app_origin(dev_url: Option<&tauri::Url>) -> String {
+    match dev_url {
+        Some(url) if tauri::is_dev() => url.origin().ascii_serialization(),
+        _ if cfg!(windows) => "http://tauri.localhost".into(),
+        _ => "tauri://localhost".into(),
+    }
+}
+
+fn pet_asset_content_type(path: &str) -> &'static str {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        // VRM 与 VRMA 都是 GLB 容器，没有单独注册的媒体类型。
+        Some("vrm" | "vrma" | "glb") => "model/gltf-binary",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `allowed_origin` 不能省略：页面与 `pet-asset` 不同源，前端用 `fetch` 读取模型必须通过 CORS 校验。
+fn serve_pet_asset(uri_path: &str, allowed_origin: &str) -> tauri::http::Response<Vec<u8>> {
     let error_response = |status: u16, msg: &str| {
         tauri::http::Response::builder()
             .status(status)
             .header("Content-Type", "text/plain; charset=utf-8")
-            .header("Access-Control-Allow-Origin", "*")
+            .header("Access-Control-Allow-Origin", allowed_origin)
             .body(msg.as_bytes().to_vec())
             .unwrap()
     };
@@ -405,9 +427,9 @@ fn serve_pet_asset(uri_path: &str) -> tauri::http::Response<Vec<u8>> {
     match pet_core::pet_package::load_pet_file(&paths.pets.join(pet_id), rel_path) {
         Ok(bytes) => tauri::http::Response::builder()
             .status(200)
-            .header("Content-Type", "model/gltf-binary")
+            .header("Content-Type", pet_asset_content_type(rel_path))
             .header("Cache-Control", "private, max-age=3600")
-            .header("Access-Control-Allow-Origin", "*")
+            .header("Access-Control-Allow-Origin", allowed_origin)
             .body(bytes)
             .unwrap(),
         Err(err) => error_response(404, &err.to_string()),
@@ -417,8 +439,9 @@ fn serve_pet_asset(uri_path: &str) -> tauri::http::Response<Vec<u8>> {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_autostart::Builder::new().build())
-        .register_uri_scheme_protocol("pet-asset", |_ctx, request| {
-            serve_pet_asset(request.uri().path())
+        .register_uri_scheme_protocol("pet-asset", |ctx, request| {
+            let origin = app_origin(ctx.app_handle().config().build.dev_url.as_ref());
+            serve_pet_asset(request.uri().path(), &origin)
         });
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(false);
@@ -519,6 +542,52 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod pet_asset_tests {
+    use super::*;
+
+    #[test]
+    fn content_type_follows_the_file_extension() {
+        for path in ["model.vrm", "anims/sit.vrma", "prop.glb", "MODEL.VRM"] {
+            assert_eq!(pet_asset_content_type(path), "model/gltf-binary", "{path}");
+        }
+        for path in ["pet.json", "vrm", "anims.vrm/readme"] {
+            assert_eq!(
+                pet_asset_content_type(path),
+                "application/octet-stream",
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn app_origin_matches_the_window_page() {
+        let bundled = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        assert_eq!(app_origin(None), bundled);
+        let dev_url = tauri::Url::parse("http://127.0.0.1:1420/index.html").unwrap();
+        let expected = if tauri::is_dev() {
+            "http://127.0.0.1:1420"
+        } else {
+            bundled
+        };
+        assert_eq!(app_origin(Some(&dev_url)), expected);
+    }
+
+    #[test]
+    fn responses_only_allow_the_app_origin() {
+        let response = serve_pet_asset("/missing-path", "tauri://localhost");
+        assert_eq!(response.status(), 400);
+        assert_eq!(
+            response.headers()["Access-Control-Allow-Origin"],
+            "tauri://localhost"
+        );
+    }
 }
 
 #[cfg(test)]
