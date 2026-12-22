@@ -1,6 +1,6 @@
 # 桌宠 3D 模型包格式（VRM 1.0 / 0.x）
 
-应用已全面升级为基于 **VRM + 共享 `.vrma` 动作库 + Three.js WebGL2** 的纯 3D 桌宠渲染架构。每个宠物包由 UTF-8 编码的 `pet.json`（第 2 版清单）与主 `.vrm` 角色模型（及可选的 `.vrma` 覆盖动画）组成。
+每个宠物包由 UTF-8 编码的 `pet.json`（第 2 版清单）与主 `.vrm` 角色模型（及可选的 `.vrma` 覆盖动画）组成。
 
 ## 第 2 版清单（`pet.json`）
 
@@ -74,17 +74,22 @@
 
 ## 共享 `.vrma` 动作库
 
-应用内置 22 个标准 `VRMC_vrm_animation` v1.0 共享动作（位于 `apps/desktop/src/assets/animations/`），所有 VRM 角色自动复用，无需逐模型重制动画：
+应用内置一套标准 `VRMC_vrm_animation` v1.0 共享动作，所有 VRM 角色自动复用，无需逐模型重制动画。常用动作名如下，可在 `animationOverrides` 中按名称覆盖：
 
 - **基础与任务**：`idle`、`running-right`、`running-left`、`running`、`waving`、`jumping`、`waiting`、`review`、`failed`、`stretch`
 - **坐姿与休息**：`sit-enter`、`sit-idle`（坐姿晃脚）、`sit-doze`（坐姿打盹）、`sit-exit`、`sleep-curl`（蜷缩打盹）
 - **全 3D 工位办公**：`work-typing`、`work-sprint`、`work-think`、`work-confirm`
 - **桌宠交互**：`drag-dangle`（被拎悬空扑腾挣扎）、`edge-peek-left`、`edge-peek-right`
 
-可通过 `node scripts/desktop-pet/generate-vrma.mjs` 重新生成基础 `.vrma` 动作，或在 Blender 中导入并艺术精修后直接覆盖替换。
+## 导入宠物
 
-## 导入与协议加载
+**单个 `.vrm` 模型**：在「设置 → 常规」点击「导入 VRM 模型」。应用会校验文件、读取模型名称、生成默认的 `pet.json`，并自动切换到该宠物。
 
-- **一键单文件导入**：`pet_core::pet_package::import_pet_to_library_with_reserved` 同时支持导入完整目录包或单个 `.vrm` 文件；导入单文件时会自动校验 GLB/VRM 头、提取模型元信息名称并生成默认 `pet.json`，原子发布到 `AppPaths::pets/<id>/`。
-- **零 Base64 二进制流加载**：桌面端注册了 Tauri 自定义协议 `pet-asset://`（Windows 为 `http://pet-asset.localhost`），按 `pet_core::pet_package::load_pet_file` 校验安全路径后直接返回 `model/gltf-binary` 原始字节流。
-- **旧配置平滑迁移**：历史 `preferences.json` 中指向已退役内置宠物（`yueying-cape-dancer`、`deepseek-whale-maid`、`deepseek-whale-maid-3d`、`chibi-starter-vrm`）的配置会在加载时自动回退至默认 3D 宠物 `chatgpt-dragon-3d`。
+**完整宠物包**：设置页暂时只能选择单个 `.vrm` 文件。带有自定义 `pet.json` 或动作的宠物包需手动放入数据目录，文件夹名必须与 `pet.json` 中的 `id` 相同：
+
+| 系统 | 目录 |
+| --- | --- |
+| macOS | `~/Library/Application Support/Codex Pet/pets/<id>/` |
+| Windows | `%LOCALAPPDATA%\Codex Pet\pets\<id>\` |
+
+放好后重启桌宠，再到设置的「当前宠物」中选择。没有出现在列表中时，请检查 `id` 与文件夹名是否一致、清单字段是否符合上文要求。

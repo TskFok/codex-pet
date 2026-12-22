@@ -42,6 +42,6 @@ Host 无法直接调用 Client uiWorkspace：Remote 能力和事件均由构建�
 
 补丁在 whenReady 前排队 `dsh://session/<编码ID>`，处理 Windows second-instance；工作区未就绪或渲染重载时目标不提前消费。Client 通过经主窗口/主 frame/原点验证的 IPC 读取目标，保留引用并等待 sessions.retain(...).ready 成功后调用 uiWorkspace.openSession；不存在目标确认 unavailable，保留原选择。Client 来自本包正式模块工厂，没有私有反射或自造跨 Remote 事件。
 
-`openHarnessSession(sessionId)` 默认返回 unavailable；调用方显式提供已确认安装补丁的 launcher 后才能请求。requested 只表示系统接收深链请求，不能代替实际 UI 定位证据。补丁的实际系统协议注册、浏览器 apply、冷热隐藏与 Windows 定位仍在发行阻断清单。
+`openHarnessSession(sessionId)` 默认返回 unavailable；调用方显式提供已确认安装补丁的 launcher 后才能请求。requested 只表示系统接收深链请求，不能代替实际 UI 定位证据。补丁的实际系统协议注册、浏览器 apply、冷热隐藏与 Windows 定位仍未验证。
 
-开发检查：根 `pnpm test`、`pnpm typecheck`、`pnpm build` 实际执行本包；Vitest 空集失败，build 会加载 Host/Client 构建产物验证入口。详见[验证记录](../../docs/validation/desktop-pet/harness.md)。
+开发检查：根 `pnpm test`、`pnpm typecheck`、`pnpm build` 实际执行本包；Vitest 空集失败，build 会加载 Host/Client 构建产物验证入口。版本与能力证据见 [compatibility.json](compatibility.json)。
