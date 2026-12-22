@@ -18,6 +18,7 @@ const report = Boolean(baseline || process.env.VRMA_CLEARANCE_REPORT);
 const sides = ['left', 'right'] as const;
 const tolerance = 0.015;
 const dt = 1 / 60;
+const heightBuckets = 128;
 const dragonManifest = builtinPets.get('chatgpt-dragon-3d')!.manifest;
 const neroManifest = builtinPets.get('nero-padoru-3d')!.manifest;
 const deepManifest = builtinPets.get('deep-3d')!.manifest;
@@ -63,6 +64,10 @@ class SkinnedSurface {
   private readonly morphs: { index: number; vertices: Uint32Array; deltas: Float32Array }[] = [];
   private readonly faceIndices: Uint32Array;
   private readonly armProbes: MeshProbe[];
+  private readonly faceBuckets: Uint8Array;
+  private readonly bucketStarts = new Uint32Array(heightBuckets + 1);
+  private bucketFaces = new Uint32Array(0);
+  private bucketsReady = false;
   private readonly ray = new THREE.Ray();
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
@@ -129,6 +134,7 @@ class SkinnedSurface {
     const faceCount = faces.length / 3;
     expect(faceCount).toBeGreaterThan(8000);
     this.faceIndices = Uint32Array.from(faces);
+    this.faceBuckets = new Uint8Array(faceCount * 2);
 
     const vertexCount = vertexIds.length;
     this.basePositions = new Float32Array(vertexCount * 3);
@@ -294,6 +300,7 @@ class SkinnedSurface {
     this.minY = minY;
     this.maxY = maxY;
     this.maxR = Math.sqrt(maxR2);
+    this.bucketsReady = false;
     return arms;
   }
 
@@ -305,6 +312,33 @@ class SkinnedSurface {
       sampleMeshProbe(probe, this.inverse);
       yield [`蒙皮顶点 ${probe.index}`, probe.point] as const;
     }
+  }
+
+  private heightBucket(y: number): number {
+    const span = this.maxY - this.minY;
+    return span > 0 ? Math.min(heightBuckets - 1, Math.floor((y - this.minY) / span * heightBuckets)) : 0;
+  }
+
+  /** 按高度登记三角面覆盖的区间。分桶函数随高度单调，跨过采样高度的面必在对应桶内，不会漏检。 */
+  private buildHeightBuckets(): void {
+    const { faceIndices: faces, faceBuckets, bucketStarts: starts, positions: pos } = this;
+    starts.fill(0);
+    for (let f = 0, r = 0; f < faces.length; f += 3, r += 2) {
+      const ay = pos[faces[f] * 3 + 1];
+      const by = pos[faces[f + 1] * 3 + 1];
+      const cy = pos[faces[f + 2] * 3 + 1];
+      const low = faceBuckets[r] = this.heightBucket(Math.min(ay, by, cy));
+      const high = faceBuckets[r + 1] = this.heightBucket(Math.max(ay, by, cy));
+      for (let bucket = low; bucket <= high; bucket++) starts[bucket + 1]++;
+    }
+    for (let bucket = 0; bucket < heightBuckets; bucket++) starts[bucket + 1] += starts[bucket];
+    const total = starts[heightBuckets];
+    if (this.bucketFaces.length < total) this.bucketFaces = new Uint32Array(total * 2);
+    const next = starts.slice(0, heightBuckets);
+    for (let f = 0, r = 0; f < faces.length; f += 3, r += 2) {
+      for (let bucket = faceBuckets[r]; bucket <= faceBuckets[r + 1]; bucket++) this.bucketFaces[next[bucket]++] = f;
+    }
+    this.bucketsReady = true;
   }
 
   penetration(point: THREE.Vector3): number {
@@ -322,7 +356,11 @@ class SkinnedSurface {
     let bestRadius = pointRadius;
     const pos = this.positions;
     const faces = this.faceIndices;
-    for (let f = 0; f < faces.length; f += 3) {
+    if (!this.bucketsReady) this.buildHeightBuckets();
+    const bucket = this.heightBucket(py);
+    const end = this.bucketStarts[bucket + 1];
+    for (let entry = this.bucketStarts[bucket]; entry < end; entry++) {
+      const f = this.bucketFaces[entry];
       const ia = faces[f] * 3;
       const ib = faces[f + 1] * 3;
       const ic = faces[f + 2] * 3;
@@ -544,11 +582,15 @@ it('真实 deepseek VRM 的十一种表情、自动眨眼和四向视线驱动�
     for (const [lookX, lookY, target] of [
       [1, 0, 'lookLeft'], [-1, 0, 'lookRight'], [0, -1, 'lookUp'], [0, 1, 'lookDown'],
     ] as const) {
+      // 随机眨眼会短暂屏蔽视线形态键，取整段峰值，避免恰好在闭眼那一帧检查。
+      const lookMorph = body.morphTargetDictionary![`Face.${target}`];
+      let lookPeak = 0;
       for (let frame = 0; frame < 40; frame++) {
         animator.update(dt, { clipId: 'idle', lookActive: true, lookX, lookY });
+        lookPeak = Math.max(lookPeak, body.morphTargetInfluences![lookMorph]);
       }
       expect(manager.getValue(target), target).toBeGreaterThan(0.1);
-      expect(body.morphTargetInfluences![body.morphTargetDictionary![`Face.${target}`]]).toBeGreaterThan(0.1);
+      expect(lookPeak, target).toBeGreaterThan(0.1);
     }
   } finally {
     animator.dispose(scene);

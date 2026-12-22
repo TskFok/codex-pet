@@ -829,7 +829,10 @@ mod tests {
         )
         .unwrap();
 
-        fs::File::open(&rollout)
+        // Windows 修改文件时间需要写权限，只读句柄会被拒绝访问。
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&rollout)
             .unwrap()
             .set_modified(std::time::SystemTime::now() - Duration::from_secs(2))
             .unwrap();
