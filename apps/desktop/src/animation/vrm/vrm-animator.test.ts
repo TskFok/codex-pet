@@ -117,7 +117,9 @@ it('Mio 的专属动作加强猫耳与短发横向惯性，裙摆沿用通用惯
     bone: { name },
     settings: { gravityDir: new THREE.Vector3(0, -1, 0), gravityPower: 0.01 },
   }));
-  Object.defineProperty(asset.vrm, 'springBoneManager', { value: { joints } });
+  Object.defineProperty(asset.vrm, 'springBoneManager', {
+    value: { joints, reset: vi.fn(), update: vi.fn() },
+  });
   const animator = new VrmAnimator(asset, { ...manifest, id: 'mio-3d' }, scene);
   const observed: number[][] = [];
   vi.mocked(asset.vrm.update).mockImplementation(() => {

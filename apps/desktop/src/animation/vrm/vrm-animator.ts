@@ -109,6 +109,9 @@ function quatFromWxyz(wxyz: readonly number[]): THREE.Quaternion {
   return new THREE.Quaternion(wxyz[1], wxyz[2], wxyz[3], wxyz[0]).normalize();
 }
 
+/** 首帧静置弹簧的步数（每步 1/60 秒）。实测约 45 步后裙摆与自然坐下的形状相差不到 0.3°。 */
+const SPRING_SETTLE_STEPS = 60;
+
 export class VrmAnimator {
   private readonly mixer: THREE.AnimationMixer;
   private readonly armClearance?: ArmClearance;
@@ -144,6 +147,7 @@ export class VrmAnimator {
   private currentClip?: VrmClipId;
   private currentAction?: THREE.AnimationAction;
   private clipFinished = false;
+  private springsReady = false;
   private blinkTimer = 2.4;
   private blinkPhase = -1;
   private lookSmoothed = new THREE.Vector2(0, 0);
@@ -610,6 +614,17 @@ export class VrmAnimator {
       for (const joint of springManager.joints) {
         joint.settings.gravityDir.set(0, -1, 0);
       }
+    }
+    if (springManager && !this.springsReady) {
+      // 弹簧仍记着载入时的位置：three-vrm 读入 VRM 1.0 时未先更新世界矩阵，之后模型又经过缩放、平移
+      // 并换上首个动作的姿态。须按首帧姿态重置，否则尾巴、头发与裙摆会先翻到错误的一侧再甩回来。
+      this.asset.vrm.humanoid.update();
+      this.asset.root.updateMatrixWorld(true);
+      springManager.reset();
+      // 重置得到的是站姿下垂的裙摆。以坐姿开场时它会穿过抬起的大腿，首次碰撞便把下摆整节掀翻，
+      // 十几帧后才落回腿面。因此显示前先在首帧姿态下静置，直到与碰撞体达到平衡。
+      for (let step = 0; step < SPRING_SETTLE_STEPS; step++) springManager.update(1 / 60);
+      this.springsReady = true;
     }
     if (rhythmic) {
       for (const { settings, power, gain } of this.rhythmJoints) {
