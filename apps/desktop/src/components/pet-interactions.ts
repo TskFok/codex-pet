@@ -717,7 +717,10 @@ export class PetInteractionController {
     nowMs: number,
     context: InteractionContext,
     edge?: EdgeSide | null,
+    moved = true,
   ): InteractionOutcome | undefined {
+    // 贴边时原地提起又放下，直接躲回去。
+    if (edge && !moved) return undefined;
     if (edge) {
       return {
         expression: 'shy',
@@ -740,12 +743,15 @@ export class PetInteractionController {
       expressionDurationMs: 2200,
       effect: { x: 0.5, y: 0.72, kind: 'sparkle', bounce: 0.9, count: 4 },
       sound: 'drag_drop',
-      bubble: this.makeBubble(
-        `${context.petName} · 安顿好啦`,
-        this.interactionLine(context.petId, 'drag'),
-        [],
-        nowMs + 2400,
-      ),
+      // 台词都在说新位置，原地放下时不说。
+      bubble: moved
+        ? this.makeBubble(
+            `${context.petName} · 安顿好啦`,
+            this.interactionLine(context.petId, 'drag'),
+            [],
+            nowMs + 2400,
+          )
+        : undefined,
     };
   }
 

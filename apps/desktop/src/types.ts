@@ -163,6 +163,8 @@ export interface PetDragMoveEvent {
 
 export interface PetDragEndEvent {
   edge: EdgeSide | null;
+  /** 为 false 表示只是原地提起又放下。 */
+  moved?: boolean;
   dx?: number;
   dy?: number;
 }

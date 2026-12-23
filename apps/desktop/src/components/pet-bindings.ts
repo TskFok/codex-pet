@@ -203,7 +203,10 @@ export function bindReminder(
   subscribe(listen<PetClickEvent>('pet:click', (event) => handlePetClick(event.payload)));
   if (!validationState) {
     subscribe(
-      listen<PetPointerEvent>('pet:pointer', (event) => activity.handlePointer(event.payload)),
+      listen<PetPointerEvent>('pet:pointer', (event) => {
+        edge.trackPointer(event.payload);
+        activity.handlePointer(event.payload);
+      }),
     );
     subscribe(
       listen<PetDragMoveEvent>('pet:drag-move', (event) => edge.handleDragMove(event.payload)),

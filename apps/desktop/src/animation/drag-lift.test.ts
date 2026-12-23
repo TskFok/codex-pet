@@ -4,11 +4,7 @@ import {
   DRAG_LIFT_EXIT_MS,
   DragLift,
   dragLiftExpression,
-  dragLiftMaskBounds,
-  dragLiftTransform,
-  drawDragGroundShadow,
-  drawDragHandBack,
-  drawDragHandFront,
+  drawDragAccents,
 } from './drag-lift';
 
 it('提起和松手按平滑过渡进出，松手完成后释放状态机', () => {
@@ -24,19 +20,17 @@ it('提起和松手按平滑过渡进出，松手完成后释放状态机', () =
   expect(mid.active).toBe(true);
   expect(mid.entrance).toBeGreaterThan(0.5);
   expect(mid.entrance).toBeLessThan(1);
-  expect(mid.liftOffsetY).toBeLessThan(0);
+  expect(mid.offsetY).toBeGreaterThan(0);
 
   const full = lift.sample(100 + DRAG_LIFT_ENTER_MS)!;
   expect(full.entrance).toBe(1);
-  expect(full.pinch).toBe(1);
-  expect(full.handLift).toBe(0);
   expect(full.scaleY).toBeGreaterThan(1);
   expect(full.scaleX).toBeLessThan(1);
 
-  // 提起后浮现惊叹放射块与扑腾弧线，且保持略向左倾斜的悬吊基准姿势
+  // 提起后浮现惊叹放射块与扑腾弧线，静止时只有小幅扭动
   const held = lift.sample(650)!;
   expect(held.accentAlpha).toBeGreaterThan(0.8);
-  expect(held.swingAngle).toBeLessThan(0);
+  expect(Math.abs(held.swingAngle)).toBeLessThan(0.2);
 
   // 松手后平滑收手，并在过渡结束后彻底退出
   lift.setDragging(false, 700);
@@ -45,7 +39,7 @@ it('提起和松手按平滑过渡进出，松手完成后释放状态机', () =
   expect(exiting.active).toBe(false);
   expect(exiting.entrance).toBeGreaterThan(0);
   expect(exiting.entrance).toBeLessThan(1);
-  expect(exiting.handLift).toBeGreaterThan(0);
+  expect(exiting.offsetY).toBeLessThan(held.offsetY);
   expect(exiting.accentAlpha).toBeLessThan(held.accentAlpha);
 
   expect(lift.sample(700 + DRAG_LIFT_EXIT_MS + 10)).toBeUndefined();
@@ -67,7 +61,6 @@ it('拖拽位移驱动阻尼钟摆惯性摆动，方向正确且对极端跃变�
   lift.pushMotion(45, 0, 400);
   const rightDrag = lift.sample(435)!;
   expect(rightDrag.swingAngle).toBeGreaterThan(calmAt435 + 0.05);
-  expect(rightDrag.handTilt).toBeGreaterThan(0);
 
   // 重置并向左急拖（dx < 0），悬吊底部应向右甩（同一时刻摆角明显小于静止悬吊）
   lift.reset();
@@ -76,20 +69,19 @@ it('拖拽位移驱动阻尼钟摆惯性摆动，方向正确且对极端跃变�
   lift.pushMotion(-50, 0, 400);
   const leftDrag = lift.sample(435)!;
   expect(leftDrag.swingAngle).toBeLessThan(calmAt435 - 0.05);
-  expect(leftDrag.handTilt).toBeLessThan(0);
 
   // 极端位移被严格钳制，不出现无限翻转或 NaN
   lift.pushMotion(9999, -9999, 450);
   const extreme = lift.sample(480)!;
   expect(Number.isFinite(extreme.swingAngle)).toBe(true);
-  expect(Math.abs(extreme.swingAngle)).toBeLessThanOrEqual(0.48);
-  expect(extreme.liftOffsetY).toBeLessThan(-0.15);
-  expect(extreme.liftOffsetY).toBeGreaterThan(-0.35);
+  expect(Math.abs(extreme.swingAngle)).toBeLessThanOrEqual(0.36);
+  expect(extreme.offsetY).toBeGreaterThan(0.15);
+  expect(extreme.offsetY).toBeLessThan(0.35);
 
-  // 停手悬停后阻尼衰减回到基准斜悬角度附近（含小幅挣扎扭动）
+  // 停手悬停后阻尼衰减回到水平附近（含小幅挣扎扭动）
   for (let t = 500; t <= 2200; t += 25) lift.sample(t);
   const settled = lift.sample(2225)!;
-  expect(Math.abs(settled.swingAngle - -0.13)).toBeLessThan(0.14);
+  expect(Math.abs(settled.swingAngle)).toBeLessThan(0.14);
 });
 
 it('提起挣扎初期触发惊讶表情，长时间悬空切换生气表情并维持交替挥手节律', () => {
@@ -110,27 +102,34 @@ it('提起挣扎初期触发惊讶表情，长时间悬空切换生气表情并�
   expect(dragLiftExpression(releasing)).toBeUndefined();
 });
 
-it('掩码包络向上覆盖虚拟手并钳制在画布内，精简绘图上下文不报错', () => {
-  const bounds = { x: 40, y: 263, width: 160, height: 173 };
-  const maskRect = dragLiftMaskBounds(bounds, 240, 440);
-  expect(maskRect.x).toBe(0);
-  expect(maskRect.y).toBeLessThan(210);
-  expect(maskRect.x + maskRect.width).toBe(240);
-  expect(maskRect.y + maskRect.height).toBe(440);
+it('腰部移向抓取点，抓得过低、过偏时仍保证双脚离地且不出窗口', () => {
+  const liftedTo = (grip?: { x: number; y: number }) => {
+    const lift = new DragLift();
+    lift.setGrip(grip);
+    lift.setDragging(true, 0);
+    return lift.sample(DRAG_LIFT_ENTER_MS)!;
+  };
+  const aimed = liftedTo({ x: 0.1, y: 0.45 });
+  expect(aimed.offsetX).toBeCloseTo(0.1);
+  expect(Math.abs(aimed.offsetY - 0.45)).toBeLessThan(0.05);
 
+  const low = liftedTo({ x: -5, y: -1 });
+  expect(low.offsetX).toBeCloseTo(-0.14);
+  expect(low.offsetY).toBeGreaterThan(0.15);
+  expect(liftedTo({ x: 0, y: 9 }).offsetY).toBeLessThan(0.65);
+
+  const fallback = liftedTo();
+  expect(fallback.offsetX).toBe(0);
+  expect(liftedTo({ x: Number.NaN, y: 0.4 })).toEqual(fallback);
+});
+
+it('精简绘图上下文安全忽略动感点缀', () => {
   const lift = new DragLift();
   lift.setDragging(true, 0);
   const pose = lift.sample(200)!;
-  const transform = dragLiftTransform(pose);
-  expect(transform.offsetX).toBe(0);
-  expect(transform.offsetY).toBe(pose.liftOffsetY);
-
-  // 仅包含 clearRect/drawImage 的精简上下文应安全忽略虚拟手绘制
-  const minimalCtx = {
-    clearRect: vi.fn(),
-    drawImage: vi.fn(),
-  } as unknown as CanvasRenderingContext2D;
-  expect(() => drawDragGroundShadow(minimalCtx, bounds, pose)).not.toThrow();
-  expect(() => drawDragHandBack(minimalCtx, bounds, pose)).not.toThrow();
-  expect(() => drawDragHandFront(minimalCtx, bounds, pose)).not.toThrow();
+  const minimalCtx = { clearRect: vi.fn() } as unknown as CanvasRenderingContext2D;
+  const point = { x: 120, y: 300 };
+  expect(() =>
+    drawDragAccents(minimalCtx, { waist: point, hands: point, feet: point }, 1, pose),
+  ).not.toThrow();
 });

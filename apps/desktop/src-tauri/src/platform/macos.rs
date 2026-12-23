@@ -1,16 +1,20 @@
+use super::PressStep;
 use crate::placement::{
     DesktopContext, EdgeSide, HEIGHT, WIDTH, WindowPlacement, WorkArea, desktop_context_for,
     docked_placement,
 };
 use crate::windows::{AlphaMask, BubbleHit, BubbleInput, PointerPosition, PointerSample};
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSCompositingOperation, NSEvent, NSEventModifierFlags,
     NSRectFillList, NSRectFillUsingOperation, NSResponder, NSScreen, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
     NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_foundation::{MainThreadMarker, NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    MainThreadMarker, NSNumber, NSObject, NSObjectNSDelayedPerforming, NSPoint, NSRect, NSSize,
+    NSString,
+};
 use std::cell::{Cell, RefCell};
 use tauri::{
     Emitter, Manager, WebviewWindowBuilder, Wry, utils::config::BackgroundThrottlingPolicy,
@@ -24,6 +28,9 @@ pub(super) fn configure(
         .accept_first_mouse(true)
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
 }
+
+/// 按住期间检查左键状态的间隔。
+const PRESS_TICK_SECS: f64 = 0.016;
 
 define_class!(
     #[unsafe(super(NSWindow, NSResponder, NSObject))]
@@ -43,6 +50,8 @@ struct PetInput {
     pet_mask: RefCell<Option<AlphaMask>>,
     bubble: RefCell<Option<BubbleInput>>,
     pressed: Cell<Option<BubbleHit>>,
+    /// 本次按压若以单击结束，要上报的点击；按在气泡底板上时为空。
+    click: RefCell<Option<serde_json::Value>>,
 }
 
 define_class!(
@@ -86,12 +95,14 @@ define_class!(
             let action = self.bubble_action(event);
             self.ivars().pressed.set(action);
             if action.is_some() { return; }
+            // 连续快速点击时，上一次按压可能还差一拍才结算。
+            self.settle_press();
             crate::autonomy::interrupt_user_activity(&self.ivars().app);
             if let Some(window) = self.window() {
                 let point = self.convertPoint_fromView(event.locationInWindow(), None);
                 let bounds = self.bounds().size;
                 let in_backdrop = self.in_bubble_backdrop(point, bounds);
-                let origin_before = window.frame().origin;
+                let origin = window.frame().origin;
                 let click_count = event.clickCount().max(1) as u32;
                 let alt_key = flags.contains(NSEventModifierFlags::Option);
                 let shift_key = flags.contains(NSEventModifierFlags::Shift);
@@ -99,32 +110,40 @@ define_class!(
                 if std::env::var_os("PET_DIAGNOSTICS_DIR").is_some() {
                     eprintln!("桌宠原生按下：{},{}", point.x, point.y);
                 }
-                super::macos_power::with_native_drag(origin_before, || {
-                    window.performWindowDragWithEvent(event);
-                });
-                let origin_after = window.frame().origin;
-                let dx = origin_after.x - origin_before.x;
-                let dy = origin_after.y - origin_before.y;
-                if super::macos_power::take_pending_move() || dx.hypot(dy) >= 3.0 {
-                    let edge = super::finish_drag(&self.ivars().app);
-                    let _ = self.ivars().app.emit_to(
-                        "pet",
-                        "pet:drag-end",
-                        serde_json::json!({ "dx": dx, "dy": dy, "edge": edge }),
-                    );
-                } else if !in_backdrop && bounds.width > 0.0 && bounds.height > 0.0 {
-                    let _ = self.ivars().app.emit_to(
-                        "pet",
-                        "pet:click",
-                        serde_json::json!({
-                            "x": (point.x / bounds.width).clamp(0.0, 1.0),
-                            "y": (point.y / bounds.height).clamp(0.0, 1.0),
-                            "clickCount": click_count,
-                            "altKey": alt_key,
-                            "shiftKey": shift_key,
-                        }),
-                    );
+                let on_pet = !in_backdrop && bounds.width > 0.0 && bounds.height > 0.0;
+                self.ivars().click.replace(on_pet.then(|| {
+                    serde_json::json!({
+                        "x": (point.x / bounds.width).clamp(0.0, 1.0),
+                        "y": (point.y / bounds.height).clamp(0.0, 1.0),
+                        "clickCount": click_count,
+                        "altKey": alt_key,
+                        "shiftKey": shift_key,
+                    })
+                }));
+                super::macos_power::begin_press(origin);
+                // 拖动交给窗口服务器后立即返回，且未必再收到 mouseUp，因此轮询左键状态直到松手。
+                window.performWindowDragWithEvent(event);
+                self.schedule_press_tick();
+            }
+        }
+        #[unsafe(method(petPressTick:))]
+        fn press_tick(&self, _unused: Option<&NSObject>) {
+            let app = &self.ivars().app;
+            let down = NSEvent::pressedMouseButtons() & 1 != 0;
+            // 按在气泡底板上时，只有真正拖动才提起。
+            let can_hold = self.ivars().click.borrow().is_some();
+            let step = super::macos_power::with_press(|press| {
+                press.tick(down, can_hold, std::time::Instant::now())
+            });
+            match step {
+                Some(PressStep::Settle) => self.settle_press(),
+                Some(step) => {
+                    if step == PressStep::Lift {
+                        super::preview_drag(app);
+                    }
+                    self.schedule_press_tick();
                 }
+                None => {}
             }
         }
         #[unsafe(method(mouseUp:))]
@@ -152,6 +171,36 @@ define_class!(
 );
 
 impl PetInputView {
+    fn schedule_press_tick(&self) {
+        // SAFETY: 选择子由本类实现，参数可空；延迟调用期间 run loop 持有 self。
+        unsafe {
+            self.performSelector_withObject_afterDelay(sel!(petPressTick:), None, PRESS_TICK_SECS);
+        }
+    }
+
+    /// 松手：提起过就放下，否则算作单击。
+    fn settle_press(&self) {
+        let Some(press) = super::macos_power::end_press() else {
+            return;
+        };
+        // SAFETY: 只取消本对象登记的延迟调用。
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                self,
+                sel!(petPressTick:),
+                None,
+            );
+        }
+        let app = &self.ivars().app;
+        let click = self.ivars().click.take();
+        if press.lifted {
+            super::macos_power::take_pending_move();
+            super::end_drag(app, press.moved);
+        } else if let Some(click) = click {
+            let _ = app.emit_to("pet", "pet:click", click);
+        }
+    }
+
     fn show_context_menu(&self) {
         let app = self.ivars().app.clone();
         if let Err(error) = crate::tray::show_pet_context_menu(&app) {
@@ -248,6 +297,7 @@ pub(super) fn install_input(window: &tauri::WebviewWindow) -> tauri::Result<()> 
         pet_mask: RefCell::default(),
         bubble: RefCell::default(),
         pressed: Cell::default(),
+        click: RefCell::default(),
     };
     let view: Retained<PetInputView> = unsafe {
         msg_send![super(PetInputView::alloc(mtm).set_ivars(input)), initWithFrame:NSRect::new(NSPoint::new(0.0,0.0),native.frame().size)]

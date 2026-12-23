@@ -155,6 +155,13 @@ pub(super) fn update_hit_region(
     )
 }
 
+/// 左键是否按下。GetAsyncKeyState 读的是物理按键，左右键互换时主键是右键，因此两者都看。
+pub(super) fn button_down() -> bool {
+    [0x01, 0x02]
+        .into_iter()
+        .any(|key| unsafe { GetAsyncKeyState(key) < 0 })
+}
+
 pub(super) fn sample_pointer(window: &tauri::WebviewWindow) -> Option<PointerSample> {
     let hwnd = window.hwnd().ok()?.0;
     let state = window.state::<Mutex<InputRegion>>();

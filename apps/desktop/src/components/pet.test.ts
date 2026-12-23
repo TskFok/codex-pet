@@ -176,6 +176,72 @@ it('Windows 左键拖动触发原生拖动，单击与双击触发互动，右�
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 
+it('Windows 按住不动即提起，松手不算单击；未能提起时仍算单击', async () => {
+  vi.useFakeTimers();
+  try {
+    const target = new EventTarget();
+    const canvas = new EventTarget();
+    let lifts = true;
+    const invoke = vi.fn((command: string) =>
+      Promise.resolve(command === 'pointer_hold' ? lifts : undefined),
+    );
+    const onPetClick = vi.fn();
+    const dispose = bindPetInput(target, canvas, 'windows', invoke, onPetClick);
+    const at = { button: 0, pointerId: 1, clientX: 120, clientY: 160 };
+    const press = () => canvas.dispatchEvent(Object.assign(new Event('pointerdown'), at));
+    const move = (clientX: number) =>
+      target.dispatchEvent(Object.assign(new Event('pointermove'), { ...at, clientX }));
+    const release = () => target.dispatchEvent(Object.assign(new Event('pointerup'), at));
+    const commands = () => invoke.mock.calls.map(([command]) => command);
+
+    press();
+    await vi.advanceTimersByTimeAsync(140);
+    expect(invoke).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(commands()).toEqual(['pointer_hold']);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commands()).toEqual(['pointer_hold']);
+    expect(onPetClick).not.toHaveBeenCalled();
+
+    // 提起后再移动：交给原生拖动，由原生端在松手时放下
+    invoke.mockClear();
+    press();
+    await vi.advanceTimersByTimeAsync(200);
+    move(140);
+    release();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(commands()).toEqual(['pointer_hold', 'pointer_input']);
+
+    // 原生端没有提起（例如已经松手），仍按单击处理
+    invoke.mockClear();
+    lifts = false;
+    press();
+    await vi.advanceTimersByTimeAsync(200);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commands()).toEqual(['pointer_hold']);
+    expect(onPetClick).toHaveBeenCalledTimes(1);
+
+    // 快速单击不触发提起
+    invoke.mockClear();
+    press();
+    release();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(onPetClick).toHaveBeenCalledTimes(2);
+
+    // 按下后立即解绑，不再触发提起或单击
+    press();
+    dispose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(onPetClick).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('macOS 仅拦截默认右键菜单，不从 WebView 重复触发原生菜单命令', () => {
   const target = new EventTarget();
   const canvas = new EventTarget();

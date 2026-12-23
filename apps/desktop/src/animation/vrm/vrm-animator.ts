@@ -95,8 +95,8 @@ export interface VrmPoseCommand {
   position?: { x: number; y: number; z: number };
   /** 根节点 3D 欧拉角（弧度） */
   rotation?: { x: number; y: number; z: number };
-  /** 围绕后颈支点摆动（拖拽提溜专用） */
-  collarPivotAngle?: number;
+  /** 围绕腰部支点在屏幕平面内摆动（弧度，拖拽提起专用） */
+  waistPivotAngle?: number;
   /** 外部惯性风力（用于 SpringBone 头发/鲸尾/裙摆甩动） */
   inertiaX?: number;
   inertiaY?: number;
@@ -129,7 +129,7 @@ export class VrmAnimator {
   private readonly managedExpressions = new Set<string>(EXPRESSION_PRESETS);
   private readonly correctives: CompiledCorrectiveRule[] = [];
   private readonly lookTarget = new THREE.Object3D();
-  private readonly basePivot = new THREE.Vector3();
+  private readonly livePivot = new THREE.Vector3();
   private readonly headWorldPos = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -143,7 +143,9 @@ export class VrmAnimator {
   private readonly appliedPoseOverlays = new Set<VRMHumanBoneName>();
   private bellyLaughBlend = 0;
   private bellyLaughPhase = 0;
-  private readonly collarPivotY: number;
+  private readonly neckY: number;
+  /** 站立时腰部的位置，用于把鼠标抓取点换算成位移。 */
+  readonly waistPivot = new THREE.Vector3(0, 0.4, 0);
   private currentClip?: VrmClipId;
   private currentAction?: THREE.AnimationAction;
   private clipFinished = false;
@@ -230,19 +232,21 @@ export class VrmAnimator {
       }
     }
 
-    // 根据实际归一化后的颈/头骨高度自动确定拖拽后领支点高度
+    // 根据实际归一化后的骨骼高度确定视线基准与拖拽时的腰部支点
     asset.root.updateMatrixWorld(true);
     const neckNode =
       asset.vrm.humanoid?.getNormalizedBoneNode('neck') ??
       asset.vrm.humanoid?.getNormalizedBoneNode('head');
     if (neckNode) {
       neckNode.getWorldPosition(this.headWorldPos);
-      this.collarPivotY = Math.max(0.35, Math.min(0.85, this.headWorldPos.y));
+      this.neckY = Math.max(0.35, Math.min(0.85, this.headWorldPos.y));
     } else {
-      this.collarPivotY = 0.65;
+      this.neckY = 0.65;
     }
+    // Q 版模型的脊椎骨偏高，落在后背；髋骨才贴近看到的腰线。
+    asset.vrm.humanoid?.getNormalizedBoneNode('hips')?.getWorldPosition(this.waistPivot);
 
-    this.lookTarget.position.set(0, this.collarPivotY + 0.08, 2.2);
+    this.lookTarget.position.set(0, this.neckY + 0.08, 2.2);
     scene.add(this.lookTarget);
     if (asset.vrm.lookAt) {
       asset.vrm.lookAt.target = this.lookTarget;
@@ -569,7 +573,7 @@ export class VrmAnimator {
       const rootPos = this.asset.root.position;
       this.lookTarget.position.set(
         rootPos.x + this.lookSmoothed.x * 1.15,
-        rootPos.y + this.collarPivotY + 0.08 - this.lookSmoothed.y * 0.72,
+        rootPos.y + this.neckY + 0.08 - this.lookSmoothed.y * 0.72,
         rootPos.z + 2.0,
       );
     }
@@ -582,17 +586,21 @@ export class VrmAnimator {
     const sx = command.scaleX ?? 1;
     const sy = command.scaleY ?? 1;
 
-    root.scale.set(sx, sy, (sx + sy) * 0.5);
-
-    if (command.collarPivotAngle && Math.abs(command.collarPivotAngle) > 1e-4) {
-      const angle = command.collarPivotAngle;
-      const py = this.collarPivotY;
-      this.basePivot.set(0, -py, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), angle);
-      root.position.set(pos.x + this.basePivot.x, pos.y + py + this.basePivot.y, pos.z);
-      root.rotation.set(rot.x, rot.y, rot.z + angle);
+    if (command.waistPivotAngle !== undefined) {
+      // 先转朝向再在屏幕平面内摆动，缩放与旋转都以当前动作中的腰部为不动点。
+      const waist = this.asset.vrm.humanoid?.getNormalizedBoneNode('hips');
+      if (waist) root.worldToLocal(waist.getWorldPosition(this.livePivot));
+      else this.livePivot.copy(this.waistPivot);
+      root.rotation.set(rot.x, rot.y, rot.z + command.waistPivotAngle, 'ZYX');
+      root.scale.set(sx, sy, (sx + sy) * 0.5);
+      root.position
+        .set(pos.x, pos.y, pos.z)
+        .add(this.livePivot)
+        .sub(this.livePivot.multiply(root.scale).applyEuler(root.rotation));
     } else {
       root.position.set(pos.x, pos.y, pos.z);
-      root.rotation.set(rot.x, rot.y, rot.z);
+      root.rotation.set(rot.x, rot.y, rot.z, 'XYZ');
+      root.scale.set(sx, sy, (sx + sy) * 0.5);
     }
     root.updateWorldMatrix(true, false);
   }

@@ -76,6 +76,71 @@ impl DragMotionTracker {
     }
 }
 
+/// 按住多久即视为提起。短于此时长的是单击，移动窗口则立即提起。
+#[cfg(any(test, target_os = "macos"))]
+const HOLD_TO_LIFT: std::time::Duration = std::time::Duration::from_millis(150);
+/// 小于此位移（逻辑像素）的手抖不算移动。
+#[cfg(any(test, target_os = "macos"))]
+const PRESS_MOVE_THRESHOLD: f64 = 3.0;
+
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressStep {
+    Wait,
+    Lift,
+    Settle,
+}
+
+/// 一次左键按压：从按下起跟踪到真正松手，期间只要提起过就保持提起。
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Clone, Copy, Debug)]
+struct Press {
+    started: std::time::Instant,
+    origin: (f64, f64),
+    lifted: bool,
+    moved: bool,
+    released: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl Press {
+    fn new(origin: (f64, f64), started: std::time::Instant) -> Self {
+        Self {
+            started,
+            origin,
+            lifted: false,
+            moved: false,
+            released: false,
+        }
+    }
+
+    /// 窗口移动到新位置；返回是否已算作拖动。
+    fn move_to(&mut self, (x, y): (f64, f64)) -> bool {
+        if (x - self.origin.0).hypot(y - self.origin.1) >= PRESS_MOVE_THRESHOLD {
+            self.moved = true;
+            self.lifted = true;
+        }
+        self.moved
+    }
+
+    /// 按左键的实际状态推进。松手后多等一拍，让窗口服务器送达最后的移动通知。
+    fn tick(&mut self, down: bool, can_hold: bool, now: std::time::Instant) -> PressStep {
+        if !down {
+            return if std::mem::replace(&mut self.released, true) {
+                PressStep::Settle
+            } else {
+                PressStep::Wait
+            };
+        }
+        self.released = false;
+        if !self.lifted && can_hold && now.saturating_duration_since(self.started) >= HOLD_TO_LIFT {
+            self.lifted = true;
+            return PressStep::Lift;
+        }
+        PressStep::Wait
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct EdgeRuntime {
     state: parking_lot::Mutex<EdgePeekState>,
@@ -283,7 +348,7 @@ fn start_pointer_sampling(app: &tauri::AppHandle) {
 
 pub(crate) fn flush_placement(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
-    if !macos_power::drag_active() && macos_power::take_pending_move() {
+    if !macos_power::pressing() && macos_power::take_pending_move() {
         finish_drag(app);
     }
     if let Some(state) = app.try_state::<crate::placement::PlacementState>() {
@@ -519,22 +584,17 @@ fn capture_drag(
     return windows::capture_placement(_app);
 }
 
+/// 提起桌宠并跟随窗口移动。松手前一律保持提起，是否吸附到屏幕边缘留到松手时判断。
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn preview_drag(app: &tauri::AppHandle) {
-    let captured = capture_drag(app).ok().flatten();
-    let motion = captured.as_ref().and_then(|(raw, _)| {
+    let motion = capture_drag(app).ok().flatten().and_then(|(raw, _)| {
         app.state::<EdgeRuntime>()
             .drag
             .lock()
-            .record(raw, std::time::Instant::now())
+            .record(&raw, std::time::Instant::now())
     });
-    let side = captured
-        .and_then(|(raw, area)| crate::placement::snap_edge_placement(raw, &area))
-        .map(|(side, _)| side);
-    set_edge_state(app, side, true);
-    if side.is_none()
-        && let Some(event) = motion
-    {
+    set_edge_state(app, None, true);
+    if let Some(event) = motion {
         let _ = app.emit_to("pet", "pet:drag-move", event);
     }
 }
@@ -556,6 +616,75 @@ pub(super) fn finish_drag(app: &tauri::AppHandle) -> Option<EdgeSide> {
     let (_, side) = app.state::<PlacementState>().dock();
     set_edge_state(app, side, false);
     side
+}
+
+/// 松手：通知前端放下桌宠。只是原地提起又放下时，位置与贴边状态保持原样。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn end_drag(app: &tauri::AppHandle, moved: bool) {
+    let edge = if moved {
+        finish_drag(app)
+    } else {
+        app.state::<EdgeRuntime>().drag.lock().reset();
+        let (_, side) = app.state::<PlacementState>().dock();
+        set_edge_state(app, side, false);
+        side
+    };
+    let _ = app.emit_to(
+        "pet",
+        "pet:drag-end",
+        serde_json::json!({ "edge": edge, "moved": moved }),
+    );
+}
+
+/// WebView 报告左键按住未动，返回是否已提起。macOS 由原生输入代理自行跟踪按压。
+pub(crate) fn begin_hold(window: &tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let on_bubble =
+            windows::sample_pointer(window).is_some_and(|sample| sample.hovering_bubble);
+        if on_bubble || !windows::button_down() {
+            return false;
+        }
+        let app = window.app_handle();
+        crate::autonomy::interrupt_user_activity(app);
+        preview_drag(app);
+        watch_release(app.clone());
+        true
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+/// 按住后可能从未进入系统的移动循环，此时没有结束消息，需自行等待松手。
+#[cfg(target_os = "windows")]
+fn watch_release(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut released = false;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let handle = app.clone();
+            let queued = app.run_on_main_thread(move || {
+                // 已由移动循环结算。
+                if !edge_state(&handle).dragging {
+                    return;
+                }
+                let up = !windows::button_down() && !windows_power::moving();
+                if up && released {
+                    end_drag(&handle, false);
+                } else {
+                    let _ = tx.send(up);
+                }
+            });
+            match (queued, rx.await) {
+                (Ok(()), Ok(up)) => released = up,
+                _ => break,
+            }
+        }
+    });
 }
 
 pub(crate) fn update_hit_region(
@@ -594,6 +723,47 @@ mod tests {
             scale: 1.0,
             monitor_id: Some(monitor_id.into()),
         }
+    }
+
+    #[test]
+    fn press_lifts_on_hold_and_stays_lifted_until_release() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut press = Press::new((100.0, 100.0), start);
+
+        assert_eq!(press.tick(true, true, at(100)), PressStep::Wait);
+        assert!(!press.lifted);
+        assert_eq!(press.tick(true, true, at(150)), PressStep::Lift);
+        // 提起后一直不动也不会放下，更不会重复提起。
+        assert_eq!(press.tick(true, true, at(10_000)), PressStep::Wait);
+        assert!(press.lifted && !press.moved);
+
+        assert_eq!(press.tick(false, true, at(10_016)), PressStep::Wait);
+        assert_eq!(press.tick(false, true, at(10_032)), PressStep::Settle);
+    }
+
+    #[test]
+    fn press_moves_lift_immediately_but_jitter_and_bubble_holds_do_not() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+
+        let mut drag = Press::new((0.0, 0.0), start);
+        assert!(!drag.move_to((1.0, 1.0)));
+        assert!(drag.move_to((3.0, 0.0)));
+        assert!(drag.lifted);
+        // 移回原位仍属于同一次拖动。
+        assert!(drag.move_to((0.0, 0.0)));
+        assert_eq!(drag.tick(true, true, at(2_000)), PressStep::Wait);
+
+        let mut bubble = Press::new((0.0, 0.0), start);
+        assert_eq!(bubble.tick(true, false, at(2_000)), PressStep::Wait);
+        assert!(!bubble.lifted);
+
+        // 单帧误报的松开不会结束按压。
+        assert_eq!(bubble.tick(false, false, at(2_016)), PressStep::Wait);
+        assert_eq!(bubble.tick(true, false, at(2_032)), PressStep::Wait);
+        assert_eq!(bubble.tick(false, false, at(2_048)), PressStep::Wait);
+        assert_eq!(bubble.tick(false, false, at(2_064)), PressStep::Settle);
     }
 
     #[test]

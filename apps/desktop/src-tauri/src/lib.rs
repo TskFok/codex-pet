@@ -339,6 +339,15 @@ fn pointer_input(window: tauri::WebviewWindow) -> Result<(), String> {
     window.start_dragging().map_err(|e| e.to_string())
 }
 
+/// 按住桌宠未移动：返回是否已提起。
+#[tauri::command]
+fn pointer_hold(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.label() != "pet" {
+        return Err("需要桌宠窗口".into());
+    }
+    Ok(platform::begin_hold(&window))
+}
+
 #[tauri::command]
 async fn show_pet_menu(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "pet" {
@@ -468,6 +477,7 @@ pub fn run() {
             runtime_info,
             record_diagnostic,
             pointer_input,
+            pointer_hold,
             show_pet_menu,
             open_notifications,
             update_hit_region,

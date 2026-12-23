@@ -149,6 +149,7 @@ it('拖拽移动桌宠时转发 pet:drag-move、暂停待机编排与指针反�
     interruptIdleAction: vi.fn(),
     handlePointer: vi.fn(),
     handleDragMove: vi.fn(),
+    setDragGrip: vi.fn(),
     triggerInteractionEffect: vi.fn(),
   };
   const handle = bindReminder(
@@ -171,7 +172,21 @@ it('拖拽移动桌宠时转发 pet:drag-move、暂停待机编排与指针反�
     deliver('pet:activity', { id: 'act-1', phase: 'start', state: 'running-right' });
     expect(renderer.setState).toHaveBeenLastCalledWith('running-right', expect.any(Number), true);
 
+    // 自主活动期间不响应悬停，但仍要记住鼠标抓在哪里，提起时让腰部对准它
+    deliver('pet:pointer', {
+      x: 0.42,
+      y: 0.8,
+      dx: 0,
+      dy: 0,
+      hoveringPet: true,
+      hoveringBubble: false,
+      pressed: true,
+    });
     deliver('pet:edge-state', { side: null, dragging: true });
+    expect(renderer.setDragGrip).toHaveBeenCalledExactlyOnceWith({ x: 0.42, y: 0.8 });
+    const [gripOrder] = renderer.setDragGrip.mock.invocationCallOrder;
+    const peekOrders = renderer.setEdgePeek.mock.invocationCallOrder;
+    expect(gripOrder).toBeLessThan(peekOrders[peekOrders.length - 1]!);
     expect(renderer.setEdgePeek).toHaveBeenLastCalledWith(
       { side: null, dragging: true },
       expect.any(Number),

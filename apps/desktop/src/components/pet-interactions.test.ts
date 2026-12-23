@@ -232,6 +232,12 @@ it('支持 Alt 快捷投喂、Shift 动作轮播、面板按钮动作及拖拽�
   expect(drag1?.sound).toBe('drag_drop');
   expect(controller.handleDragEnd(6000, ctx)).toBeUndefined();
   expect(controller.handleDragEnd(12500, ctx)?.steps).toEqual([{ state: 'jumping' }]);
+
+  // 原地提起又放下：照常落地，但不说换了新位置
+  const putBack = controller.handleDragEnd(21_000, ctx, null, false);
+  expect(putBack?.steps).toEqual([{ state: 'jumping' }]);
+  expect(putBack?.bubble).toBeUndefined();
+  expect(controller.handleDragEnd(30_000, ctx, 'left', false)).toBeUndefined();
 });
 
 it('为全部桌面互动区域、连击、彩蛋与快捷动作分配专属音效标识', () => {

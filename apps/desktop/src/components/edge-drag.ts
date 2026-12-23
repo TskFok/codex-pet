@@ -1,5 +1,11 @@
 import { api } from '../api';
-import type { EdgePeekState, EdgeSide, PetDragEndEvent, PetDragMoveEvent } from '../types';
+import type {
+  EdgePeekState,
+  EdgeSide,
+  PetDragEndEvent,
+  PetDragMoveEvent,
+  PetPointerEvent,
+} from '../types';
 import type { ActivityScheduler } from './activity-scheduler';
 import { petIdentity, type PetBindingContext } from './pet-binding-context';
 import type { PetClickEvent, PetInteractionController } from './pet-interactions';
@@ -30,6 +36,7 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
   let edgeState: EdgePeekState = { side: null, dragging: false };
   let edgeRevision = 0;
   let undocking = false;
+  let pointer: Pick<PetPointerEvent, 'x' | 'y'> | undefined;
   let edgeRepositionTimer: ReturnType<typeof setTimeout> | undefined;
   let edgeRepositionDirection = 1;
 
@@ -50,6 +57,7 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
     }
     edgeState = next;
     const now = performance.now();
+    if (startedDrag) pet.renderer.setDragGrip?.(pointer);
     pet.renderer.setEdgePeek?.(next, now);
     if ((entered || startedDrag) && deps.activity.isBusy()) {
       deps.activity.interruptForEdge(now);
@@ -138,6 +146,10 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
         catchPeek(event, now);
       }
     },
+    /** 窗口随鼠标移动，按下前后的指针位置就是整个拖拽过程中的抓取点。 */
+    trackPointer({ x, y }: PetPointerEvent) {
+      pointer = { x, y };
+    },
     handleDragMove(event: PetDragMoveEvent) {
       if (ctx.stopped || validationState) return;
       pet.renderer.handleDragMove?.(event, performance.now());
@@ -149,7 +161,7 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
         edgeRevision++;
         applyEdgeState({ side: nextEdge, dragging: false });
       }
-      deps.activity.afterDragEnd(event?.edge, performance.now());
+      deps.activity.afterDragEnd(event?.edge, performance.now(), event?.moved);
     },
     handleRecoil(side: EdgeSide, timestamp: number) {
       if (

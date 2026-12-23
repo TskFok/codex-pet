@@ -9,6 +9,7 @@
     "allow-runtime-info",
     "allow-record-diagnostic",
     "allow-pointer-input",
+    "allow-pointer-hold",
     "allow-show-pet-menu",
     "allow-update-hit-region",
     "allow-pet-snapshot",

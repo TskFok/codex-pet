@@ -126,7 +126,7 @@ export const SHARED_VRMA_CLIPS: Readonly<Record<VrmClipId, VrmClipSpec>> = {
   'work-think': { url: workThinkUrl, loop: true, fadeSec: 0.24, durationMs: 2400 },
   'work-confirm': { url: workConfirmUrl, loop: false, fadeSec: 0.16, durationMs: 1100 },
   'work-exit': { url: workExitUrl, loop: false, fadeSec: 0.18, durationMs: 380 },
-  'drag-dangle': { url: dragDangleUrl, loop: true, fadeSec: 0.14, durationMs: 650 },
+  'drag-dangle': { url: dragDangleUrl, loop: true, fadeSec: 0.14, durationMs: 1300 },
   'edge-hide-left': { url: edgeHideLeftUrl, loop: true, fadeSec: 0.2, durationMs: 2600 },
   'edge-hide-right': { url: edgeHideRightUrl, loop: true, fadeSec: 0.2, durationMs: 2600 },
   'edge-peek-left': { url: edgePeekLeftUrl, loop: true, fadeSec: 0.22, durationMs: 2800 },

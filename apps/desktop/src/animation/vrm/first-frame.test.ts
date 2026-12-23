@@ -39,13 +39,15 @@ async function playFirstSecond(
 it.each(['idle', 'sit-idle', 'work-typing', 'drag-dangle', 'sleep-curl'] as const)(
   '加载后首帧起鲸尾就在身后，不会翻到身前再甩回（%s）',
   async (clipId) => {
+    // 被提起时尾巴会主动垂落：向后伸出的距离略短，移动也比其他动作稍快。
+    const [maxZ, maxStep] = clipId === 'drag-dangle' ? [-0.85, 0.035] : [-1.3, 0.03];
     let previous: THREE.Vector3 | undefined;
     await playFirstSecond('deep-3d', clipId, ({ vrm }, frame) => {
       // 以髋部为参照：尾长约 1.3，身后为 -Z。
       const tip = vrm.scene.getObjectByName('tail_06_tip')!.getWorldPosition(new THREE.Vector3());
       vrm.scene.getObjectByName('hips')!.worldToLocal(tip);
-      expect(tip.z, `帧 ${frame} 尾尖前后位置`).toBeLessThan(-1.3);
-      if (previous) expect(tip.distanceTo(previous), `帧 ${frame} 尾尖位移`).toBeLessThan(0.03);
+      expect(tip.z, `帧 ${frame} 尾尖前后位置`).toBeLessThan(maxZ);
+      if (previous) expect(tip.distanceTo(previous), `帧 ${frame} 尾尖位移`).toBeLessThan(maxStep);
       previous = tip;
     });
   },

@@ -1,6 +1,6 @@
 use super::playback;
 use std::{cell::Cell, ffi::c_void, io};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 type Hwnd = *mut c_void;
 type WindowProc = unsafe extern "system" fn(Hwnd, u32, usize, isize, usize, usize) -> isize;
@@ -19,12 +19,17 @@ const SPI_SETWORKAREA: usize = 0x002f;
 
 struct WindowWatch {
     app: tauri::AppHandle,
-    moving: Cell<bool>,
 }
 const SUBCLASS_ID: usize = 1;
 
 thread_local! {
     static PROGRAMMATIC_MOVE: Cell<bool> = const { Cell::new(false) };
+    static MOVING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 是否处于系统的窗口移动循环中；其结束消息会负责结算。
+pub(super) fn moving() -> bool {
+    MOVING.get()
 }
 
 pub(super) fn with_programmatic_move<R>(f: impl FnOnce() -> R) -> R {
@@ -58,20 +63,19 @@ unsafe extern "system" fn window_proc(
     let app = &watch.app;
     match message {
         WM_ENTERSIZEMOVE => {
-            watch.moving.set(true);
+            MOVING.set(true);
             crate::autonomy::interrupt_user_activity(app);
             super::preview_drag(app);
         }
-        WM_MOVE if watch.moving.get() && !PROGRAMMATIC_MOVE.get() => {
+        WM_MOVE if MOVING.get() && !PROGRAMMATIC_MOVE.get() => {
             super::preview_drag(app);
         }
         WM_EXITSIZEMOVE => {
-            watch.moving.set(false);
-            let edge = super::finish_drag(app);
-            let _ = app.emit_to("pet", "pet:drag-end", serde_json::json!({ "edge": edge }));
+            MOVING.set(false);
+            super::end_drag(app, true);
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE
-            if !watch.moving.get()
+            if !MOVING.get()
                 && !PROGRAMMATIC_MOVE.get()
                 && (message != WM_SETTINGCHANGE || wparam == SPI_SETWORKAREA) =>
         {
@@ -109,7 +113,6 @@ pub(super) fn install(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     let hwnd = window.hwnd()?.0;
     let data = Box::into_raw(Box::new(WindowWatch {
         app: window.app_handle().clone(),
-        moving: Cell::new(false),
     }));
     // SAFETY: setup runs on the HWND's owning thread, and the callback releases data on destruction.
     if unsafe { SetWindowSubclass(hwnd, window_proc, SUBCLASS_ID, data as usize) } == 0 {

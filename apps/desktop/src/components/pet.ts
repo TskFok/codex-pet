@@ -106,6 +106,8 @@ export function mountPet(
 }
 
 const WINDOWS_DRAG_THRESHOLD_PX = 4;
+/** 按住多久即视为提起，与原生端 HOLD_TO_LIFT 一致。 */
+const WINDOWS_HOLD_MS = 150;
 const WINDOWS_MULTI_CLICK_MS = 350;
 const WINDOWS_MULTI_CLICK_PX = 12;
 
@@ -124,6 +126,9 @@ export function bindPetInput(
         altKey: boolean;
         shiftKey: boolean;
         dragged: boolean;
+        holdTimer: ReturnType<typeof setTimeout>;
+        /** 按住后是否已提起；尚未到时长则为空。 */
+        held?: Promise<boolean>;
       }
     | undefined;
   let lastClick: { atMs: number; x: number; y: number; count: number } | undefined;
@@ -132,14 +137,36 @@ export function bindPetInput(
     if (os !== 'windows') return;
     const pointer = event as PointerEvent;
     if (pointer.button !== 0) return;
-    active = {
+    clearTimeout(active?.holdTimer);
+    const pressed: NonNullable<typeof active> = {
       pointerId: pointer.pointerId ?? 0,
       startX: pointer.clientX ?? 0,
       startY: pointer.clientY ?? 0,
       altKey: Boolean(pointer.altKey),
       shiftKey: Boolean(pointer.shiftKey),
       dragged: false,
+      holdTimer: setTimeout(() => {
+        pressed.held = invokeCommand('pointer_hold').then(Boolean, (error: unknown) => {
+          console.error(error);
+          return false;
+        });
+      }, WINDOWS_HOLD_MS),
     };
+    active = pressed;
+  };
+  /** 按住未动便松手：提起过则由原生端放下，否则交给单击处理。 */
+  const releaseHold = (pressed: NonNullable<typeof active>, onNotLifted?: () => void) => {
+    clearTimeout(pressed.holdTimer);
+    if (pressed.dragged) return;
+    if (!pressed.held) {
+      onNotLifted?.();
+      return;
+    }
+    void pressed.held
+      .then((lifted) => {
+        if (!lifted) onNotLifted?.();
+      })
+      .catch(console.error);
   };
   const pointerMove = (event: Event) => {
     if (os !== 'windows' || !active || active.dragged) return;
@@ -151,6 +178,7 @@ export function bindPetInput(
     );
     if (distance >= WINDOWS_DRAG_THRESHOLD_PX) {
       active.dragged = true;
+      clearTimeout(active.holdTimer);
       void invokeCommand('pointer_input').catch(console.error);
     }
   };
@@ -160,7 +188,14 @@ export function bindPetInput(
     if ((pointer.pointerId ?? 0) !== active.pointerId) return;
     const current = active;
     active = undefined;
-    if (current.dragged || !onPetClick) return;
+    releaseHold(current, () => reportClick(pointer, event, current));
+  };
+  const reportClick = (
+    pointer: PointerEvent,
+    event: Event,
+    current: NonNullable<typeof active>,
+  ) => {
+    if (!onPetClick) return;
     const clientX = pointer.clientX ?? current.startX;
     const clientY = pointer.clientY ?? current.startY;
     const now =
@@ -190,7 +225,9 @@ export function bindPetInput(
     });
   };
   const pointerCancel = () => {
+    const current = active;
     active = undefined;
+    if (current) releaseHold(current);
   };
   const contextMenu = (event: Event) => {
     event.preventDefault();
@@ -204,7 +241,7 @@ export function bindPetInput(
   target.addEventListener('pointercancel', pointerCancel);
   target.addEventListener('contextmenu', contextMenu);
   return () => {
-    active = undefined;
+    pointerCancel();
     canvas.removeEventListener('pointerdown', pointerDown);
     target.removeEventListener('pointermove', pointerMove);
     target.removeEventListener('pointerup', pointerUp);

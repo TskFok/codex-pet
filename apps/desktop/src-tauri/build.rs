@@ -55,6 +55,7 @@ fn main() {
         "pet_snapshot",
         "play_alert",
         "play_pet_sound",
+        "pointer_hold",
         "pointer_input",
         "preview_pet_sound",
         "record_diagnostic",

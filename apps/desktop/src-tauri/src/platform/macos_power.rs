@@ -1,4 +1,4 @@
-use super::playback;
+use super::{Press, playback};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send, rc::Retained, sel};
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSWindow, NSWindowDidMoveNotification,
@@ -7,8 +7,10 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming, NSPoint,
 };
-use std::cell::{Cell, RefCell};
-use tauri::Emitter;
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -23,18 +25,23 @@ define_class!(
         #[unsafe(method(petDidMove:))]
         fn did_move(&self, notification: &NSNotification) {
             if !super::macos::is_visible() || PROGRAMMATIC_MOVE.get() { return; }
-            if let Some(start) = NATIVE_DRAG.get() {
-                let Some(window) = notification.object().and_then(|obj| obj.downcast::<NSWindow>().ok()) else {
-                    return;
-                };
-                let origin = window.frame().origin;
-                if !PENDING_MOVE.get() && (origin.x - start.x).hypot(origin.y - start.y) < 3.0 {
-                    return;
+            let pressed_move = notification
+                .object()
+                .and_then(|obj| obj.downcast::<NSWindow>().ok())
+                .and_then(|window| {
+                    let origin = window.frame().origin;
+                    with_press(|press| press.move_to((origin.x, origin.y)))
+                });
+            // 按住期间的移动由松手结算，停下不动也保持提起。
+            if let Some(dragging) = pressed_move {
+                if dragging {
+                    PENDING_MOVE.set(true);
+                    super::preview_drag(self.ivars());
                 }
+                return;
             }
+            // 松手后迟到的移动与系统移动只合并保存位置，不再提起桌宠。
             PENDING_MOVE.set(true);
-            super::preview_drag(self.ivars());
-            // 原生拖动由 mouseDown 结算。其余移动通知合并后结算。
             unsafe {
                 NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(self,sel!(petSave:),None);
                 self.performSelector_withObject_afterDelay(sel!(petSave:),None,0.18);
@@ -42,9 +49,8 @@ define_class!(
         }
         #[unsafe(method(petSave:))]
         fn save_position(&self, _unused:Option<&NSObject>) {
-            if !drag_active() && take_pending_move() {
-                let edge = super::finish_drag(self.ivars());
-                let _ = self.ivars().emit_to("pet", "pet:drag-end", serde_json::json!({ "edge": edge }));
+            if !pressing() && take_pending_move() {
+                super::finish_drag(self.ivars());
             }
         }
 
@@ -78,7 +84,7 @@ impl Drop for PowerWatch {
 
 thread_local! {
     static PENDING_MOVE: Cell<bool> = const { Cell::new(false) };
-    static NATIVE_DRAG: Cell<Option<NSPoint>> = const { Cell::new(None) };
+    static PRESS: Cell<Option<Press>> = const { Cell::new(None) };
     static PROGRAMMATIC_MOVE: Cell<bool> = const { Cell::new(false) };
     static WATCH: RefCell<Option<PowerWatch>> = const { RefCell::new(None) };
 }
@@ -87,12 +93,23 @@ pub(super) fn with_programmatic_move<R>(f: impl FnOnce() -> R) -> R {
     with_value(&PROGRAMMATIC_MOVE, true, f)
 }
 
-pub(super) fn with_native_drag<R>(origin: NSPoint, f: impl FnOnce() -> R) -> R {
-    with_value(&NATIVE_DRAG, Some(origin), f)
+pub(super) fn begin_press(origin: NSPoint) {
+    PRESS.set(Some(Press::new((origin.x, origin.y), Instant::now())));
 }
 
-pub(super) fn drag_active() -> bool {
-    NATIVE_DRAG.get().is_some()
+pub(super) fn pressing() -> bool {
+    PRESS.get().is_some()
+}
+
+pub(super) fn end_press() -> Option<Press> {
+    PRESS.take()
+}
+
+pub(super) fn with_press<R>(f: impl FnOnce(&mut Press) -> R) -> Option<R> {
+    let mut press = PRESS.get()?;
+    let result = f(&mut press);
+    PRESS.set(Some(press));
+    Some(result)
 }
 
 fn with_value<T: Copy + 'static, R>(

@@ -11,6 +11,8 @@ interface SwayProfile {
   yaw: number;
   /** 每节上下摆幅（度） */
   pitch: number;
+  /** 每节下垂角度（度），身体悬空、尾巴失去支撑时使用 */
+  droop?: number;
 }
 
 const CALM: SwayProfile = { hz: 0.32, yaw: 4.2, pitch: 1.8 };
@@ -40,7 +42,7 @@ const PROFILES: Partial<Record<VrmClipId, SwayProfile>> = {
   'work-think': SEATED,
   'work-confirm': SEATED,
   'work-exit': SEATED,
-  'drag-dangle': { hz: 0.7, yaw: 3.6, pitch: 2 },
+  'drag-dangle': { hz: 0.7, yaw: 3.6, pitch: 2, droop: 17 },
   'edge-hide-left': EDGE,
   'edge-hide-right': EDGE,
   'edge-peek-left': EDGE,
@@ -56,6 +58,9 @@ const PROFILES: Partial<Record<VrmClipId, SwayProfile>> = {
 
 /** 动作切换时摆幅与频率的过渡速率（每秒）。 */
 const PROFILE_RATE = 3.5;
+/** 提起时尾巴自然垂落，放下时更快收回，避免尾鳍扫过地面。 */
+const DROOP_RATE = 5;
+const DROOP_RECOVER_RATE = 7;
 /** 拖拽惯性换算的每节偏角（度 / 单位惯性）及其跟随速率。 */
 const DRAG_DEG = 2.6;
 const DRAG_RATE = 14;
@@ -105,6 +110,7 @@ export class TailSway {
   private hz = CALM.hz;
   private yaw = 0;
   private pitch = 0;
+  private droop = 0;
   private dragX = 0;
   private dragY = 0;
 
@@ -143,6 +149,9 @@ export class TailSway {
     this.hz += (profile.hz - this.hz) * blend;
     this.yaw += (profile.yaw - this.yaw) * blend;
     this.pitch += (profile.pitch - this.pitch) * blend;
+    const droop = profile.droop ?? 0;
+    const droopRate = droop > this.droop ? DROOP_RATE : DROOP_RECOVER_RATE;
+    this.droop += (droop - this.droop) * (1 - Math.exp(-droopRate * dt));
     this.phase = (this.phase + 2 * Math.PI * this.hz * dt) % (2 * Math.PI);
 
     const follow = 1 - Math.exp(-DRAG_RATE * dt);
@@ -153,7 +162,8 @@ export class TailSway {
 
     // 尾巴朝身后（-Z），绕竖轴正转时尾尖移向 -X；这里统一以尾尖移向 +X、+Y 为正。
     const rootYaw = (this.yaw * Math.sin(this.phase) + this.dragX) * ROOT_GAIN * DEG;
-    const rootPitch = this.pitch * Math.sin(this.phase + PITCH_PHASE) * ROOT_GAIN * DEG;
+    const rootPitch =
+      (this.pitch * Math.sin(this.phase + PITCH_PHASE) * ROOT_GAIN - this.droop) * DEG;
     this.rotation
       .setFromEuler(this.euler.set(rootPitch, -rootYaw, 0))
       .multiply(this.hipsRest)
@@ -167,7 +177,7 @@ export class TailSway {
     for (const { settings, lag, gain } of this.joints) {
       const phase = this.phase - lag;
       const yaw = this.yaw * gain * Math.sin(phase);
-      const pitch = this.pitch * gain * Math.sin(phase + PITCH_PHASE);
+      const pitch = this.pitch * gain * Math.sin(phase + PITCH_PHASE) - this.droop;
       this.force
         .copy(this.right)
         .multiplyScalar(Math.tan(yaw * DEG))

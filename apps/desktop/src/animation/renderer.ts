@@ -20,7 +20,13 @@ import type {
   PetSoundCue,
   PoseCorrectiveConfig,
 } from '../types';
-import { DragLift, dragLiftExpression, drawDragHandFront, type DragLiftPose } from './drag-lift';
+import {
+  DRAG_FACING_YAW,
+  DragLift,
+  dragLiftExpression,
+  drawDragAccents,
+  type DragLiftPose,
+} from './drag-lift';
 import { EdgePeek, type EdgePeekPhase, type EdgePeekPose, type EdgePeekUrgency } from './edge-peek';
 import { PetEffects, type InteractionEffect } from './effects';
 import {
@@ -189,6 +195,7 @@ export class PetRenderer {
   private lastAutoIdleAction?: IdleActionId;
   private lastPointer?: PetPointerEvent;
   private lastPointerMovedAt = -Infinity;
+  private dragGrip?: Pick<PetPointerEvent, 'x' | 'y'>;
   private dragInertiaX = 0;
   private dragInertiaY = 0;
   private edgeInertiaX = 0;
@@ -492,6 +499,7 @@ export class PetRenderer {
     const wasLifting = this.dragLift.isDragging;
     const lifting = state.dragging && state.side === null;
     this.edgePeek.setState(state, nowMs);
+    if (lifting && !wasLifting) this.dragLift.setGrip(this.resolveDragGrip());
     this.dragLift.setDragging(lifting, nowMs);
     if (previousSide !== state.side || (!wasLifting && lifting)) {
       this.edgePointer = undefined;
@@ -506,6 +514,25 @@ export class PetRenderer {
       this.interruptIdleAction(nowMs);
       this.forceMaskRefresh = true;
     }
+  }
+
+  /** 记录鼠标按住桌宠的位置（以窗口左上角为原点归一化），提起时让腰部对准这里。 */
+  setDragGrip(point: Pick<PetPointerEvent, 'x' | 'y'> | undefined): void {
+    this.dragGrip = point;
+  }
+
+  /** 把抓取点投影到腰部所在的竖直平面，换算成腰部需要移动的距离。 */
+  private resolveDragGrip(): { x: number; y: number } | undefined {
+    const camera = this.mounted?.rig?.camera;
+    const waist = this.mounted?.animator?.waistPivot;
+    const grip = this.dragGrip;
+    if (!camera || !waist || !grip) return undefined;
+    camera.updateMatrixWorld();
+    const ray = new THREE.Vector3(grip.x * 2 - 1, 1 - grip.y * 2, 0.5)
+      .unproject(camera)
+      .sub(camera.position);
+    const target = ray.multiplyScalar((waist.z - camera.position.z) / ray.z).add(camera.position);
+    return { x: target.x - waist.x, y: target.y - waist.y };
   }
 
   handleDragMove(event: PetDragMoveEvent, nowMs = performance.now()): void {
@@ -1012,7 +1039,7 @@ export class PetRenderer {
     let targetClip: VrmClipId = baseClip;
     const position = { x: 0, y: 0, z: 0 };
     const rotation = { x: 0, y: 0, z: 0 };
-    let collarPivotAngle = 0;
+    let waistPivotAngle: number | undefined;
     let lookX = 0;
     let lookY = 0;
     let lookActive = false;
@@ -1127,9 +1154,14 @@ export class PetRenderer {
     }
 
     if (drag) {
-      targetClip = 'drag-dangle';
-      position.y = -drag.liftOffsetY * 0.9;
-      collarPivotAngle = -drag.swingAngle;
+      // 松手后立即舒展身体，落地时已接近站姿。
+      targetClip = drag.active ? 'drag-dangle' : 'idle';
+      position.x = drag.offsetX;
+      position.y = drag.offsetY;
+      // 角色在提起与落地的短暂过渡中位移较大，点击区域与 Windows 窗口裁剪需要逐帧跟上。
+      if (drag.entrance < 1) this.forceMaskRefresh = true;
+      waistPivotAngle = -drag.swingAngle;
+      rotation.y = DRAG_FACING_YAW * drag.entrance;
       scaleX *= drag.scaleX;
       scaleY *= drag.scaleY;
       const dragExprId = dragLiftExpression(drag);
@@ -1291,7 +1323,7 @@ export class PetRenderer {
       lookY,
       position,
       rotation,
-      collarPivotAngle,
+      waistPivotAngle,
       inertiaX: edge ? this.edgeInertiaX : this.dragInertiaX + (choreography?.inertiaX ?? 0),
       inertiaY: this.dragInertiaY + (choreography?.inertiaY ?? 0),
       scaleX,
@@ -1414,7 +1446,8 @@ export class PetRenderer {
     const identity: SpriteTransform = IDENTITY_TRANSFORM;
     if (activeExpression) {
       // 靠右边缘躲藏时把头顶表情符号镜像到左侧（屏幕内侧），避免被窗口边界裁切
-      const accentSide: 'left' | 'right' = edge && edge.dock > 0 ? 'left' : 'right';
+      // 提起时角色面向左侧，符号同样放在脸前。
+      const accentSide: 'left' | 'right' = drag || (edge && edge.dock > 0) ? 'left' : 'right';
       drawExpressionAccent(ctx, accentBounds, identity, activeExpression, true, 0.5, 1, accentSide);
     }
     if (
@@ -1443,8 +1476,18 @@ export class PetRenderer {
       }
       ctx.restore();
     }
-    if (drag) {
-      drawDragHandFront(ctx, accentBounds, drag);
+    const { waist, hands, feet } = mount.anchors ?? {};
+    if (drag && waist && hands && feet) {
+      const toPixels = ({ x, y }: { x: number; y: number }) => ({
+        x: x * fxCanvas.width,
+        y: y * fxCanvas.height,
+      });
+      drawDragAccents(
+        ctx,
+        { waist: toPixels(waist), hands: toPixels(hands), feet: toPixels(feet) },
+        stageRect.width / 160,
+        drag,
+      );
     }
     if (!staticFrame) {
       this.effects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);

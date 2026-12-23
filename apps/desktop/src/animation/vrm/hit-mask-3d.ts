@@ -16,6 +16,10 @@ export interface ProjectedSkeletonAnchors {
   leftX: number;
   rightX: number;
   rightHand?: { x: number; y: number };
+  waist?: { x: number; y: number };
+  /** 双手、双脚各自的中点 */
+  hands?: { x: number; y: number };
+  feet?: { x: number; y: number };
 }
 
 /**
@@ -209,6 +213,10 @@ export class HitMask3D {
     const halfSpan =
       leftArm && rightArm ? Math.max(0.06, Math.abs(leftArm.x - rightArm.x) * 0.55) : 0.08;
 
+    const midpoint = (a: typeof head | undefined, b: typeof head | undefined) =>
+      a && b ? { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 } : (a ?? b);
+    const rightHand = projectNode(humanoid.getNormalizedBoneNode('rightHand'));
+
     return {
       headX: head.x,
       headY: head.y,
@@ -216,7 +224,10 @@ export class HitMask3D {
       feetY,
       leftX: head.x - halfSpan,
       rightX: head.x + halfSpan,
-      rightHand: projectNode(humanoid.getNormalizedBoneNode('rightHand')),
+      rightHand,
+      waist: projectNode(humanoid.getNormalizedBoneNode('hips')),
+      hands: midpoint(projectNode(humanoid.getNormalizedBoneNode('leftHand')), rightHand),
+      feet: midpoint(leftFoot, rightFoot),
     };
   }
 

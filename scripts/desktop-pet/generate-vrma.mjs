@@ -1921,31 +1921,34 @@ const ANIMATIONS = {
     },
   },
 
+  // 被托住腰提起：腰部是最高点，上身与双腿分别向两侧垂落，四肢小幅扑腾。朝向由渲染器控制。
   'drag-dangle': {
-    duration: 0.65,
-    steps: 18,
+    duration: 1.3,
+    steps: 36,
     sample: (u) => {
-      const flail = sin(u, 1);
-      const kick = sin(u, 2);
+      const paddle = sin(u, 2);
+      const kick = sin(u, 2, 0.9);
+      const breath = sin(u, 1);
       return {
-        hipsPos: [0, 0.96, 0],
+        hipsPos: [0, 1.0, 0],
         bones: standBase({
-          hips: [-6, 4 * flail, 5 * flail],
-          spine: [10, -4 * flail, -4 * flail],
-          chest: [8, 0, 0],
-          head: [12, 8 * flail, 8 * flail],
-          leftShoulder: [0, 0, 12],
-          leftUpperArm: [-12, -22 - 14 * flail, -22 + 26 * flail],
-          leftLowerArm: [0, -48 - 18 * flail, 10],
-          rightShoulder: [0, 0, -12],
-          rightUpperArm: [-12, 22 - 14 * flail, 22 + 26 * flail],
-          rightLowerArm: [0, 48 - 18 * flail, -10],
-          leftUpperLeg: [-14 - 22 * kick, 6, 8],
-          leftLowerLeg: [36 + 24 * Math.max(0, kick), 0, 0],
-          leftFoot: [24, 0, 0],
-          rightUpperLeg: [-14 + 22 * kick, -6, -8],
-          rightLowerLeg: [36 + 24 * Math.max(0, -kick), 0, 0],
-          rightFoot: [24, 0, 0],
+          hips: [40 + 2 * breath, 0, 2 * paddle],
+          spine: [32 - 2 * breath, 0, -2 * paddle],
+          chest: [22, 0, 0],
+          neck: [-22, 10, 0],
+          head: [-34 - 3 * breath, 28, 4 * paddle],
+          leftShoulder: [0, 0, -4],
+          leftUpperArm: [-78 - 16 * paddle, 0, -66],
+          leftLowerArm: [0, -20 - 8 * paddle, 0],
+          rightShoulder: [0, 0, 4],
+          rightUpperArm: [-78 + 16 * paddle, 0, 66],
+          rightLowerArm: [0, 20 - 8 * paddle, 0],
+          leftUpperLeg: [-52 - 14 * kick, 0, 3],
+          leftLowerLeg: [26 + 12 * kick, 0, 0],
+          leftFoot: [22, 0, 0],
+          rightUpperLeg: [-52 + 14 * kick, 0, -3],
+          rightLowerLeg: [26 - 12 * kick, 0, 0],
+          rightFoot: [22, 0, 0],
         }),
       };
     },
