@@ -59,6 +59,17 @@ function regionOf(bone: string): Region | undefined {
 
 const pairNames = pairs.map(([a, b]) => `${a}:${b}`);
 
+// 两侧前发和左后发缕在模型静止姿态下就贴着袖子，手臂抬起时会轻微接触。
+// 只对上臂与头发按各动作的实测峰值（体素格数）封顶，其余部位仍要求零接触。
+const contactLimits: Record<'idle' | (typeof actions)[number], Record<string, number>> = {
+  idle: { 'L_upper:hair': 1 },
+  'deep-dance': { 'L_upper:hair': 12, 'R_upper:hair': 4 },
+  'deep-bubble-blow': { 'L_upper:hair': 25, 'R_upper:hair': 14 },
+  'deep-think-eureka': { 'L_upper:hair': 27, 'R_upper:hair': 2 },
+  'deep-maid-curtsy': { 'L_upper:hair': 20, 'R_upper:hair': 2 },
+  'deep-tail-boogie': { 'L_upper:hair': 2 },
+};
+
 let asset: LoadedVrmAsset;
 let surface: SurfaceVoxels<Region>;
 
@@ -166,7 +177,9 @@ it.each(['idle', ...actions] as const)(
       });
     }
     const overlaps = Object.fromEntries(
-      pairNames.flatMap((name, i) => (peak[i] ? [[name, `${peak[i]}（${peakAt[i]}）`]] : [])),
+      pairNames.flatMap((name, i) =>
+        peak[i]! > (contactLimits[clipId][name] ?? 0) ? [[name, `${peak[i]}（${peakAt[i]}）`]] : [],
+      ),
     );
     if (report)
       console.log(

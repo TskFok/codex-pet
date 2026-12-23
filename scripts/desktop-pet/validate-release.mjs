@@ -26,7 +26,7 @@ const IMMUTABLE_SOURCE_HASHES = {
   'dark-angel-3d/package/model.vrm':
     '4d5d60907a59c12e34f1f19d1788ccaa2e9c42e8ccfeafe7d66ddd1e567e43dd',
   'deep-3d/package/pet.json': '3b67114611afaf016a13a48903573fbe307ccf9767a2ab327b2951de637744a0',
-  'deep-3d/package/model.vrm': 'ad5caa60ee9a908d1b72bff4afb342817c01d176a7e1af5a608d7ca043e1e873',
+  'deep-3d/package/model.vrm': 'db412258309b4d487b653fae58c84cca35b595482be34a382a0296fcd40ca3d6',
   'mio-3d/package/pet.json': 'd863dbe3cf57792913b173dc4f8d5d645d1bf2757ba16ec5f4a81661ec978c6c',
   'mio-3d/package/model.vrm': 'd17171ba4160452e2bd58205226c8ab01a1a99c12958f17890378431b1663911',
 };
