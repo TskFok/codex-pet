@@ -10,6 +10,7 @@ import type { PetExpressionId, PetManifest, PoseCorrectiveConfig } from '../../t
 import { ArmClearance } from './arm-clearance';
 import { HelmetFxController } from './helmet-fx';
 import { NeroWorkRig } from './nero-work-rig';
+import { TailSway } from './tail-sway';
 import type { LoadedVrmAsset } from './vrm-loader';
 import type { WorkScene3D } from './work-scene-3d';
 
@@ -114,6 +115,7 @@ export class VrmAnimator {
   private readonly clearArmsAfterSprings: boolean;
   private readonly helmetFx?: HelmetFxController;
   private readonly neroWorkRig?: NeroWorkRig;
+  private readonly tailSway?: TailSway;
   private readonly actions = new Map<VrmClipId, THREE.AnimationAction>();
   private readonly rhythmJoints: {
     settings: VRMSpringBoneJoint['settings'];
@@ -168,6 +170,7 @@ export class VrmAnimator {
         if (gain) this.rhythmJoints.push({ settings, power: settings.gravityPower, gain });
       }
     }
+    if (manifest.id === 'deep-3d') this.tailSway = TailSway.create(asset.vrm);
     if (manifest.armClearance) {
       this.armClearance = new ArmClearance(
         asset.vrm,
@@ -590,7 +593,13 @@ export class VrmAnimator {
     root.updateWorldMatrix(true, false);
   }
 
-  private updateSpringBones(dt: number, inertiaX = 0, inertiaY = 0, rhythmic = false): void {
+  private updateSpringBones(
+    dt: number,
+    clipId: VrmClipId,
+    inertiaX = 0,
+    inertiaY = 0,
+    rhythmic = false,
+  ): void {
     const springManager = this.asset.vrm.springBoneManager;
     if (springManager && (Math.abs(inertiaX) > 1e-3 || Math.abs(inertiaY) > 1e-3)) {
       for (const joint of springManager.joints) {
@@ -609,7 +618,9 @@ export class VrmAnimator {
         direction.normalize();
       }
     }
+    this.tailSway?.apply(dt, clipId, inertiaX, inertiaY, rhythmic);
     this.asset.vrm.update(dt);
+    this.tailSway?.restore();
     if (rhythmic) {
       for (const { settings, power } of this.rhythmJoints) settings.gravityPower = power;
     }
@@ -648,7 +659,13 @@ export class VrmAnimator {
     );
     this.updatePoseCorrectives();
     const rhythmic = command.clipId.startsWith('deep-') || command.clipId.startsWith('mio-');
-    this.updateSpringBones(dt, command.inertiaX ?? 0, command.inertiaY ?? 0, rhythmic);
+    this.updateSpringBones(
+      dt,
+      command.clipId,
+      command.inertiaX ?? 0,
+      command.inertiaY ?? 0,
+      rhythmic,
+    );
     if (this.clearArmsAfterSprings && this.armClearance) {
       // 避让本帧已经摆动的裙摆，再把校正后的肩肘姿态同步到渲染骨骼。
       this.armClearance.update(dt);
@@ -667,6 +684,7 @@ export class VrmAnimator {
     this.clearAppliedLookOffset();
     this.helmetFx?.dispose();
     this.neroWorkRig?.dispose();
+    this.tailSway?.dispose();
     this.armClearance?.dispose();
     this.clearAppliedPoseOverlays();
     this.bellyLaughBlend = 0;
