@@ -3,7 +3,7 @@ import SessionStore, { Session, SessionId, SessionLogOffset } from '@deepseek-ai
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection';
 import { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval/types';
 import { ToolCallId, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { it, expect } from 'vitest';
+import { beforeAll, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -11,12 +11,18 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import * as plugin from '../src/index.js';
 import type { EventEnvelope } from '../src/events.js';
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const consumerTestArgs = ['test', '--locked', '-p', 'pet-core', '--test', 'harness_consumer'];
+// 冷编译耗时取决于机器，放在用例之外，不占用例时限。同步子进程会阻塞事件循环，
+// Vitest 的超时无法打断它，因此每次调用都要自带 timeout，否则 cargo 卡住时会无限等待。
+beforeAll(() => {
+  for (const args of [
+    ['build', '--locked', '-q', '-p', 'pet-bridge'],
+    [...consumerTestArgs, '--no-run'],
+  ])
+    execFileSync('cargo', args, { cwd: root, stdio: 'pipe', timeout: 290_000 });
+}, 600_000);
 it('正式SDK正常保存恢复→Host插件→真实Rust bridge→SessionStore，含投递乱序', async () => {
-  const root = fileURLToPath(new URL('../../../', import.meta.url));
-  execFileSync('cargo', ['build', '--locked', '-q', '-p', 'pet-bridge'], {
-    cwd: root,
-    stdio: 'pipe',
-  });
   const temporary = await mkdtemp(join(tmpdir(), 'harness-consumer-'));
   const probe = join(temporary, 'probe');
   const config = {
@@ -152,16 +158,13 @@ it('正式SDK正常保存恢复→Host插件→真实Rust bridge→SessionStore�
   await writeFile(fixture, JSON.stringify(events, null, 2) + '\n');
   if (process.env.PET_HARNESS_CAPTURE)
     await writeFile(process.env.PET_HARNESS_CAPTURE, JSON.stringify(events, null, 2) + '\n');
-  const output = execFileSync(
-    'cargo',
-    ['test', '--locked', '-p', 'pet-core', '--test', 'harness_consumer'],
-    {
-      cwd: root,
-      env: { ...process.env, PET_HARNESS_EVENTS: fixture },
-      encoding: 'utf8',
-      stdio: 'pipe',
-    },
-  );
+  const output = execFileSync('cargo', consumerTestArgs, {
+    cwd: root,
+    env: { ...process.env, PET_HARNESS_EVENTS: fixture },
+    encoding: 'utf8',
+    stdio: 'pipe',
+    timeout: 60_000,
+  });
   expect(output).toContain('1 passed');
   await rm(temporary, { recursive: true, force: true });
 }, 120000);

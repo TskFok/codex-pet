@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# 同一分支有新提交时取消旧的检查，少占用紧张的 macOS runner；标签构建要发布产物，不取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   desktop:
     strategy:
@@ -22,6 +27,7 @@ jobs:
             bundles: nsis
             bridge: pet-bridge.exe
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       # 模型走 Git LFS：只拉取运行时与测试用到的文件，跳过 pet-output 下的 Blender 源工程与中间 .glb，
@@ -52,7 +58,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint
+      # 预先编译 pnpm test 会调用的 Rust 产物，避免冷编译与 VRM 用例争抢 CPU 导致超时。
+      - name: 预编译测试依赖的 Rust 产物
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          cargo build --locked -p pet-bridge
+          cargo test --locked -p pet-core --test harness_consumer --no-run
       - run: pnpm test
+        timeout-minutes: 15
       - run: pnpm typecheck
       - run: pnpm build
       - run: cargo fmt --all -- --check
