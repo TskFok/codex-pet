@@ -1,4 +1,5 @@
 import type { PetExpressionId } from '../types';
+import { DragShake } from './drag-shake';
 
 export const DRAG_LIFT_ENTER_MS = 140;
 export const DRAG_LIFT_EXIT_MS = 220;
@@ -19,6 +20,8 @@ const SPRING_K = 92;
 const SPRING_C = 6.2;
 const VERT_K = 140;
 const VERT_C = 13.5;
+/** 晃晕与缓过来时，扑腾力度的过渡速率（每秒）。 */
+const DIZZY_BLEND_RATE = 9;
 const OUTLINE = '#2a2442';
 const HALO = 'rgba(255, 255, 255, 0.78)';
 /** 放射块离腰部中心的距离，避开裙摆与后背。 */
@@ -54,6 +57,10 @@ export interface DragLiftPose {
   strugglePhase: number;
   /** 扑腾节奏步进（0 或 1），手脚两侧的动感弧线据此交替增强。 */
   waveStep: 0 | 1;
+  /** 被晃晕后已持续的时间（毫秒），清醒时省略。 */
+  dizzyMs?: number;
+  /** 晕得没力气扑腾的程度 [0, 1]。 */
+  limpness: number;
 }
 
 /** 动感点缀的锚点（画布像素），由骨骼实时投影得到。 */
@@ -91,6 +98,8 @@ export class DragLift {
   private verticalOffset = 0;
   private verticalVelocity = 0;
   private grip = { x: 0, y: DEFAULT_LIFT };
+  private readonly shake = new DragShake();
+  private limpness = 0;
 
   get isDragging(): boolean {
     return this.dragging;
@@ -116,6 +125,7 @@ export class DragLift {
       durationMs: dragging ? DRAG_LIFT_ENTER_MS : DRAG_LIFT_EXIT_MS,
     };
     if (dragging) {
+      this.shake.reset();
       if (current === 0) {
         this.startedAt = nowMs;
         this.angle = 0;
@@ -142,8 +152,9 @@ export class DragLift {
         : { x: 0, y: DEFAULT_LIFT };
   }
 
-  pushMotion(dx: number, dy: number, nowMs: number): void {
-    if (!this.dragging || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  /** 记录拖拽位移，返回桌宠是否恰好在这一刻被晃晕。 */
+  pushMotion(dx: number, dy: number, nowMs: number): boolean {
+    if (!this.dragging || !Number.isFinite(dx) || !Number.isFinite(dy)) return false;
     if (this.lastSampleAt === undefined) this.lastSampleAt = nowMs;
     const clampedDx = clamp(dx, -70, 70);
     const clampedDy = clamp(dy, -70, 70);
@@ -155,6 +166,14 @@ export class DragLift {
     );
     // 向上快提时身体略微下坠拉长，向下快移时略微上浮减压。
     this.verticalVelocity = clamp(this.verticalVelocity - clampedDy * 0.009, -1.8, 1.8);
+    return this.shake.push(dx, dy, nowMs);
+  }
+
+  /** 松手时取走眩晕状态，同一次眩晕只结算一次落地反应。 */
+  takeDizzy(nowMs: number): boolean {
+    const dizzy = this.shake.isDizzy(nowMs);
+    this.shake.reset();
+    return dizzy;
   }
 
   sample(nowMs: number): DragLiftPose | undefined {
@@ -185,13 +204,17 @@ export class DragLift {
       );
     }
 
+    const dizzyMs = this.dragging ? this.shake.dizzyMs(nowMs) : undefined;
+    this.limpness +=
+      ((dizzyMs === undefined ? 0 : 1) - this.limpness) * (1 - Math.exp(-DIZZY_BLEND_RATE * dt));
+
     const heldMs = Math.max(0, nowMs - this.startedAt);
     const heldSec = heldMs / 1000;
     const dynamicSwing = Math.abs(this.angle);
     const speed = clamp01((dynamicSwing - 0.1) / 0.24 + Math.abs(this.angularVelocity) * 0.08);
 
     // 悬空扑腾节律：手脚交替划动，身体随之小幅扭动。
-    const struggleWeight = this.dragging ? easeInOutQuad(entrance) : 0;
+    const struggleWeight = this.dragging ? easeInOutQuad(entrance) * (1 - 0.8 * this.limpness) : 0;
     const burstEnvelope = 0.65 + 0.35 * Math.sin(heldSec * 2.6);
     const wavePeriodMs = 125;
     const waveStep: 0 | 1 = (Math.floor(heldMs / wavePeriodMs) % 2) as 0 | 1;
@@ -226,6 +249,8 @@ export class DragLift {
       accentAlpha,
       strugglePhase,
       waveStep,
+      dizzyMs,
+      limpness: this.limpness,
     };
   }
 
@@ -234,6 +259,7 @@ export class DragLift {
     this.transition = { from: 0, to: 0, at: 0, durationMs: DRAG_LIFT_ENTER_MS };
     this.startedAt = 0;
     this.setGrip();
+    this.shake.reset();
     this.resetPhysics();
   }
 
@@ -243,6 +269,7 @@ export class DragLift {
     this.angularVelocity = 0;
     this.verticalOffset = 0;
     this.verticalVelocity = 0;
+    this.limpness = 0;
   }
 
   private entranceAt(nowMs: number): number {
@@ -253,9 +280,10 @@ export class DragLift {
   }
 }
 
-/** 被提起悬空初期露惊讶表情，长时间悬空则鼓嘴生气。 */
+/** 被提起悬空初期露惊讶表情，长时间悬空则鼓嘴生气；被晃晕时先顾着晕。 */
 export function dragLiftExpression(pose: DragLiftPose): PetExpressionId | undefined {
   if (!pose.active) return undefined;
+  if (pose.dizzyMs !== undefined) return 'dizzy';
   return pose.heldMs >= 2200 ? 'angry' : 'surprised';
 }
 
@@ -377,7 +405,9 @@ export function drawDragAccents(
   scale: number,
   pose: DragLiftPose,
 ): void {
-  if (pose.accentAlpha <= 0 || !canDrawAccents(ctx)) return;
+  // 晕过去后不再扑腾，惊叹与弧线让位给头顶打转的星星。
+  const alpha = pose.accentAlpha * (1 - pose.limpness);
+  if (alpha <= 0.01 || !canDrawAccents(ctx)) return;
   const at = (point: Point, draw: () => void) => {
     ctx.save();
     ctx.translate(point.x, point.y);
@@ -390,12 +420,12 @@ export function drawDragAccents(
   const boost = 1 + pose.speed * 0.22;
   const shift = pose.strugglePhase * 3 * scale;
   const { waist, hands, feet } = anchors;
-  at(waist, () => drawLiftWedges(ctx, pose.accentAlpha, pose.heldMs));
+  at(waist, () => drawLiftWedges(ctx, alpha, pose.heldMs));
   // 角色面向左侧，手在左、脚在右，弧线分列身体两端并随节奏交替增强。
   at({ x: hands.x - 13 * scale, y: hands.y + shift }, () =>
-    drawFlailArcs(ctx, -1, 13 * boost, pose.accentAlpha * (pose.waveStep === 0 ? 1 : 0.62)),
+    drawFlailArcs(ctx, -1, 13 * boost, alpha * (pose.waveStep === 0 ? 1 : 0.62)),
   );
   at({ x: feet.x + 13 * scale, y: feet.y - shift }, () =>
-    drawFlailArcs(ctx, 1, 12 * boost, pose.accentAlpha * (pose.waveStep === 1 ? 1 : 0.62)),
+    drawFlailArcs(ctx, 1, 12 * boost, alpha * (pose.waveStep === 1 ? 1 : 0.62)),
   );
 }

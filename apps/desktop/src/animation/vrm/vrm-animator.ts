@@ -61,6 +61,11 @@ const BELLY_LAUGH_BONES: readonly VRMHumanBoneName[] = [
   'rightLowerArm',
 ];
 
+/** 晕头转向时脑袋每秒转过的弧度，与头顶星星的环绕速度一致。 */
+const DIZZY_SPIN_RATE = 5.2;
+/** 眩晕时四肢只剩缓慢晃荡。 */
+const DIZZY_CLIP_SPEED = 0.3;
+
 interface CompiledCorrectiveTrigger {
   bone: THREE.Object3D;
   conversion: THREE.Quaternion;
@@ -97,6 +102,8 @@ export interface VrmPoseCommand {
   rotation?: { x: number; y: number; z: number };
   /** 围绕腰部支点在屏幕平面内摆动（弧度，拖拽提起专用） */
   waistPivotAngle?: number;
+  /** 是否被晃晕：脑袋跟着打转，动作放慢 */
+  dizzy?: boolean;
   /** 外部惯性风力（用于 SpringBone 头发/鲸尾/裙摆甩动） */
   inertiaX?: number;
   inertiaY?: number;
@@ -143,6 +150,8 @@ export class VrmAnimator {
   private readonly appliedPoseOverlays = new Set<VRMHumanBoneName>();
   private bellyLaughBlend = 0;
   private bellyLaughPhase = 0;
+  private dizzyBlend = 0;
+  private dizzyPhase = 0;
   private readonly neckY: number;
   /** 站立时腰部的位置，用于把鼠标抓取点换算成位移。 */
   readonly waistPivot = new THREE.Vector3(0, 0.4, 0);
@@ -534,6 +543,28 @@ export class VrmAnimator {
     blendBone('rightLowerArm', 0, 44 + 6 * pat, 8, 'slerp');
   }
 
+  /** 眩晕时脑袋歪着画圈，清醒后平滑收回。 */
+  private updateDizzyPose(dt: number, dizzy: boolean): void {
+    this.dizzyBlend += ((dizzy ? 1 : 0) - this.dizzyBlend) * (1 - Math.exp(-7 * dt));
+    if (!dizzy && this.dizzyBlend < 0.005) {
+      this.dizzyBlend = 0;
+      this.dizzyPhase = 0;
+      return;
+    }
+    const head = this.asset.vrm.humanoid?.getNormalizedBoneNode('head');
+    if (!head) return;
+    this.dizzyPhase += dt * DIZZY_SPIN_RATE;
+    const w = this.dizzyBlend * DEG;
+    this.savePoseOverlay('head', head);
+    this.tmpPoseEuler.set(
+      9 * Math.cos(this.dizzyPhase) * w,
+      0,
+      13 * Math.sin(this.dizzyPhase) * w,
+      'XYZ',
+    );
+    head.quaternion.multiply(this.tmpPoseQuat.setFromEuler(this.tmpPoseEuler)).normalize();
+  }
+
   private clearAppliedLookOffset(): void {
     if (!this.hasAppliedLookOffset) return;
     const head = this.asset.vrm.humanoid?.getNormalizedBoneNode('head');
@@ -663,8 +694,12 @@ export class VrmAnimator {
     } else if (this.currentAction?.paused && !this.clipFinished) {
       this.currentAction.paused = false;
     }
+    if (this.currentAction) {
+      this.currentAction.timeScale = 1 - (1 - DIZZY_CLIP_SPEED) * this.dizzyBlend;
+    }
     this.mixer.update(dt);
     this.updateExpressionPose(dt, command);
+    this.updateDizzyPose(dt, command.dizzy ?? false);
     if (
       this.manifest.id === 'mio-3d' &&
       (command.clipId === 'idle' || command.clipId.startsWith('mio-'))

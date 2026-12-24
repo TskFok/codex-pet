@@ -240,6 +240,28 @@ it('支持 Alt 快捷投喂、Shift 动作轮播、面板按钮动作及拖拽�
   expect(controller.handleDragEnd(30_000, ctx, 'left', false)).toBeUndefined();
 });
 
+it('被晃晕后松手会瘫坐缓神，不受落地冷却限制，贴边时仍照常躲藏', () => {
+  const controller = new PetInteractionController({ affinity: 3, interactions: 0, feeds: 0 });
+  const ctx = { petName: '夏乌拉' };
+  controller.handleDragEnd(1000, ctx);
+  const dizzy = controller.handleDragEnd(2000, ctx, null, true, true);
+  expect(dizzy).toMatchObject({
+    steps: [{ state: 'failed' }],
+    expression: 'dizzy',
+    effect: { kind: 'dizzy' },
+  });
+  // 音效在晃晕时已播放，松手不重复。
+  expect(dizzy?.sound).toBeUndefined();
+  expect(dizzy?.bubble?.title).toContain('转晕啦');
+  expect(dizzy?.bubble?.detail).toContain('别晃啦');
+  expect(controller.getStats().affinity).toBe(3);
+
+  expect(controller.handleClick({ x: 0.5, y: 0.7 }, 3000, ctx).sound).toBe('dizzy_recover');
+  expect(controller.handleDragEnd(4000, ctx, 'left', true, true)?.sound).toBe('drag_drop');
+  const mio = { petName: '澪', petId: 'mio-3d' };
+  expect(controller.handleDragEnd(9000, mio, null, true, true)?.bubble?.detail).toContain('疾风士');
+});
+
 it('为全部桌面互动区域、连击、彩蛋与快捷动作分配专属音效标识', () => {
   const controller = new PetInteractionController({ affinity: 0, interactions: 0, feeds: 0 });
   const ctx = { petName: '夏乌拉' };

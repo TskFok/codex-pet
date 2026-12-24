@@ -386,6 +386,29 @@ it('提着桌宠时跳过工位退场，放手后从头播放中断反馈', asyn
   renderer.dispose();
 });
 
+it('只有提着桌宠来回晃动才会晃晕，松手时取走一次眩晕', async () => {
+  const { frames, canvas } = setupRaf();
+  const renderer = new PetRenderer();
+  await renderer.mount(canvas, manifest);
+  renderer.setVisible(true, 0);
+  const shake = (from: number) =>
+    Array.from({ length: 10 }, (_, i) =>
+      renderer.handleDragMove({ dx: i % 2 ? 70 : -70, dy: 0 }, from + i * 90),
+    ).filter(Boolean).length;
+  expect(shake(100)).toBe(0);
+
+  renderer.setEdgePeek({ side: null, dragging: true }, 1100);
+  expect(shake(1200)).toBe(1);
+  frames.shift()!(2100);
+  renderer.setEdgePeek({ side: null, dragging: false }, 2200);
+  expect(renderer.takeDragDizzy(2210)).toBe(true);
+  expect(renderer.takeDragDizzy(2220)).toBe(false);
+
+  renderer.setEdgePeek({ side: 'left', dragging: false }, 3000);
+  expect(shake(3100)).toBe(0);
+  renderer.dispose();
+});
+
 it('模型加载期间收到待回答任务时，首帧仍会从头招呼', async () => {
   const { frames, canvas } = setupRaf();
   const onDraw = vi.fn();

@@ -527,7 +527,7 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
       if (mouseAllowed()) pet.renderer.handlePointerClick?.({ x: event.x, y: event.y }, nowMs);
     },
     /** 松手后打断待机与自主活动，并在没有紧急提醒时播放落地互动。 */
-    afterDragEnd(edge: EdgeSide | null | undefined, nowMs: number, moved = true) {
+    afterDragEnd(edge: EdgeSide | null | undefined, nowMs: number, moved = true, dizzy = false) {
       const wasInteractiveIdle = interactiveIdleAction;
       interactiveIdleAction = false;
       pet.renderer.interruptIdleAction?.(nowMs);
@@ -535,7 +535,7 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
       clearAutonomousActivity();
       if (validationState || hasUrgentEdgeReminder()) return;
       applyInteraction(
-        interactions.handleDragEnd(nowMs, interactionContext(ctx), edge, moved),
+        interactions.handleDragEnd(nowMs, interactionContext(ctx), edge, moved, dizzy),
         nowMs,
       );
       if ((wasAutonomous || wasInteractiveIdle) && !interactionStep) restoreAfterInteraction(nowMs);

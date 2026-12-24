@@ -125,6 +125,12 @@ const PLAY_LINES = [
 
 const DIZZY_LINES = ['别再猛戳啦，头要转成小风车了…', '好晕好晕，让我缓两秒钟~'];
 
+const DRAG_DIZZY_LINES = [
+  '别晃啦别晃啦，桌面都转成漩涡了…',
+  '停——！让我分清楚哪边是上面…',
+  '刚才那趟过山车，下次能不能先打声招呼~',
+];
+
 const DRAG_LINES = ['换个舒服的新位置待着~', '新视野不错，这里很稳！'];
 
 const EDGE_DROP_LINES = [
@@ -160,6 +166,7 @@ const INTERACTION_LINES = {
   dizzy: DIZZY_LINES,
   'dizzy-recover': ['还在转圈圈呢，稍等我缓一下~'],
   drag: DRAG_LINES,
+  'drag-dizzy': DRAG_DIZZY_LINES,
   'edge-drop': EDGE_DROP_LINES,
   'edge-click': EDGE_CLICK_LINES,
   'edge-surrender': EDGE_SURRENDER_LINES,
@@ -208,6 +215,7 @@ const PET_INTERACTION_LINES: Partial<
     ],
     dizzy: ['呜，猫耳都跟着打转了……让我踩实地面。', '等一下，桌面怎么在绕着我的双环转？'],
     'dizzy-recover': ['耳朵还没找准方向呢。陪我缓一口气吧。', '等那些小星星停一停，我就能站稳了。'],
+    'drag-dizzy': ['风向全乱了……疾风士也禁不起这么甩呀。', '落地了吗？我的猫耳还在半空中转圈呢。'],
     drag: ['短靴先着地。好了，这边看过去视野真开阔。', '占到一块新高地啦。我就在这儿陪你。'],
     'edge-drop': [
       '我从屏幕边绕过去。耳朵要是露了尖，你就当没看见。',
@@ -438,22 +446,9 @@ export class PetInteractionController {
     this.recentClicks = this.recentClicks.filter((ts) => nowMs - ts <= POKE_WINDOW_MS);
     this.recentClicks.push(nowMs);
     if (this.recentClicks.length >= DIZZY_THRESHOLD) {
-      this.recentClicks = [];
-      this.lastClick = undefined;
-      this.dizzyUntilMs = nowMs + DIZZY_COOLDOWN_MS;
-      this.recordInteraction(0, 0);
       return {
-        steps: [{ state: 'failed' }],
-        expression: 'dizzy',
-        expressionDurationMs: 3200,
-        effect: { x, y, kind: 'dizzy', bounce: 1.3 },
+        ...this.becomeDizzy(nowMs, context, 'dizzy', { x, y, bounce: 1.3 }),
         sound: 'dizzy',
-        bubble: this.makeBubble(
-          `${context.petName} · 转晕啦`,
-          this.interactionLine(context.petId, 'dizzy'),
-          [],
-          nowMs + 3400,
-        ),
       };
     }
 
@@ -719,6 +714,7 @@ export class PetInteractionController {
     context: InteractionContext,
     edge?: EdgeSide | null,
     moved = true,
+    dizzy = false,
   ): InteractionOutcome | undefined {
     // 贴边时原地提起又放下，直接躲回去。
     if (edge && !moved) return undefined;
@@ -735,6 +731,11 @@ export class PetInteractionController {
           nowMs + QUIP_DURATION_MS,
         ),
       };
+    }
+    if (dizzy) {
+      // 音效在晃晕的那一刻已经播过，落地时只瘫坐缓神。
+      this.lastDragReactAtMs = nowMs;
+      return this.becomeDizzy(nowMs, context, 'drag-dizzy', { x: 0.5, y: 0.7, bounce: 0.9 });
     }
     if (nowMs - this.lastDragReactAtMs < DRAG_REACT_COOLDOWN_MS) return undefined;
     this.lastDragReactAtMs = nowMs;
@@ -753,6 +754,31 @@ export class PetInteractionController {
             nowMs + 2400,
           )
         : undefined,
+    };
+  }
+
+  /** 连戳或晃动后晕倒：瘫坐缓神，期间再点击只会得到缓一缓的反应。 */
+  private becomeDizzy(
+    nowMs: number,
+    context: InteractionContext,
+    line: InteractionLine,
+    effect: Omit<InteractionEffect, 'kind'>,
+  ): InteractionOutcome {
+    this.recentClicks = [];
+    this.lastClick = undefined;
+    this.dizzyUntilMs = nowMs + DIZZY_COOLDOWN_MS;
+    this.recordInteraction(0, 0);
+    return {
+      steps: [{ state: 'failed' }],
+      expression: 'dizzy',
+      expressionDurationMs: 3200,
+      effect: { ...effect, kind: 'dizzy' },
+      bubble: this.makeBubble(
+        `${context.petName} · 转晕啦`,
+        this.interactionLine(context.petId, line),
+        [],
+        nowMs + 3400,
+      ),
     };
   }
 

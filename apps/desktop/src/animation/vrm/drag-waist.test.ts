@@ -56,3 +56,37 @@ it.each([...builtinPets.keys()])('%s 被提起时以腰部为支点，上身与�
     asset.dispose();
   }
 });
+
+it('被晃晕时脑袋打转、四肢放慢，缓过来后姿态完全复原', async () => {
+  const petId = 'chatgpt-dragon-3d';
+  const { manifest } = builtinPets.get(petId)!;
+  const asset = await loadVrmAsset(manifest, `model:${petId}`);
+  const scene = new THREE.Scene();
+  scene.add(asset.root);
+  const dizzied = new VrmAnimator(asset, manifest, scene);
+  const head = asset.vrm.humanoid.getNormalizedBoneNode('head')!;
+  const update = (dizzy: boolean) =>
+    dizzied.update(1 / 60, { clipId: 'drag-dangle', clipProgress: 0.25, dizzy });
+  try {
+    for (let i = 0; i < 30; i++) update(false);
+    const rest = head.quaternion.clone();
+    const angles: number[] = [];
+    const rolls: number[] = [];
+    for (let i = 0; i < 180; i++) {
+      update(true);
+      angles.push(THREE.MathUtils.radToDeg(rest.angleTo(head.quaternion)));
+      rolls.push(rest.clone().invert().multiply(head.quaternion).z);
+    }
+    // 持续打转时左右都会歪到，且幅度不会逐帧累积。
+    expect(Math.max(...angles)).toBeLessThan(14);
+    expect(Math.min(...angles.slice(60))).toBeGreaterThan(8);
+    expect(Math.min(...rolls)).toBeLessThan(-0.05);
+    expect(Math.max(...rolls)).toBeGreaterThan(0.05);
+
+    for (let i = 0; i < 90; i++) update(false);
+    expect(rest.angleTo(head.quaternion)).toBeLessThan(1e-3);
+  } finally {
+    dizzied.dispose(scene);
+    asset.dispose();
+  }
+});

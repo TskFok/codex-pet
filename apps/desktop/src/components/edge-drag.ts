@@ -7,7 +7,7 @@ import type {
   PetPointerEvent,
 } from '../types';
 import type { ActivityScheduler } from './activity-scheduler';
-import { petIdentity, type PetBindingContext } from './pet-binding-context';
+import { petIdentity, playPetSound, type PetBindingContext } from './pet-binding-context';
 import type { PetClickEvent, PetInteractionController } from './pet-interactions';
 
 export interface EdgeDragDeps {
@@ -156,7 +156,8 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
     },
     handleDragMove(event: PetDragMoveEvent) {
       if (ctx.stopped || validationState) return;
-      pet.renderer.handleDragMove?.(event, performance.now());
+      const dizzied = pet.renderer.handleDragMove?.(event, performance.now());
+      if (dizzied && (ctx.settings?.interactionSound ?? true)) playPetSound('dizzy');
     },
     handleDragEnd(event: PetDragEndEvent | undefined) {
       if (ctx.stopped) return;
@@ -165,7 +166,9 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
         edgeRevision++;
         applyEdgeState({ ...edgeState, side: nextEdge, dragging: false });
       }
-      deps.activity.afterDragEnd(event?.edge, performance.now(), event?.moved);
+      const now = performance.now();
+      const dizzy = pet.renderer.takeDragDizzy?.(now) ?? false;
+      deps.activity.afterDragEnd(event?.edge, now, event?.moved, dizzy);
     },
     handleRecoil(side: EdgeSide, timestamp: number) {
       if (

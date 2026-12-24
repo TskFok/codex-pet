@@ -133,3 +133,44 @@ it('精简绘图上下文安全忽略动感点缀', () => {
     drawDragAccents(minimalCtx, { waist: point, hands: point, feet: point }, 1, pose),
   ).not.toThrow();
 });
+
+it('来回晃动后转为眩晕并停止扑腾，停手后缓过来，松手只结算一次', () => {
+  const shakeFrom = (lift: DragLift, startMs: number) => {
+    let triggered = 0;
+    for (let i = 0; i < 10; i++) {
+      const at = startMs + i * 100;
+      if (lift.pushMotion(i % 2 ? 80 : -80, 0, at)) triggered++;
+      lift.sample(at);
+    }
+    return triggered;
+  };
+  const lift = new DragLift();
+  // 没提起时的位移不计入。
+  expect(shakeFrom(lift, 0)).toBe(0);
+
+  lift.setDragging(true, 1000);
+  expect(shakeFrom(lift, 1000)).toBe(1);
+  let pose = lift.sample(1950)!;
+  for (let t = 2000; t <= 2600; t += 30) pose = lift.sample(t)!;
+  expect(dragLiftExpression(pose)).toBe('dizzy');
+  expect(pose.limpness).toBeGreaterThan(0.95);
+
+  for (let t = 2630; t <= 6000; t += 30) pose = lift.sample(t)!;
+  expect(pose.dizzyMs).toBeUndefined();
+  expect(pose.limpness).toBeLessThan(0.05);
+  expect(dragLiftExpression(pose)).toBe('angry');
+  expect(lift.takeDizzy(6000)).toBe(false);
+
+  // 原生端先更新拖拽状态、后通知松手，松手后仍能取到眩晕。
+  shakeFrom(lift, 6100);
+  lift.setDragging(false, 7100);
+  expect(lift.takeDizzy(7110)).toBe(true);
+  expect(lift.takeDizzy(7120)).toBe(false);
+
+  // 重新提起时从清醒开始。
+  lift.setDragging(true, 8000);
+  shakeFrom(lift, 8000);
+  lift.setDragging(false, 9000);
+  lift.setDragging(true, 9050);
+  expect(lift.sample(9100)!.dizzyMs).toBeUndefined();
+});

@@ -665,11 +665,18 @@ export class PetRenderer {
     this.options.onRise?.(offset / height, this.rise.rest);
   }
 
-  handleDragMove(event: PetDragMoveEvent, nowMs = performance.now()): void {
-    if (this.options.staticFrame || !this.visible || this.edgePeek.side !== null) return;
-    this.dragLift.pushMotion(event.dx, event.dy, nowMs);
+  /** 跟随拖拽位移摆动身体，返回桌宠是否恰好在这一刻被晃晕。 */
+  handleDragMove(event: PetDragMoveEvent, nowMs = performance.now()): boolean {
+    if (this.options.staticFrame || !this.visible || this.edgePeek.side !== null) return false;
+    const dizzied = this.dragLift.pushMotion(event.dx, event.dy, nowMs);
     this.dragInertiaX = Math.max(-2.5, Math.min(2.5, this.dragInertiaX + event.dx * 0.04));
     this.dragInertiaY = Math.max(-2.5, Math.min(2.5, this.dragInertiaY + event.dy * 0.04));
+    return dizzied;
+  }
+
+  /** 松手时桌宠是否还晕着。读取后即清除，避免重复结算。 */
+  takeDragDizzy(nowMs = performance.now()): boolean {
+    return this.dragLift.takeDizzy(nowMs);
   }
 
   setEdgePeekUrgent(urgent: EdgePeekUrgency, nowMs = performance.now()): void {
@@ -1305,7 +1312,9 @@ export class PetRenderer {
       if (dragExprId) {
         activeExpression = {
           id: dragExprId,
-          elapsedMs: dragExprId === 'angry' ? Math.max(0, drag.heldMs - 2200) : drag.heldMs,
+          elapsedMs:
+            drag.dizzyMs ??
+            (dragExprId === 'angry' ? Math.max(0, drag.heldMs - 2200) : drag.heldMs),
           durationMs: 2400,
           progress: 0.5,
           alpha: drag.accentAlpha,
@@ -1434,7 +1443,7 @@ export class PetRenderer {
     if (
       !staticFrame &&
       !edge &&
-      !drag &&
+      !drag?.active &&
       !work &&
       explicitExpression &&
       (!activeExpression || explicitExpression.priority > activeExpression.priority)
@@ -1464,6 +1473,7 @@ export class PetRenderer {
       position,
       rotation,
       waistPivotAngle,
+      dizzy: drag?.dizzyMs !== undefined,
       inertiaX: edge ? this.edgeInertiaX : this.dragInertiaX + (choreography?.inertiaX ?? 0),
       inertiaY: this.dragInertiaY + (choreography?.inertiaY ?? 0),
       scaleX,

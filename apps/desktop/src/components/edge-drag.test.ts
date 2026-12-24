@@ -223,3 +223,77 @@ it('拖拽移动桌宠时转发 pet:drag-move、暂停待机编排与指针反�
     vi.unstubAllGlobals();
   }
 });
+
+it('提着晃晕时立即播放一次音效，松手后瘫坐并冒出台词', async () => {
+  const { document } = parseHTML('<html><body><canvas></canvas></body></html>');
+  vi.stubGlobal('document', document);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(api, 'settings').mockResolvedValue({
+    revision: 1,
+    fps: 30,
+    sound: false,
+    interactionSound: true,
+    autostart: false,
+    mutedSources: [],
+    petId: 'chatgpt-dragon-3d',
+    placement: { x: 0, y: 0, scale: 1, monitorId: null },
+  });
+  vi.spyOn(api, 'settingsEvents').mockResolvedValue(() => {});
+  vi.spyOn(api, 'snapshot').mockResolvedValue({ revision: 1, sessions: [], notifications: [] });
+  vi.spyOn(api, 'snapshots').mockResolvedValue(() => {});
+  const playSound = vi.spyOn(api, 'playPetSound').mockResolvedValue(undefined);
+  const renderer = {
+    setState: vi.fn(),
+    setFps: vi.fn(),
+    setEdgePeek: vi.fn(),
+    setExpression: vi.fn(),
+    handleDragMove: vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true),
+    takeDragDizzy: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+    triggerInteractionEffect: vi.fn(),
+  };
+  const handle = bindReminder(
+    document.querySelector('canvas')!,
+    { renderer } as unknown as ReturnType<typeof mountPet>,
+    vi.fn(),
+    vi.fn(),
+  );
+  const deliver = (name: string, payload: unknown) => {
+    const listener = [...vi.mocked(listen).mock.calls].reverse().find(([event]) => event === name);
+    listener![1]({ event: name, id: 1, payload });
+  };
+  try {
+    await vi.waitFor(() =>
+      expect(renderer.setState).toHaveBeenCalledWith('idle', expect.any(Number)),
+    );
+    deliver('pet:edge-state', { side: null, dragging: true });
+    deliver('pet:drag-move', { dx: 60, dy: 0 });
+    expect(playSound).not.toHaveBeenCalled();
+    deliver('pet:drag-move', { dx: -60, dy: 0 });
+    deliver('pet:drag-move', { dx: 60, dy: 0 });
+    expect(playSound).toHaveBeenCalledExactlyOnceWith('dizzy');
+
+    // 原生端先推送拖拽结束的状态，再发松手事件。
+    deliver('pet:edge-state', { side: null, dragging: false });
+    deliver('pet:drag-end', { edge: null, moved: true });
+    expect(renderer.setState).toHaveBeenLastCalledWith('failed', expect.any(Number), true, {
+      taskFeedback: false,
+    });
+    expect(renderer.setExpression).toHaveBeenLastCalledWith(
+      'dizzy',
+      expect.any(Number),
+      expect.anything(),
+    );
+    expect(document.querySelector('.bubble-stack')!.textContent).toContain('转晕啦');
+    expect(playSound).toHaveBeenCalledOnce();
+  } finally {
+    handle.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
