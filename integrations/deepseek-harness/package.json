@@ -1,6 +1,6 @@
 {
   "name": "@codex-pet/deepseek-integration",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "private": true,
   "type": "module",
   "exports": {
