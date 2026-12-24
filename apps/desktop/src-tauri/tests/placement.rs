@@ -99,9 +99,10 @@ fn edge_snap_stays_within_the_selected_monitor_at_mixed_dpi_and_scale() {
             (max_x + 120., EdgeSide::Right, max_x),
         ] {
             let (side, fit) = snap_edge_placement(capture(raw_x), &screen).unwrap();
+            // 贴边时高度可略高于工作区上缘，窗口仍留在工作区内，由桌宠在窗口内上移。
             assert_eq!(
                 (side, fit.x, fit.y, fit.scale),
-                (expected_side, snapped_x, 0., scale)
+                (expected_side, snapped_x, -50. / screen.scale_factor, scale)
             );
             let (x, _) = screen.position(&fit);
             assert!(x >= screen.x - 1e-8);
@@ -128,13 +129,15 @@ fn edge_state_matches_the_frontend_event_contract() {
     assert_eq!(
         serde_json::to_value(EdgePeekState {
             side: Some(EdgeSide::Right),
-            dragging: true
+            dragging: true,
+            rise: 0.25,
+            rest_rise: 0.5,
         })
         .unwrap(),
-        serde_json::json!({ "side": "right", "dragging": true })
+        serde_json::json!({ "side": "right", "dragging": true, "rise": 0.25, "restRise": 0.5 })
     );
     assert_eq!(
         serde_json::to_value(EdgePeekState::default()).unwrap(),
-        serde_json::json!({ "side": null, "dragging": false })
+        serde_json::json!({ "side": null, "dragging": false, "rise": 0.0, "restRise": 0.0 })
     );
 }

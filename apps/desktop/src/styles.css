@@ -1379,16 +1379,25 @@ dialog::backdrop {
 .bubble-stack {
   position: fixed;
   left: 50%;
-  bottom: calc(75vw + 6px);
-  transform: translateX(-50%);
+  /* --pet-rise 为桌宠在窗口内的抬高量，--pet-transit 为抬高量尚未到位的差值 */
+  --bubble-room: calc(100vh - 75vw - var(--pet-rise, 0px));
+  bottom: calc(75vw + 6px + var(--pet-rise, 0px));
+  transform: translate(-50%, var(--pet-transit, 0px));
   width: min(calc(100vw - 12px), 280px);
-  max-height: calc(100vh - 75vw - 10px);
+  max-height: calc(var(--bubble-room) - 10px);
   display: flex;
   flex-direction: column-reverse;
   align-items: stretch;
   gap: 6px;
   overflow: visible;
   pointer-events: none;
+}
+/* 桌宠贴在屏幕顶端附近时，上方放不下气泡，改放到脚下 */
+.bubble-stack.is-below {
+  --bubble-room: var(--pet-rise, 0px);
+  top: calc(100vh - var(--pet-rise, 0px) + 4px);
+  bottom: auto;
+  flex-direction: column;
 }
 .bubble-stack[hidden] {
   display: none;
@@ -1483,7 +1492,7 @@ body.native-blur .bubble-close-all {
   position: relative;
   flex: 0 0 auto;
   width: 100%;
-  max-height: calc(100vh - 75vw - 10px);
+  max-height: calc(var(--bubble-room) - 10px);
   box-sizing: border-box;
   background: var(--bubble-bg);
   color: var(--bubble-fg);
@@ -1502,7 +1511,7 @@ body.native-blur .bubble-close-all {
   -webkit-font-smoothing: antialiased;
 }
 .bubble-stack.has-close-all .bubble {
-  max-height: calc(100vh - 75vw - 38px);
+  max-height: calc(var(--bubble-room) - 38px);
 }
 .bubble-stack.is-stacked .bubble {
   padding: 5px 9px;

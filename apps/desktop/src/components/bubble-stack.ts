@@ -1,10 +1,12 @@
 import { api } from '../api';
-import type { AlphaMask } from '../animation/hit-mask';
+import { raiseMask, type AlphaMask } from '../animation/hit-mask';
 import type { FrameRect, PetActivityEvent, SessionKey } from '../types';
 import {
   OVERFLOW_EPSILON_PX,
+  bubbleRoom,
   doesStackOverflow,
   measureBubbleHitAreas,
+  placeBubblesBelow,
   selectVisibleBubbles,
   type BubbleAction,
   type BubbleInput,
@@ -81,7 +83,8 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
   let base: Pose | undefined,
     rects: FrameRect[] = [],
     measuredSize: { width: number; height: number } | undefined,
-    merged = new WeakMap<AlphaMask, AlphaMask>();
+    merged = new WeakMap<AlphaMask, AlphaMask>(),
+    raised = new WeakMap<AlphaMask, AlphaMask>();
   let input: BubbleInput | undefined;
   let stamp = 0;
   let targetChanged = false;
@@ -89,7 +92,11 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
   let renderedIds: string[] = [];
   let renderedTotalCount = 0;
   let lastEntriesSignature = '';
-  let lastFitCanvasHeight = 0;
+  let lastFitHeight = 0;
+  /** 画面在窗口内的上移量及其将要停下的值，气泡按后者布局。 */
+  let rise = 0;
+  let restRise = 0;
+  let below = false;
   const views = new Map<string, BubbleView>();
   const reminderOrder = new Map<string, number>();
   const reminderAutoCloseTimers = new Map<
@@ -102,6 +109,41 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     isStopped: () => ctx.stopped,
     onExpired: () => renderStack(true),
   });
+
+  // ---- 窗口内的布局 ----
+
+  /** 窗口在页面中的范围。画布会随桌宠上移，需要还原。 */
+  function windowBox() {
+    const box = canvas.getBoundingClientRect();
+    if (!box) return undefined;
+    const { left, top, width, height } = box;
+    return { left, top: top + rise * height, width, height };
+  }
+
+  /** 气泡布局可用的高度，变大时可以多显示几个。 */
+  function fitHeight(): number {
+    return (canvas.getBoundingClientRect()?.height ?? 0) * bubbleRoom(restRise, below);
+  }
+
+  /** 画面还在移向停下的位置，此时气泡跟着平移，不按越界处理。 */
+  function inTransit(): boolean {
+    return Math.abs(rise - restRise) > 0.002;
+  }
+
+  function setRise(value: number, rest: number) {
+    if (value === rise && rest === restRise) return;
+    const wasInTransit = inTransit();
+    rise = value;
+    restRise = rest;
+    below = placeBubblesBelow(rest, below);
+    stackEl.classList.toggle('is-below', below);
+    stackEl.style.setProperty('--pet-rise', `${rest * 100}vh`);
+    stackEl.style.setProperty('--pet-transit', `${(rest - value) * 100}vh`);
+    merged = new WeakMap();
+    raised = new WeakMap();
+    if (wasInTransit && !inTransit()) renderStack(false, true);
+    else handleBubbleLayoutChange(true);
+  }
 
   // ---- 短暂气泡（互动面板与自主发言） ----
 
@@ -448,10 +490,11 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
   }
 
   function stackOverflows(ids: readonly string[]): boolean {
+    if (inTransit()) return false;
     const elements = ids
       .map((id) => views.get(id)?.element)
       .filter((el): el is HTMLElement => el !== undefined);
-    return doesStackOverflow(canvas, stackEl, elements);
+    return doesStackOverflow(windowBox(), stackEl, elements);
   }
 
   function renderStack(forceInvalidate = false, forceQueue = false) {
@@ -466,7 +509,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
         entry.actions ?? null,
       ]),
     );
-    const canvasHeight = canvas.getBoundingClientRect()?.height ?? 0;
+    const height = fitHeight();
     const previousControlsKeys = new Map<string, string | undefined>();
     views.forEach((view, id) => {
       previousControlsKeys.set(id, view.controlsKey);
@@ -478,7 +521,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
       totalCount > 0 &&
       !forceInvalidate &&
       entriesSignature === lastEntriesSignature &&
-      canvasHeight <= lastFitCanvasHeight + OVERFLOW_EPSILON_PX &&
+      height <= lastFitHeight + OVERFLOW_EPSILON_PX &&
       renderedIds.length > 0
     ) {
       limit = Math.max(1, Math.min(renderedIds.length, maxAllowed));
@@ -505,9 +548,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     renderedIds = visibleIds;
     renderedTotalCount = totalCount;
     lastEntriesSignature = entriesSignature;
-    if (canvasHeight > 0) {
-      lastFitCanvasHeight = canvasHeight;
-    }
+    if (height > 0) lastFitHeight = height;
     syncReminderAutoCloseTimers(visible);
     if (invalidated) {
       ++stamp;
@@ -519,17 +560,15 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
   function handleBubbleLayoutChange(forceQueue = false) {
     if (ctx.stopped) return;
     if (!stackEl.hidden && renderedIds.length > 0) {
-      const canvasHeight = canvas.getBoundingClientRect()?.height ?? 0;
+      const height = fitHeight();
       const canExpand =
-        canvasHeight > lastFitCanvasHeight + OVERFLOW_EPSILON_PX &&
+        height > lastFitHeight + OVERFLOW_EPSILON_PX &&
         renderedIds.length < Math.min(renderedTotalCount, MAX_VISIBLE_BUBBLES);
       if (canExpand || stackOverflows(renderedIds)) {
         renderStack(false, forceQueue);
         return;
       }
-      if (canvasHeight > 0) {
-        lastFitCanvasHeight = canvasHeight;
-      }
+      if (height > 0) lastFitHeight = height;
     }
     measure(forceQueue);
   }
@@ -538,10 +577,13 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
 
   function queue() {
     if (!base) return;
-    const mask = base.mask,
-      frame = base.frame;
+    const mask = raised.get(base.mask) ?? raiseMask(base.mask, rise);
+    raised.set(base.mask, mask);
+    const frame = rise
+      ? { ...base.frame, y: Math.max(0, base.frame.y - Math.round(rise * mask.height)) }
+      : base.frame;
     if (rects.length === 0) {
-      deps.sendPose(base);
+      deps.sendPose({ mask, frame });
       return;
     }
     const shape = merged.get(mask) ?? withBubbles(mask, rects);
@@ -556,7 +598,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
   }
 
   function measure(forceQueue = false) {
-    const c = canvas.getBoundingClientRect();
+    const c = windowBox();
     if (!c) {
       if (forceQueue) queue();
       return;
@@ -597,6 +639,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
 
   return {
     render: renderStack,
+    setRise,
     pushInteraction: pushInteractionBubble,
     pushActivity: pushActivityBubble,
     closeInteractionBubble,
@@ -618,7 +661,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
       if (!stackEl.hidden && sizeChanged) handleBubbleLayoutChange(true);
       else queue();
     },
-    /** Windows 的气泡底板会让 DOM 点击落到 Canvas，使用同一份原生底板区域过滤（x/y 为归一化坐标）。 */
+    /** Windows 的气泡底板会让 DOM 点击落到 Canvas，使用同一份原生底板区域过滤（x/y 为归一化窗口坐标）。 */
     hitsBackdrop(x: number, y: number): boolean {
       if (!base || !input?.backdrops?.length) return false;
       const px = x * base.mask.width;

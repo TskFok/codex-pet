@@ -27,6 +27,7 @@ import {
   drawDragAccents,
   type DragLiftPose,
 } from './drag-lift';
+import { PetRise } from './pet-rise';
 import { EdgePeek, type EdgePeekPhase, type EdgePeekPose, type EdgePeekUrgency } from './edge-peek';
 import { PetEffects, type InteractionEffect } from './effects';
 import {
@@ -85,6 +86,8 @@ interface RendererOptions {
   onIdleActionStart?: (actionId: IdleActionId, timestamp: number) => void;
   onIdleActionEnd?: (timestamp: number) => void;
   onEdgeRecoil?: (side: EdgeSide, timestamp: number) => void;
+  /** 画面在窗口内的抬高量及其将要停下的值变化，均以窗口高度为单位。 */
+  onRise?: (rise: number, rest: number) => void;
   loadAsset?: (
     manifest: PetManifest,
     modelUrl: string,
@@ -183,6 +186,7 @@ export class PetRenderer {
   private taskFeedbackEnabled = true;
   private readonly edgePeek = new EdgePeek();
   private readonly dragLift = new DragLift();
+  private readonly rise = new PetRise();
   private readonly expressions = new PetExpressionController();
 
   private idleExpressionId?: PetExpressionId;
@@ -317,6 +321,8 @@ export class PetRenderer {
         mount.asset = asset;
       }
       if (this.mounted !== mount) return;
+      this.rise.setPetTop(this.projectPetTop(mount));
+      this.applyRise(mount);
       mount.loaded = true;
       this.taskCovered = this.taskFeedbackEnabled && isTaskFeedbackState(this.state);
       this.startWorkAction(performance.now());
@@ -440,6 +446,7 @@ export class PetRenderer {
     if (!mount) return;
     if (width === mount.canvas.width && height === mount.canvas.height) return;
     this.syncCanvasDimensions(mount, width, height);
+    this.applyRise(mount);
     mount.poseMask = undefined;
     mount.rig?.hitMask.reset();
     this.forceMaskRefresh = true;
@@ -501,6 +508,9 @@ export class PetRenderer {
     this.edgePeek.setState(state, nowMs);
     if (lifting && !wasLifting) this.dragLift.setGrip(this.resolveDragGrip());
     this.dragLift.setDragging(lifting, nowMs);
+    this.rise.setState(state, lifting, nowMs);
+    // 提起与放下的瞬间要和角色姿态同一帧切换，其余时候立即跟上窗口。
+    if (this.rise.isSteady && this.mounted) this.applyRise(this.mounted);
     if (previousSide !== state.side || (!wasLifting && lifting)) {
       this.edgePointer = undefined;
       this.lastEdgePosX = undefined;
@@ -533,6 +543,45 @@ export class PetRenderer {
       .sub(camera.position);
     const target = ray.multiplyScalar((waist.z - camera.position.z) / ray.z).add(camera.position);
     return { x: target.x - waist.x, y: target.y - waist.y };
+  }
+
+  /** 提起动作把腰部抬高了多少（以窗口高度为单位）。原生端据此让落点与看到的高度一致。 */
+  getDragLift(): number | undefined {
+    return this.dragLift.isDragging ? this.projectLift(this.dragLift.liftHeight) : undefined;
+  }
+
+  /** 腰部上移 offsetY（模型世界单位）在画面上对应的高度，以窗口高度为单位。 */
+  private projectLift(offsetY: number): number {
+    const camera = this.mounted?.rig?.camera;
+    const waist = this.mounted?.animator?.waistPivot;
+    if (!camera || !waist || offsetY === 0) return 0;
+    camera.updateMatrixWorld();
+    const rest = waist.clone().project(camera).y;
+    const lifted = waist.clone().setY(waist.y + offsetY);
+    return (lifted.project(camera).y - rest) / 2;
+  }
+
+  /** 站立时头顶离窗口上缘的距离，以窗口高度为单位。 */
+  private projectPetTop(mount: Mount): number | undefined {
+    const camera = mount.rig?.camera;
+    const height = mount.asset?.normalizedHeight;
+    if (!camera || !height) return undefined;
+    camera.updateMatrixWorld();
+    return (1 - new THREE.Vector3(0, height, 0).project(camera).y) / 2;
+  }
+
+  /** 整体上移画布来抬高桌宠：三维画面、特效与掩码都不必重算，大小与透视也不变。 */
+  private applyRise(mount: Mount): void {
+    const { canvas, fxCanvas } = mount;
+    const height = canvas.clientHeight || canvas.height;
+    const density = canvas.clientHeight > 0 ? canvas.height / canvas.clientHeight : 1;
+    // 对齐到物理像素，避免画面发虚。
+    const offset = Math.round(this.rise.offset * height * density) / density;
+    const transform = offset ? `translate3d(0, ${-offset}px, 0)` : '';
+    for (const layer of [canvas, fxCanvas]) {
+      if (layer?.style && layer.style.transform !== transform) layer.style.transform = transform;
+    }
+    this.options.onRise?.(offset / height, this.rise.rest);
   }
 
   handleDragMove(event: PetDragMoveEvent, nowMs = performance.now()): void {
@@ -736,6 +785,8 @@ export class PetRenderer {
       this.edgePointer = undefined;
       this.edgePeek.setHovered(false, nowMs);
       this.dragLift.reset();
+      this.rise.finish();
+      if (this.mounted) this.applyRise(this.mounted);
       this.expressions.clear();
       this.clearFxLayer();
       if (wasExplicit) this.options.onIdleActionEnd?.(nowMs);
@@ -968,6 +1019,9 @@ export class PetRenderer {
     const state = this.state;
     const edge = staticFrame ? undefined : this.edgePeek.sample(timestamp);
     const drag = staticFrame || edge ? undefined : this.dragLift.sample(timestamp);
+    if (this.rise.update(timestamp, drag ? this.projectLift(drag.offsetY) : 0)) {
+      this.applyRise(mount);
+    }
     const explicitExpression = staticFrame ? undefined : this.expressions.sample(timestamp);
     const recovering =
       this.failureRecoveryAt !== undefined &&

@@ -10,6 +10,7 @@
     "allow-record-diagnostic",
     "allow-pointer-input",
     "allow-pointer-hold",
+    "allow-report-drag-lift",
     "allow-show-pet-menu",
     "allow-update-hit-region",
     "allow-pet-snapshot",

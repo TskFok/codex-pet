@@ -96,6 +96,11 @@ export class DragLift {
     return this.dragging;
   }
 
+  /** 腰部要抬到的高度（模型世界单位），不含晃动。 */
+  get liftHeight(): number {
+    return this.grip.y;
+  }
+
   isActive(nowMs: number): boolean {
     return this.dragging || this.entranceAt(nowMs) > 0;
   }

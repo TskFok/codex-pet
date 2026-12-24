@@ -25,6 +25,7 @@ const SUBCLASS_ID: usize = 1;
 thread_local! {
     static PROGRAMMATIC_MOVE: Cell<bool> = const { Cell::new(false) };
     static MOVING: Cell<bool> = const { Cell::new(false) };
+    static GRAB: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
 /// 是否处于系统的窗口移动循环中；其结束消息会负责结算。
@@ -64,6 +65,7 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_ENTERSIZEMOVE => {
             MOVING.set(true);
+            GRAB.set(super::windows::grab_position(app));
             crate::autonomy::interrupt_user_activity(app);
             super::preview_drag(app);
         }
@@ -72,6 +74,12 @@ unsafe extern "system" fn window_proc(
         }
         WM_EXITSIZEMOVE => {
             MOVING.set(false);
+            if let Some(distance) = GRAB
+                .take()
+                .and_then(|grab| super::windows::drag_overshoot(app, grab))
+            {
+                super::follow_overshoot(app, distance);
+            }
             super::end_drag(app, true);
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE

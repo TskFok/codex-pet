@@ -49,13 +49,28 @@ export function selectVisibleBubbles(
   return kept;
 }
 
+/** 桌宠舞台占窗口高度的比例，与样式中的 75vw 对应。 */
+const STAGE_RATIO = 180 / 440;
+
+/**
+ * 抬高后气泡放在桌宠上方还是下方。切换留有余量，避免停在分界处来回跳；
+ * 分界处两侧各约 130 点，容得下一个带按钮的气泡。
+ */
+export function placeBubblesBelow(rest: number, below: boolean): boolean {
+  return rest > (1 - STAGE_RATIO) / 2 + (below ? -0.02 : 0.02);
+}
+
+/** 气泡可用高度占窗口高度的比例。 */
+export function bubbleRoom(rest: number, below: boolean): number {
+  return below ? rest : 1 - STAGE_RATIO - rest;
+}
+
 export function doesStackOverflow(
-  canvas: HTMLCanvasElement,
+  canvasBox: Pick<DOMRect, 'top' | 'width' | 'height'> | undefined,
   stackEl: HTMLElement,
   visibleElements: readonly HTMLElement[],
 ): boolean {
   if (visibleElements.length <= 1 || stackEl.hidden) return false;
-  const canvasBox = canvas.getBoundingClientRect();
   if (!canvasBox || canvasBox.width <= 0 || canvasBox.height <= 0) return false;
 
   let minTop = Number.POSITIVE_INFINITY;
@@ -69,8 +84,11 @@ export function doesStackOverflow(
     maxWidth = Math.max(maxWidth, box.width);
   }
 
-  // 任意气泡顶部超出窗口（canvas）顶部边界，头部必然被截断
-  if (minTop < canvasBox.top - OVERFLOW_EPSILON_PX) {
+  // 任意气泡超出窗口上下边界，必然被截断
+  if (
+    minTop < canvasBox.top - OVERFLOW_EPSILON_PX ||
+    maxBottom > canvasBox.top + canvasBox.height + OVERFLOW_EPSILON_PX
+  ) {
     return true;
   }
 
@@ -110,7 +128,7 @@ function cssRadiusOf(element: HTMLElement): number {
  * 将气泡栈的 DOM 布局换算到宠物掩码坐标系，得到原生窗口需要的热区、底板与按钮命中区域。
  */
 export function measureBubbleHitAreas(
-  canvasBox: DOMRect,
+  canvasBox: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
   target: { width: number; height: number },
   stackEl: HTMLElement,
   closeAllButton: HTMLElement,

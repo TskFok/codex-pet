@@ -106,6 +106,9 @@ async function start(): Promise<void> {
     onEdgeRecoil: (side, timestamp) => {
       reminder?.edgeRecoiled(side, timestamp);
     },
+    onRise: (rise, rest) => {
+      reminder?.rise(rise, rest);
+    },
     onDraw: (timestamp, state, sample) => {
       drawCount += 1;
       animation = { state, frameIndex: sample.frameIndex, fps };

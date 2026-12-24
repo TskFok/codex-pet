@@ -154,6 +154,10 @@ export type EdgeSide = 'left' | 'right';
 export interface EdgePeekState {
   side: EdgeSide | null;
   dragging: boolean;
+  /** 桌宠此刻在窗口内的抬高量，以窗口高度为单位。 */
+  rise?: number;
+  /** 抬高量将要停下的值。 */
+  restRise?: number;
 }
 
 export interface PetDragMoveEvent {

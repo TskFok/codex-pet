@@ -1,8 +1,5 @@
 use crate::{
-    placement::{
-        DesktopContext, EdgeSide, HEIGHT, PlacementState, WIDTH, WindowPlacement, WorkArea,
-        desktop_context_for, docked_placement,
-    },
+    placement::{HEIGHT, PlacementState, WIDTH, WindowPlacement, WorkArea},
     windows::{AlphaMask, BubbleInput, PointerPosition, PointerSample},
 };
 use parking_lot::Mutex;
@@ -239,13 +236,9 @@ fn area(monitor: &tauri::Monitor) -> WorkArea {
     }
 }
 
-pub(super) fn position(
-    app: &tauri::AppHandle,
-    saved: WindowPlacement,
-    edge: Option<EdgeSide>,
-) -> tauri::Result<Option<WindowPlacement>> {
+pub(super) fn work_areas(app: &tauri::AppHandle) -> tauri::Result<Vec<WorkArea>> {
     let Some(window) = app.get_webview_window("pet") else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let mut areas: Vec<_> = window.available_monitors()?.iter().map(area).collect();
     if let Some(primary) = window.primary_monitor()? {
@@ -254,54 +247,63 @@ pub(super) fn position(
             areas.swap(0, i);
         }
     }
-    let current = window.outer_position()?;
-    let Some(ctx) = desktop_context_for(saved, &areas) else {
-        return Ok(None);
+    Ok(areas)
+}
+
+pub(super) fn set_window(
+    app: &tauri::AppHandle,
+    area: &WorkArea,
+    target: &WindowPlacement,
+    settled: bool,
+) -> tauri::Result<bool> {
+    let Some(window) = app.get_webview_window("pet") else {
+        return Ok(false);
     };
-    let fit = match edge {
-        Some(side) => docked_placement(ctx, side),
-        None => ctx.placement,
-    };
-    let Some(area) = areas
-        .iter()
-        .find(|a| a.usable() && Some(&a.id) == fit.monitor_id.as_ref())
-    else {
-        return Ok(None);
-    };
-    let (x, y) = area.position(&fit);
+    let (x, y) = area.position(target);
     let size = PhysicalSize::new(
-        (WIDTH * fit.scale * area.scale_factor).round() as u32,
-        (HEIGHT * fit.scale * area.scale_factor).round() as u32,
+        (WIDTH * target.scale * area.scale_factor).round() as u32,
+        (HEIGHT * target.scale * area.scale_factor).round() as u32,
     );
-    let min_x = area.x.ceil() as i32;
-    let min_y = area.y.ceil() as i32;
-    let max_x = ((area.x + area.width).floor() as i32 - size.width as i32).max(min_x);
-    let max_y = ((area.y + area.height).floor() as i32 - size.height as i32).max(min_y);
-    let position = PhysicalPosition::new(
-        (x.round() as i32).clamp(min_x, max_x),
-        (y.round() as i32).clamp(min_y, max_y),
-    );
-    if current != position {
+    let (mut x, mut y) = (x.round() as i32, y.round() as i32);
+    if settled {
+        let min_x = area.x.ceil() as i32;
+        let min_y = area.y.ceil() as i32;
+        let max_x = ((area.x + area.width).floor() as i32 - size.width as i32).max(min_x);
+        let max_y = ((area.y + area.height).floor() as i32 - size.height as i32).max(min_y);
+        (x, y) = (x.clamp(min_x, max_x), y.clamp(min_y, max_y));
+    }
+    let position = PhysicalPosition::new(x, y);
+    if window.outer_position()? != position {
         window.set_position(position)?;
     }
     if window.inner_size()? != size {
         window.set_size(size)?;
     }
-    Ok(Some(fit))
+    Ok(true)
 }
 
-pub(super) fn desktop_context(app: &tauri::AppHandle) -> tauri::Result<Option<DesktopContext>> {
-    Ok(capture_placement(app)?.and_then(|(position, area)| desktop_context_for(position, &[area])))
-}
-
+/// `waist` 为桌宠腰部离窗口上缘的距离，以窗口高度为单位。
 pub(super) fn capture_placement(
     app: &tauri::AppHandle,
+    waist: f64,
 ) -> tauri::Result<Option<(WindowPlacement, WorkArea)>> {
     let Some(window) = app.get_webview_window("pet") else {
         return Ok(None);
     };
     let current = window.outer_position()?;
-    let Some(monitor) = window.current_monitor()? else {
+    let size = window.outer_size()?;
+    let x = f64::from(current.x) + f64::from(size.width) / 2.;
+    let y = f64::from(current.y) + f64::from(size.height) * waist;
+    let on_screen = window.available_monitors()?.into_iter().find(|monitor| {
+        let (origin, size) = (monitor.position(), monitor.size());
+        (f64::from(origin.x)..f64::from(origin.x) + f64::from(size.width)).contains(&x)
+            && (f64::from(origin.y)..f64::from(origin.y) + f64::from(size.height)).contains(&y)
+    });
+    let monitor = match on_screen {
+        Some(monitor) => Some(monitor),
+        None => window.current_monitor()?,
+    };
+    let Some(monitor) = monitor else {
         return Ok(None);
     };
     let area = area(&monitor);
@@ -311,4 +313,37 @@ pub(super) fn capture_placement(
         app.state::<PlacementState>().current().scale,
     );
     Ok(Some((placement, area)))
+}
+
+/// 鼠标在窗口中的纵向位置，以窗口高度为单位，跨 DPI 移动时不变。
+pub(super) fn grab_position(app: &tauri::AppHandle) -> Option<f64> {
+    let (cursor, window) = cursor_and_window(app)?;
+    let height = f64::from(window.bottom - window.top);
+    (height > 0.).then(|| (f64::from(cursor.y) - f64::from(window.top)) / height)
+}
+
+/// 系统松手时可能把越过屏幕上缘的窗口拉回来，此时按鼠标位置补回这段距离（以窗口高度为单位）。
+pub(super) fn drag_overshoot(app: &tauri::AppHandle, grab: f64) -> Option<f64> {
+    let (cursor, window) = cursor_and_window(app)?;
+    let height = f64::from(window.bottom - window.top);
+    let work = area(
+        &app.get_webview_window("pet")?
+            .current_monitor()
+            .ok()
+            .flatten()?,
+    );
+    let distance = crate::placement::drag_overshoot(
+        (f64::from(cursor.y) - grab * height - work.y) / work.scale_factor,
+        (f64::from(window.top) - work.y) / work.scale_factor,
+    );
+    (height > 0.).then_some(distance * work.scale_factor / height)
+}
+
+fn cursor_and_window(app: &tauri::AppHandle) -> Option<(Point, Rect)> {
+    let hwnd = app.get_webview_window("pet")?.hwnd().ok()?.0;
+    let mut cursor = Point::default();
+    let mut window = Rect::default();
+    // SAFETY: HWND 由当前窗口持有，输出参数指向已初始化的栈内存。
+    let ok = unsafe { GetCursorPos(&mut cursor) != 0 && GetWindowRect(hwnd, &mut window) != 0 };
+    ok.then_some((cursor, window))
 }

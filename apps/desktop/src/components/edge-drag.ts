@@ -59,6 +59,10 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
     const now = performance.now();
     if (startedDrag) pet.renderer.setDragGrip?.(pointer);
     pet.renderer.setEdgePeek?.(next, now);
+    if (startedDrag) {
+      const lift = pet.renderer.getDragLift?.();
+      if (lift) void Promise.resolve(api.reportDragLift(lift)).catch(console.error);
+    }
     if ((entered || startedDrag) && deps.activity.isBusy()) {
       deps.activity.interruptForEdge(now);
     } else if (dragChanged) {
@@ -146,7 +150,7 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
         catchPeek(event, now);
       }
     },
-    /** 窗口随鼠标移动，按下前后的指针位置就是整个拖拽过程中的抓取点。 */
+    /** 窗口随鼠标移动，按下前后的指针位置（画布坐标）就是整个拖拽过程中的抓取点。 */
     trackPointer({ x, y }: PetPointerEvent) {
       pointer = { x, y };
     },
@@ -159,7 +163,7 @@ export function createEdgeDragController(ctx: PetBindingContext, deps: EdgeDragD
       const nextEdge = event?.edge !== undefined ? event.edge : edgeState.side;
       if (edgeState.side !== nextEdge || edgeState.dragging) {
         edgeRevision++;
-        applyEdgeState({ side: nextEdge, dragging: false });
+        applyEdgeState({ ...edgeState, side: nextEdge, dragging: false });
       }
       deps.activity.afterDragEnd(event?.edge, performance.now(), event?.moved);
     },

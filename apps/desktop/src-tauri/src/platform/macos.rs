@@ -1,8 +1,5 @@
 use super::PressStep;
-use crate::placement::{
-    DesktopContext, EdgeSide, HEIGHT, WIDTH, WindowPlacement, WorkArea, desktop_context_for,
-    docked_placement,
-};
+use crate::placement::{HEIGHT, WIDTH, WindowPlacement, WorkArea};
 use crate::windows::{AlphaMask, BubbleHit, BubbleInput, PointerPosition, PointerSample};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
 use objc2_app_kit::{
@@ -41,6 +38,9 @@ define_class!(
         fn can_become_key_window(&self) -> bool { false }
         #[unsafe(method(canBecomeMainWindow))]
         fn can_become_main_window(&self) -> bool { false }
+        // 默认实现会把窗口压回菜单栏下方。松手时窗口可能仍在上方，需要从原处平滑滑回。
+        #[unsafe(method(constrainFrameRect:toScreen:))]
+        fn constrain_frame_rect(&self, frame: NSRect, _screen: Option<&NSScreen>) -> NSRect { frame }
     }
 );
 
@@ -120,7 +120,10 @@ define_class!(
                         "shiftKey": shift_key,
                     })
                 }));
+                // 桌宠可能还在滑向落点，先停下再交给窗口服务器拖动。
+                super::take_motion(&self.ivars().app);
                 super::macos_power::begin_press(origin);
+                GRAB.set(window.frame().size.height - event.locationInWindow().y);
                 // 拖动交给窗口服务器后立即返回，且未必再收到 mouseUp，因此轮询左键状态直到松手。
                 window.performWindowDragWithEvent(event);
                 self.schedule_press_tick();
@@ -132,9 +135,20 @@ define_class!(
             let down = NSEvent::pressedMouseButtons() & 1 != 0;
             // 按在气泡底板上时，只有真正拖动才提起。
             let can_hold = self.ivars().click.borrow().is_some();
+            let overshoot = if down { drag_overshoot() } else { None };
             let step = super::macos_power::with_press(|press| {
-                press.tick(down, can_hold, std::time::Instant::now())
+                let lifted = press.lifted;
+                press.overshoot(overshoot.unwrap_or_default());
+                let started = press.lifted && !lifted;
+                (press.tick(down, can_hold, std::time::Instant::now()), started, press.lifted)
             });
+            if let (Some((_, started, true)), Some(overshoot)) = (step, overshoot) {
+                if started {
+                    super::preview_drag(app);
+                }
+                super::follow_overshoot(app, overshoot / self.bounds().size.height);
+            }
+            let step = step.map(|(step, ..)| step);
             match step {
                 Some(PressStep::Settle) => self.settle_press(),
                 Some(step) => {
@@ -196,8 +210,11 @@ impl PetInputView {
         if press.lifted {
             super::macos_power::take_pending_move();
             super::end_drag(app, press.moved);
-        } else if let Some(click) = click {
-            let _ = app.emit_to("pet", "pet:click", click);
+        } else {
+            super::resume_glide(app, 0);
+            if let Some(click) = click {
+                let _ = app.emit_to("pet", "pet:click", click);
+            }
         }
     }
 
@@ -273,7 +290,23 @@ impl Drop for ProxyPair {
         self.proxy.close();
     }
 }
-thread_local! { static PROXY: RefCell<Option<ProxyPair>> = const { RefCell::new(None) }; }
+thread_local! {
+    static PROXY: RefCell<Option<ProxyPair>> = const { RefCell::new(None) };
+    /// 按下时鼠标离窗口上缘的距离。
+    static GRAB: Cell<f64> = const { Cell::new(0.) };
+}
+
+/// 窗口被菜单栏挡住后，鼠标还继续向上走了多远。
+fn drag_overshoot() -> Option<f64> {
+    let proxy = PROXY.with(|state| state.borrow().as_ref().map(|pair| pair.proxy.clone()))?;
+    let frame = proxy.frame();
+    let visible = proxy.screen()?.visibleFrame();
+    let work_top = visible.origin.y + visible.size.height;
+    Some(crate::placement::drag_overshoot(
+        work_top - (NSEvent::mouseLocation().y + GRAB.get()),
+        work_top - (frame.origin.y + frame.size.height),
+    ))
+}
 
 pub(super) fn install_input(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     let mtm = MainThreadMarker::new().expect("输入代理必须在主线程安装");
@@ -501,65 +534,59 @@ fn area(screen: &NSScreen) -> WorkArea {
     }
 }
 
-pub(super) fn position(
-    saved: WindowPlacement,
-    edge: Option<EdgeSide>,
-) -> tauri::Result<Option<WindowPlacement>> {
-    let mtm =
-        MainThreadMarker::new().ok_or_else(|| std::io::Error::other("桌宠位置必须在主线程恢复"))?;
+pub(super) fn work_areas() -> tauri::Result<Vec<WorkArea>> {
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| std::io::Error::other("查询桌面工作区必须在主线程"))?;
+    Ok(NSScreen::screens(mtm)
+        .iter()
+        .map(|screen| area(&screen))
+        .collect())
+}
+
+pub(super) fn set_window(area: &WorkArea, window: &WindowPlacement) -> tauri::Result<bool> {
+    MainThreadMarker::new().ok_or_else(|| std::io::Error::other("桌宠位置必须在主线程设置"))?;
     let Some((proxy, renderer)) = PROXY.with(|s| {
         s.borrow()
             .as_ref()
             .map(|p| (p.proxy.clone(), p.renderer.clone()))
     }) else {
-        return Ok(None);
+        return Ok(false);
     };
-    let areas: Vec<_> = NSScreen::screens(mtm)
-        .iter()
-        .map(|screen| area(&screen))
-        .collect();
-    let current = proxy.frame();
-    let Some(ctx) = desktop_context_for(saved, &areas) else {
-        return Ok(None);
-    };
-    let fit = match edge {
-        Some(side) => docked_placement(ctx, side),
-        None => ctx.placement,
-    };
-    if let Some(area) = areas
-        .iter()
-        .find(|a| a.usable() && Some(&a.id) == fit.monitor_id.as_ref())
-    {
-        let (x, y) = area.position(&fit);
-        let size = NSSize::new(WIDTH * fit.scale, HEIGHT * fit.scale);
-        let frame = NSRect::new(
-            NSPoint::new(x / area.scale_factor, -y / area.scale_factor - size.height),
-            size,
-        );
-        if current != frame {
-            super::macos_power::with_programmatic_move(|| {
-                proxy.setFrame_display(frame, true);
-            });
-        }
-        if renderer.frame() != frame {
-            renderer.setFrame_display(frame, true);
-        }
-        return Ok(Some(fit));
+    let (x, y) = area.position(window);
+    let size = NSSize::new(WIDTH * window.scale, HEIGHT * window.scale);
+    let frame = NSRect::new(
+        NSPoint::new(x / area.scale_factor, -y / area.scale_factor - size.height),
+        size,
+    );
+    if proxy.frame() != frame {
+        super::macos_power::with_programmatic_move(|| {
+            proxy.setFrame_display(frame, true);
+        });
     }
-    Ok(None)
+    if renderer.frame() != frame {
+        renderer.setFrame_display(frame, true);
+    }
+    Ok(true)
 }
 
-pub(super) fn desktop_context() -> tauri::Result<Option<DesktopContext>> {
-    Ok(capture_placement()?.and_then(|(position, area)| desktop_context_for(position, &[area])))
-}
-
-pub(super) fn capture_placement() -> tauri::Result<Option<(WindowPlacement, WorkArea)>> {
-    MainThreadMarker::new().ok_or_else(|| std::io::Error::other("查询桌面工作区必须在主线程"))?;
+/// `waist` 为桌宠腰部离窗口上缘的距离，以窗口高度为单位。
+pub(super) fn capture_placement(waist: f64) -> tauri::Result<Option<(WindowPlacement, WorkArea)>> {
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| std::io::Error::other("查询桌面工作区必须在主线程"))?;
     let Some(proxy) = PROXY.with(|s| s.borrow().as_ref().map(|p| p.proxy.clone())) else {
         return Ok(None);
     };
     let current = proxy.frame();
-    let Some(screen) = proxy.screen() else {
+    let (x, y) = (
+        current.origin.x + current.size.width / 2.,
+        current.origin.y + current.size.height * (1. - waist),
+    );
+    let on_screen = NSScreen::screens(mtm).iter().find(|screen| {
+        let frame = screen.frame();
+        (frame.origin.x..frame.origin.x + frame.size.width).contains(&x)
+            && (frame.origin.y..frame.origin.y + frame.size.height).contains(&y)
+    });
+    let Some(screen) = on_screen.or_else(|| proxy.screen()) else {
         return Ok(None);
     };
     let current_area = area(&screen);

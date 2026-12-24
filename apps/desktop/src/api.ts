@@ -66,6 +66,7 @@ export const api = {
   settings: (): Promise<Settings> => invoke('get_settings'),
   settingsEvents: event<Settings>('pet:settings'),
   getEdgeState: (): Promise<EdgePeekState> => invoke('get_edge_state'),
+  reportDragLift: (lift: number): Promise<void> => invoke('report_drag_lift', { lift }),
   undockPetEdge: (): Promise<boolean> => invoke('undock_pet_edge'),
   repositionPetEdge: (deltaY: number): Promise<boolean> =>
     invoke('reposition_pet_edge', { deltaY }),

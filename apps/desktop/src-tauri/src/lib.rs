@@ -348,6 +348,16 @@ fn pointer_hold(window: tauri::WebviewWindow) -> Result<bool, String> {
     Ok(platform::begin_hold(&window))
 }
 
+/// 提起动作把腰部抬高了多少（以窗口高度为单位），用于让落点与松手时看到的高度一致。
+#[tauri::command]
+fn report_drag_lift(window: tauri::WebviewWindow, lift: f64) -> Result<(), String> {
+    if window.label() != "pet" {
+        return Err("需要桌宠窗口".into());
+    }
+    platform::report_drag_lift(window.app_handle(), lift);
+    Ok(())
+}
+
 #[tauri::command]
 async fn show_pet_menu(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "pet" {
@@ -478,6 +488,7 @@ pub fn run() {
             record_diagnostic,
             pointer_input,
             pointer_hold,
+            report_drag_lift,
             show_pet_menu,
             open_notifications,
             update_hit_region,

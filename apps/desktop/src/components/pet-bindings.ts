@@ -71,6 +71,8 @@ export function bindReminder(
     petName: defaultPet.manifest.name,
   };
   let change = 0;
+  /** 画布在窗口内的上移量。原生端按窗口坐标上报指针，桌宠按画布坐标理解。 */
+  let rise = 0;
   const stops: (() => void)[] = [];
   const interactions = new PetInteractionController();
   const idleMurmurs = new IdleMurmurController();
@@ -90,7 +92,7 @@ export function bindReminder(
 
   function handlePetClick(event: PetClickEvent) {
     if (ctx.stopped) return;
-    if (bubbles.hitsBackdrop(event.x, event.y)) return;
+    if (bubbles.hitsBackdrop(event.x, event.y - rise)) return;
     const now = performance.now();
     const wasInteractiveIdle = activity.cancelInteractiveIdle(now);
     if (edge.state.side) {
@@ -200,12 +202,20 @@ export function bindReminder(
       console.error,
     ),
   );
-  subscribe(listen<PetClickEvent>('pet:click', (event) => handlePetClick(event.payload)));
+  subscribe(
+    listen<PetClickEvent>('pet:click', (event) =>
+      handlePetClick(rise ? { ...event.payload, y: event.payload.y + rise } : event.payload),
+    ),
+  );
   if (!validationState) {
     subscribe(
       listen<PetPointerEvent>('pet:pointer', (event) => {
-        edge.trackPointer(event.payload);
-        activity.handlePointer(event.payload);
+        const pointer = event.payload;
+        const point = rise
+          ? { ...pointer, y: pointer.y + rise, dy: pointer.dy + rise * canvas.clientHeight }
+          : pointer;
+        edge.trackPointer(point);
+        activity.handlePointer(point);
       }),
     );
     subscribe(
@@ -236,6 +246,11 @@ export function bindReminder(
     pose(mask: AlphaMask, frame: FrameRect) {
       bubbles.pose(mask, frame);
     },
+    rise(value: number, rest: number) {
+      rise = value;
+      bubbles.setRise(value, rest);
+    },
+    /** x/y 为画布坐标。 */
     click(event: PetClickEvent) {
       handlePetClick(event);
     },

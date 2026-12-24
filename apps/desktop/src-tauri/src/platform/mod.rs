@@ -11,7 +11,11 @@ mod playback;
 pub(crate) use playback::{Playback, PlaybackSignal};
 
 use crate::placement::{EdgePeekState, EdgeSide, PlacementState, WindowPlacement};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::placement::{Glide, WorkArea};
 use std::fmt;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::Emitter;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -123,6 +127,14 @@ impl Press {
         self.moved
     }
 
+    /// 窗口已被挡在工作区顶端，鼠标仍在继续向上；拉开足够距离同样算作拖动。
+    fn overshoot(&mut self, distance: f64) {
+        if distance >= PRESS_MOVE_THRESHOLD {
+            self.moved = true;
+            self.lifted = true;
+        }
+    }
+
     /// 按左键的实际状态推进。松手后多等一拍，让窗口服务器送达最后的移动通知。
     fn tick(&mut self, down: bool, can_hold: bool, now: std::time::Instant) -> PressStep {
         if !down {
@@ -146,23 +158,74 @@ pub(crate) struct EdgeRuntime {
     state: parking_lot::Mutex<EdgePeekState>,
     #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     drag: parking_lot::Mutex<DragMotionTracker>,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    lift: parking_lot::Mutex<DragLift>,
+    /// 每次改变桌宠位置的动作都会递增，正在进行的滑动据此让位。
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    motion: AtomicU64,
+    /// 松手后的滑动尚未走完，包括被按下打断的。
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    gliding: AtomicBool,
 }
+
+/// 本次提起的抬高量，均以窗口高度为单位。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[derive(Clone, Copy, Default)]
+struct DragLift {
+    /// 提起前桌宠已在窗口内抬高多少。
+    base: f64,
+    /// 提起动作把腰部抬到抓取点的距离，由前端按相机换算后上报。
+    grip: f64,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const MAX_DRAG_RISE: f64 = crate::placement::DRAG_RISE / crate::placement::HEIGHT;
+/// 前端放下动作（DRAG_LIFT_EXIT_MS）的时长，走完后窗口才开始滑动，避免两段位移叠加。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const LANDING_MS: u64 = 280;
 
 pub(crate) fn edge_state(app: &tauri::AppHandle) -> EdgePeekState {
     *app.state::<EdgeRuntime>().state.lock()
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn set_edge_state(app: &tauri::AppHandle, side: Option<EdgeSide>, dragging: bool) {
-    let next = EdgePeekState { side, dragging };
-    let changed = {
-        let state = app.state::<EdgeRuntime>();
-        let mut current = state.state.lock();
-        std::mem::replace(&mut *current, next) != next
+fn update_edge(app: &tauri::AppHandle, change: impl FnOnce(&mut EdgePeekState)) {
+    let next = {
+        let runtime = app.state::<EdgeRuntime>();
+        let mut current = runtime.state.lock();
+        let mut next = *current;
+        change(&mut next);
+        if std::mem::replace(&mut *current, next) == next {
+            return;
+        }
+        next
     };
-    if changed {
-        let _ = app.emit_to("pet", "pet:edge-state", next);
-    }
+    let _ = app.emit_to("pet", "pet:edge-state", next);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn settle_edge(app: &tauri::AppHandle, position: &WindowPlacement, side: Option<EdgeSide>) {
+    let (_, rise) = position.split_rise();
+    app.state::<EdgeRuntime>()
+        .gliding
+        .store(false, Ordering::Relaxed);
+    update_edge(app, |edge| {
+        *edge = EdgePeekState {
+            side,
+            dragging: false,
+            rise,
+            rest_rise: rise,
+        };
+    });
+}
+
+/// 接管桌宠的移动，让正在进行的滑动停下。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn take_motion(app: &tauri::AppHandle) -> u64 {
+    app.state::<EdgeRuntime>()
+        .motion
+        .fetch_add(1, Ordering::Relaxed)
+        + 1
 }
 
 #[derive(Debug)]
@@ -374,8 +437,8 @@ fn place_pet(
 ) -> tauri::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(position) = move_pet(app, saved, side)? {
+        settle_edge(app, &position, side);
         app.state::<PlacementState>().remember(position, side);
-        set_edge_state(app, side, false);
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = (app, saved, side);
@@ -384,14 +447,146 @@ fn place_pet(
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn move_pet(
-    _app: &tauri::AppHandle,
+    app: &tauri::AppHandle,
     saved: WindowPlacement,
     side: Option<EdgeSide>,
 ) -> tauri::Result<Option<WindowPlacement>> {
+    take_motion(app);
+    let areas = work_areas(app)?;
+    let Some(fit) = crate::placement::fit_placement(saved, side, &areas) else {
+        return Ok(None);
+    };
+    let (window, _) = fit.split_rise();
+    Ok(set_window(app, &window, &areas, true)?.then_some(fit))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn work_areas(_app: &tauri::AppHandle) -> tauri::Result<Vec<WorkArea>> {
     #[cfg(target_os = "macos")]
-    return macos::position(saved, side);
+    return macos::work_areas();
     #[cfg(target_os = "windows")]
-    return windows_power::with_programmatic_move(|| windows::position(_app, saved, side));
+    return windows::work_areas(_app);
+}
+
+/// 把窗口放到指定位置，不改动保存的位置。`settled` 表示这是最终位置，应完全留在工作区内。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn set_window(
+    _app: &tauri::AppHandle,
+    window: &WindowPlacement,
+    areas: &[WorkArea],
+    settled: bool,
+) -> tauri::Result<bool> {
+    let Some(area) = areas
+        .iter()
+        .find(|area| area.usable() && Some(&area.id) == window.monitor_id.as_ref())
+    else {
+        return Ok(false);
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = settled;
+        macos::set_window(area, window)
+    }
+    #[cfg(target_os = "windows")]
+    windows_power::with_programmatic_move(|| windows::set_window(_app, area, window, settled))
+}
+
+/// 从窗口当前位置平滑滑到目标。目标立即保存；贴边状态与横向位置立即生效，只有高度是滑过去的。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn glide_to(
+    app: &tauri::AppHandle,
+    (target, side): (WindowPlacement, Option<EdgeSide>),
+    window: &WindowPlacement,
+    rise: f64,
+    delay_ms: u64,
+) -> tauri::Result<()> {
+    let height = target.window_height();
+    let (end, end_rise) = target.split_rise();
+    let glide = Glide {
+        window_y: (window.y, end.y),
+        rise: (rise, end_rise),
+    };
+    let shift = (end.y - window.y)
+        .abs()
+        .max((end_rise - rise).abs() * height);
+    let start = WindowPlacement {
+        y: window.y,
+        ..end.clone()
+    };
+    if shift < 1.
+        || window.monitor_id != target.monitor_id
+        || !set_window(app, &start, &work_areas(app)?, false)?
+    {
+        return place_pet(app, target, side);
+    }
+    app.state::<PlacementState>().remember(target.clone(), side);
+    app.state::<EdgeRuntime>()
+        .gliding
+        .store(true, Ordering::Relaxed);
+    update_edge(app, |edge| {
+        *edge = EdgePeekState {
+            side,
+            dragging: false,
+            rise,
+            rest_rise: end_rise,
+        };
+    });
+    let motion = take_motion(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        const STEP: std::time::Duration = std::time::Duration::from_millis(16);
+        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+        let started = std::time::Instant::now();
+        let duration_ms = glide.duration_ms(height);
+        loop {
+            let progress = started.elapsed().as_secs_f64() * 1000. / duration_ms;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let handle = app.clone();
+            let (end, target) = (end.clone(), target.clone());
+            let queued = app.run_on_main_thread(move || {
+                if handle.state::<EdgeRuntime>().motion.load(Ordering::Relaxed) != motion {
+                    return;
+                }
+                if progress >= 1. {
+                    if let Err(error) = place_pet(&handle, target, side) {
+                        eprintln!("桌宠位置更新失败：{error}");
+                    }
+                    return;
+                }
+                let (y, rise) = glide.at(progress);
+                let next = WindowPlacement { y, ..end };
+                let moved =
+                    work_areas(&handle).and_then(|areas| set_window(&handle, &next, &areas, false));
+                if matches!(moved, Ok(true)) {
+                    update_edge(&handle, |edge| edge.rise = rise);
+                    let _ = tx.send(());
+                } else if let Err(error) = place_pet(&handle, target, side) {
+                    eprintln!("桌宠位置更新失败：{error}");
+                }
+            });
+            if queued.is_err() || rx.await.is_err() {
+                break;
+            }
+            tokio::time::sleep(STEP).await;
+        }
+    });
+    Ok(())
+}
+
+/// 滑动曾被按下打断时，继续滑到保存的位置。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn resume_glide(app: &tauri::AppHandle, delay_ms: u64) {
+    if !app.state::<EdgeRuntime>().gliding.load(Ordering::Relaxed) {
+        return;
+    }
+    let home = app.state::<PlacementState>().dock();
+    let result = capture_window(app).and_then(|captured| match captured {
+        Some((window, _)) => glide_to(app, home, &window, edge_state(app).rise, delay_ms),
+        None => Ok(()),
+    });
+    if let Err(error) = result {
+        eprintln!("桌宠位置更新失败：{error}");
+    }
 }
 
 pub(crate) fn undock_pet_edge(app: &tauri::AppHandle) -> tauri::Result<bool> {
@@ -399,15 +594,18 @@ pub(crate) fn undock_pet_edge(app: &tauri::AppHandle) -> tauri::Result<bool> {
     let Some(side) = state.side.filter(|_| !state.dragging) else {
         return Ok(false);
     };
-    #[cfg(target_os = "macos")]
-    let ctx = macos::desktop_context()?;
-    #[cfg(target_os = "windows")]
-    let ctx = windows::desktop_context(app)?;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let (window, area) = capture_window(app)?
+            .ok_or_else(|| std::io::Error::other("暂时无法获取桌宠所在的工作区"))?;
+        let ctx = crate::placement::desktop_context_for(window.raised(state.rise), &[area])
+            .ok_or_else(|| std::io::Error::other("暂时无法获取桌宠所在的工作区"))?;
+        crate::autonomy::interrupt_user_activity(app);
+        let target = crate::placement::undocked_placement(ctx, side);
+        glide_to(app, (target, None), &window, state.rise, 0)?;
+    }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let ctx = None;
-    let ctx = ctx.ok_or_else(|| std::io::Error::other("暂时无法获取桌宠所在的工作区"))?;
-    crate::autonomy::interrupt_user_activity(app);
-    place_pet(app, crate::placement::undocked_placement(ctx, side), None)?;
+    let _ = side;
     Ok(edge_state(app).side.is_none())
 }
 
@@ -420,11 +618,11 @@ pub(crate) async fn reposition_pet_edge(
     let Some(side) = state.side.filter(|_| !state.dragging) else {
         return Ok(false);
     };
-    let Some(ctx) = desktop_context(app).await else {
+    let Some((ctx, start_y)) = pet_context(app).await else {
         return Ok(false);
     };
-    let start_y = ctx.placement.y;
-    let Some(target) = crate::placement::repositioned_edge_placement(ctx, side, delta_y) else {
+    let Some(target) = crate::placement::repositioned_edge_placement(ctx, side, start_y, delta_y)
+    else {
         return Ok(false);
     };
     let end_y = target.y;
@@ -449,6 +647,9 @@ pub(crate) async fn reposition_pet_edge(
                         return;
                     }
                     let moved = move_pet(&handle, next, Some(side)).ok().flatten();
+                    if let Some(ref pos) = moved {
+                        settle_edge(&handle, pos, Some(side));
+                    }
                     if persist && let Some(ref pos) = moved {
                         handle
                             .state::<PlacementState>()
@@ -485,35 +686,27 @@ pub(crate) async fn reposition_pet_edge(
 pub(crate) async fn desktop_context(
     app: &tauri::AppHandle,
 ) -> Option<crate::placement::DesktopContext> {
-    #[cfg(target_os = "macos")]
+    pet_context(app).await.map(|(ctx, _)| ctx)
+}
+
+/// 当前工作区，以及未经夹取的桌宠高度（贴边时可为负）。
+async fn pet_context(app: &tauri::AppHandle) -> Option<(crate::placement::DesktopContext, f64)> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        if app
-            .run_on_main_thread(move || {
-                let _ = tx.send(macos::desktop_context().ok().flatten());
-            })
-            .is_err()
-        {
-            return None;
-        }
-        tokio::time::timeout(std::time::Duration::from_millis(500), rx)
-            .await
-            .ok()
-            .and_then(|res| res.ok())
-            .flatten()
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let app_handle = app.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        if app
-            .run_on_main_thread(move || {
-                let _ = tx.send(windows::desktop_context(&app_handle).ok().flatten());
-            })
-            .is_err()
-        {
-            return None;
-        }
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            let context = capture_window(&handle)
+                .ok()
+                .flatten()
+                .and_then(|(window, area)| {
+                    let pet = window.raised(edge_state(&handle).rise);
+                    let y = pet.y;
+                    crate::placement::desktop_context_for(pet, &[area]).map(|ctx| (ctx, y))
+                });
+            let _ = tx.send(context);
+        })
+        .ok()?;
         tokio::time::timeout(std::time::Duration::from_millis(500), rx)
             .await
             .ok()
@@ -550,6 +743,9 @@ pub(crate) async fn step_placement(
                     return;
                 }
                 let moved = move_pet(&app_handle, target, None).ok().flatten();
+                if let Some(ref pos) = moved {
+                    settle_edge(&app_handle, pos, None);
+                }
                 if persist && let Some(ref pos) = moved {
                     app_handle
                         .state::<PlacementState>()
@@ -574,47 +770,89 @@ pub(crate) async fn step_placement(
     }
 }
 
+/// 窗口当前位置及桌宠所在的工作区。窗口可能大半落在另一块屏幕上，因此按桌宠腰部判断归属。
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn capture_drag(
-    _app: &tauri::AppHandle,
-) -> tauri::Result<Option<(WindowPlacement, crate::placement::WorkArea)>> {
+fn capture_window(app: &tauri::AppHandle) -> tauri::Result<Option<(WindowPlacement, WorkArea)>> {
+    let lift = app.state::<EdgeRuntime>().lift.lock().grip;
+    let waist = crate::placement::WAIST - edge_state(app).rise - lift;
     #[cfg(target_os = "macos")]
-    return macos::capture_placement();
+    return macos::capture_placement(waist);
     #[cfg(target_os = "windows")]
-    return windows::capture_placement(_app);
+    return windows::capture_placement(app, waist);
 }
 
 /// 提起桌宠并跟随窗口移动。松手前一律保持提起，是否吸附到屏幕边缘留到松手时判断。
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn preview_drag(app: &tauri::AppHandle) {
-    let motion = capture_drag(app).ok().flatten().and_then(|(raw, _)| {
+    let current = edge_state(app);
+    if !current.dragging {
+        take_motion(app);
+        *app.state::<EdgeRuntime>().lift.lock() = DragLift {
+            base: current.rise,
+            grip: 0.,
+        };
+    }
+    let motion = capture_window(app).ok().flatten().and_then(|(raw, _)| {
         app.state::<EdgeRuntime>()
             .drag
             .lock()
             .record(&raw, std::time::Instant::now())
     });
-    set_edge_state(app, None, true);
+    update_edge(app, |edge| {
+        edge.side = None;
+        edge.dragging = true;
+        edge.rest_rise = edge.rise;
+    });
     if let Some(event) = motion {
         let _ = app.emit_to("pet", "pet:drag-move", event);
     }
 }
 
+/// 窗口顶住工作区上缘后，桌宠改为在窗口内继续跟随鼠标。`distance` 以窗口高度为单位。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn follow_overshoot(app: &tauri::AppHandle, distance: f64) {
+    let base = app.state::<EdgeRuntime>().lift.lock().base;
+    update_edge(app, |edge| {
+        if edge.dragging {
+            edge.rise = (base + distance).min(MAX_DRAG_RISE);
+            edge.rest_rise = edge.rise;
+        }
+    });
+}
+
+/// 前端提起桌宠后上报腰部被抬高的距离，松手时计入落点。
+pub(crate) fn report_drag_lift(app: &tauri::AppHandle, lift: f64) {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if edge_state(app).dragging && lift.is_finite() {
+        app.state::<EdgeRuntime>().lift.lock().grip = lift.clamp(0., MAX_DRAG_RISE);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = (app, lift);
+}
+
+/// 结算落点。松手后迟到的移动会再结算一次：此时提起的高度已并入 `rise`，不会重复计入。
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn finish_drag(app: &tauri::AppHandle) -> Option<EdgeSide> {
-    app.state::<EdgeRuntime>().drag.lock().reset();
-    let result = (|| {
-        if let Some((raw, area)) = capture_drag(app)? {
-            let (side, target) = crate::placement::snap_edge_placement(raw.clone(), &area)
-                .map_or((None, raw), |(side, target)| (Some(side), target));
-            place_pet(app, target, side)?;
-        }
-        Ok::<(), tauri::Error>(())
-    })();
+    let runtime = app.state::<EdgeRuntime>();
+    runtime.drag.lock().reset();
+    let result = capture_window(app).and_then(|captured| {
+        let grip = std::mem::take(&mut runtime.lift.lock().grip);
+        let rise = (edge_state(app).rise + grip).min(MAX_DRAG_RISE);
+        let Some((window, area)) = captured else {
+            return Ok(());
+        };
+        let home = app.state::<PlacementState>().dock();
+        let target = crate::placement::release_placement(home, Some((&window, &area)), rise);
+        glide_to(app, target, &window, rise, LANDING_MS)
+    });
     if let Err(error) = result {
         eprintln!("桌宠位置更新失败：{error}");
     }
     let (_, side) = app.state::<PlacementState>().dock();
-    set_edge_state(app, side, false);
+    update_edge(app, |edge| {
+        edge.side = side;
+        edge.dragging = false;
+    });
     side
 }
 
@@ -624,9 +862,20 @@ pub(super) fn end_drag(app: &tauri::AppHandle, moved: bool) {
     let edge = if moved {
         finish_drag(app)
     } else {
-        app.state::<EdgeRuntime>().drag.lock().reset();
-        let (_, side) = app.state::<PlacementState>().dock();
-        set_edge_state(app, side, false);
+        let runtime = app.state::<EdgeRuntime>();
+        runtime.drag.lock().reset();
+        let base = std::mem::take(&mut *runtime.lift.lock()).base;
+        let home = app.state::<PlacementState>().dock();
+        let (home, side) = crate::placement::release_placement(home, None, base);
+        update_edge(app, |edge| {
+            *edge = EdgePeekState {
+                side,
+                dragging: false,
+                rise: base,
+                rest_rise: home.split_rise().1,
+            };
+        });
+        resume_glide(app, LANDING_MS);
         side
     };
     let _ = app.emit_to(
@@ -764,6 +1013,16 @@ mod tests {
         assert_eq!(bubble.tick(true, false, at(2_032)), PressStep::Wait);
         assert_eq!(bubble.tick(false, false, at(2_048)), PressStep::Wait);
         assert_eq!(bubble.tick(false, false, at(2_064)), PressStep::Settle);
+    }
+
+    #[test]
+    fn press_counts_as_a_drag_when_the_window_is_stuck_at_the_top() {
+        let start = Instant::now();
+        let mut press = Press::new((0.0, 0.0), start);
+        press.overshoot(1.0);
+        assert!(!press.moved);
+        press.overshoot(3.0);
+        assert!(press.moved && press.lifted);
     }
 
     #[test]

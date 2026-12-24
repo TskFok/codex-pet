@@ -6,6 +6,18 @@ export interface AlphaMask {
   runs: [number, number, number][];
 }
 
+/** 画面在窗口内整体上移后，把掩码换算到窗口坐标；`rise` 以窗口高度为单位。 */
+export function raiseMask(mask: AlphaMask, rise: number): AlphaMask {
+  const rows = Math.round(rise * mask.height);
+  if (rows === 0) return mask;
+  const runs: AlphaMask['runs'] = [];
+  for (const [row, left, right] of mask.runs) {
+    const y = row - rows;
+    if (y >= 0 && y < mask.height) runs.push([y, left, right]);
+  }
+  return { width: mask.width, height: mask.height, runs };
+}
+
 type MaskPoint = { x: number; y: number };
 
 /** 在归一化移动路径与不透明跨度的交集内取一点。 */
