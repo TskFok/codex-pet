@@ -50,6 +50,10 @@ mod pointer {
 
     #[derive(Clone, Copy, Serialize)]
     pub(crate) struct PointerPosition {
+        /// 在整个窗口中的归一化位置，用来查询覆盖整个窗口的掩码。
+        #[serde(skip)]
+        window: (f64, f64),
+        /// 以下均以定位框为准。
         x: f64,
         y: f64,
         dx: f64,
@@ -65,11 +69,13 @@ mod pointer {
             if width <= 0.0 || height <= 0.0 || pixels_per_point <= 0.0 {
                 return None;
             }
+            let frame = crate::placement::FrameInWindow::of(width, height);
             Some(Self {
-                x: x / width,
-                y: y / height,
+                window: (x / width, y / height),
+                x: (x - frame.left) / frame.width,
+                y: y / frame.height,
                 dx: (x - width / 2.0) / pixels_per_point,
-                dy: (y - height * ANCHOR_Y) / pixels_per_point,
+                dy: (y - frame.height * ANCHOR_Y) / pixels_per_point,
             })
         }
 
@@ -104,8 +110,8 @@ mod pointer {
             bubble: Option<&BubbleInput>,
             pressed: bool,
         ) -> Self {
-            let x = position.x * f64::from(mask.width);
-            let y = position.y * f64::from(mask.height);
+            let x = position.window.0 * f64::from(mask.width);
+            let y = position.window.1 * f64::from(mask.height);
             let hovering_bubble = bubble.is_some_and(|bubble| bubble.contains_backdrop(x, y));
             Self {
                 position,
@@ -198,11 +204,11 @@ mod tests {
     fn pointer_uses_top_left_coordinates_and_a_head_anchor_in_logical_pixels() {
         let anchor_y = 260.0 + 180.0 * 0.28;
         let windows =
-            PointerPosition::new((360.0, (anchor_y - 60.0) * 2.0), (480.0, 880.0), 2.0).unwrap();
+            PointerPosition::new((520.0, (anchor_y - 60.0) * 2.0), (800.0, 944.0), 2.0).unwrap();
         let cocoa = PointerPosition::from_bottom_left(
-            (80.0, 100.0 + 440.0 - anchor_y + 60.0),
+            (160.0, 100.0 + 472.0 - anchor_y + 60.0),
             (-100.0, 100.0),
-            (240.0, 440.0),
+            (400.0, 472.0),
         )
         .unwrap();
         let inspect = |position| {
@@ -224,7 +230,7 @@ mod tests {
             assert!((position["dx"].as_f64().unwrap() - 60.0).abs() < 1e-10);
             assert!((position["dy"].as_f64().unwrap() + 60.0).abs() < 1e-10);
         }
-        let outside = inspect(PointerPosition::new((-12.0, 466.0), (240.0, 440.0), 1.0).unwrap());
+        let outside = inspect(PointerPosition::new((68.0, 466.0), (400.0, 472.0), 1.0).unwrap());
         assert!(outside["x"].as_f64().unwrap() < 0.0 && outside["y"].as_f64().unwrap() > 1.0);
         assert!(PointerPosition::new((0.0, 0.0), (0.0, 440.0), 1.0).is_none());
     }
@@ -256,6 +262,24 @@ mod tests {
         assert_eq!(hit(50.0, 75.0), (false, false));
         assert_eq!(hit(60.0, 55.0), (true, false));
         assert_eq!(hit(100.0, 55.0), (false, false));
+    }
+
+    #[test]
+    fn a_tail_outside_the_frame_is_still_hoverable() {
+        // 掩码覆盖整个 400×472 窗口，第 0 列位于定位框左侧的透明边内。
+        let mask = AlphaMask {
+            width: 10,
+            height: 10,
+            runs: vec![[5, 0, 1]],
+        };
+        let point = PointerPosition::new((20.0, 250.0), (400.0, 472.0), 1.0).unwrap();
+        let event = PointerTracker::default()
+            .update(PointerSample::new(point, &mask, None, false))
+            .unwrap();
+        assert!(event.hovering_pet);
+        let value = serde_json::to_value(event).unwrap();
+        assert_eq!(value["x"], -0.25);
+        assert!(value.get("window").is_none());
     }
 
     #[test]

@@ -1379,11 +1379,19 @@ dialog::backdrop {
 .bubble-stack {
   position: fixed;
   left: 50%;
+  /*
+   * 窗口为 400×472，桌宠定位框为其中的 240×440（左右各留 80、下方留 32 的透明边，见 pet-frame.ts）。
+   * 气泡只在定位框内排布。
+   */
+  --frame-width: calc(100vw * 240 / 400);
+  --frame-height: calc(100vh * 440 / 472);
+  --frame-bottom: calc(100vh * 32 / 472);
+  --stage-height: calc(100vw * 180 / 400);
   /* --pet-rise 为桌宠在窗口内的抬高量，--pet-transit 为抬高量尚未到位的差值 */
-  --bubble-room: calc(100vh - 75vw - var(--pet-rise, 0px));
-  bottom: calc(75vw + 6px + var(--pet-rise, 0px));
+  --bubble-room: calc(var(--frame-height) - var(--stage-height) - var(--pet-rise, 0px));
+  bottom: calc(var(--frame-bottom) + var(--stage-height) + 6px + var(--pet-rise, 0px));
   transform: translate(-50%, var(--pet-transit, 0px));
-  width: min(calc(100vw - 12px), 280px);
+  width: min(calc(var(--frame-width) - 12px), 280px);
   max-height: calc(var(--bubble-room) - 10px);
   display: flex;
   flex-direction: column-reverse;
@@ -1395,7 +1403,7 @@ dialog::backdrop {
 /* 桌宠贴在屏幕顶端附近时，上方放不下气泡，改放到脚下 */
 .bubble-stack.is-below {
   --bubble-room: var(--pet-rise, 0px);
-  top: calc(100vh - var(--pet-rise, 0px) + 4px);
+  top: calc(var(--frame-height) - var(--pet-rise, 0px) + 4px);
   bottom: auto;
   flex-direction: column;
 }
@@ -1669,7 +1677,7 @@ body.native-blur .bubble {
 .bubble [role='status']:empty {
   display: none;
 }
-@media (max-height: 360px) {
+@media (max-height: 386px) {
   .bubble-stack {
     gap: 4px;
   }

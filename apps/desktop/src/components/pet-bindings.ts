@@ -1,3 +1,4 @@
+import { fullFrame } from '../animation/pet-frame';
 import { listen } from '@tauri-apps/api/event';
 import { api, observeSnapshot } from '../api';
 import { builtinPets, defaultPet } from '../assets/builtin-pets';
@@ -71,8 +72,10 @@ export function bindReminder(
     petName: defaultPet.manifest.name,
   };
   let change = 0;
-  /** 画布在窗口内的上移量。原生端按窗口坐标上报指针，桌宠按画布坐标理解。 */
+  /** 画布在窗口内的上移量。原生端按未上移的定位框坐标上报指针，桌宠按上移后的理解。 */
   let rise = 0;
+  const frameHeight = () =>
+    (pet.frame ?? fullFrame)(canvas.clientWidth, canvas.clientHeight).height;
   const stops: (() => void)[] = [];
   const interactions = new PetInteractionController();
   const idleMurmurs = new IdleMurmurController();
@@ -212,7 +215,7 @@ export function bindReminder(
       listen<PetPointerEvent>('pet:pointer', (event) => {
         const pointer = event.payload;
         const point = rise
-          ? { ...pointer, y: pointer.y + rise, dy: pointer.dy + rise * canvas.clientHeight }
+          ? { ...pointer, y: pointer.y + rise, dy: pointer.dy + rise * frameHeight() }
           : pointer;
         edge.trackPointer(point);
         activity.handlePointer(point);
@@ -250,7 +253,7 @@ export function bindReminder(
       rise = value;
       bubbles.setRise(value, rest);
     },
-    /** x/y 为画布坐标。 */
+    /** x/y 为随画面上移的定位框坐标。 */
     click(event: PetClickEvent) {
       handlePetClick(event);
     },

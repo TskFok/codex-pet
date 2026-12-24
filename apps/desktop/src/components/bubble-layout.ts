@@ -49,7 +49,7 @@ export function selectVisibleBubbles(
   return kept;
 }
 
-/** 桌宠舞台占窗口高度的比例，与样式中的 75vw 对应。 */
+/** 桌宠舞台占定位框高度的比例，与样式中的 --stage-height 对应。 */
 const STAGE_RATIO = 180 / 440;
 
 /**
@@ -60,7 +60,7 @@ export function placeBubblesBelow(rest: number, below: boolean): boolean {
   return rest > (1 - STAGE_RATIO) / 2 + (below ? -0.02 : 0.02);
 }
 
-/** 气泡可用高度占窗口高度的比例。 */
+/** 气泡可用高度占定位框高度的比例。 */
 export function bubbleRoom(rest: number, below: boolean): number {
   return below ? rest : 1 - STAGE_RATIO - rest;
 }
@@ -84,7 +84,7 @@ export function doesStackOverflow(
     maxWidth = Math.max(maxWidth, box.width);
   }
 
-  // 任意气泡超出窗口上下边界，必然被截断
+  // 任意气泡超出定位框上下边界，视为放不下
   if (
     minTop < canvasBox.top - OVERFLOW_EPSILON_PX ||
     maxBottom > canvasBox.top + canvasBox.height + OVERFLOW_EPSILON_PX

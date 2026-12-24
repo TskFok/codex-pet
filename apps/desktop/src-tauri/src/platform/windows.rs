@@ -1,5 +1,8 @@
 use crate::{
-    placement::{HEIGHT, PlacementState, WIDTH, WindowPlacement, WorkArea},
+    placement::{
+        FrameInWindow, HEIGHT, PlacementState, WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH, WindowPlacement,
+        WorkArea,
+    },
     windows::{AlphaMask, BubbleInput, PointerPosition, PointerSample},
 };
 use parking_lot::Mutex;
@@ -260,19 +263,19 @@ pub(super) fn set_window(
         return Ok(false);
     };
     let (x, y) = area.position(target);
-    let size = PhysicalSize::new(
-        (WIDTH * target.scale * area.scale_factor).round() as u32,
-        (HEIGHT * target.scale * area.scale_factor).round() as u32,
-    );
+    let pixels = |logical: f64| (logical * target.scale * area.scale_factor).round() as u32;
+    let size = PhysicalSize::new(pixels(WINDOW_WIDTH), pixels(WINDOW_HEIGHT));
     let (mut x, mut y) = (x.round() as i32, y.round() as i32);
     if settled {
         let min_x = area.x.ceil() as i32;
         let min_y = area.y.ceil() as i32;
-        let max_x = ((area.x + area.width).floor() as i32 - size.width as i32).max(min_x);
-        let max_y = ((area.y + area.height).floor() as i32 - size.height as i32).max(min_y);
+        // 只要求定位框留在工作区内，四周的透明边可以越过。
+        let max_x = ((area.x + area.width).floor() as i32 - pixels(WIDTH) as i32).max(min_x);
+        let max_y = ((area.y + area.height).floor() as i32 - pixels(HEIGHT) as i32).max(min_y);
         (x, y) = (x.clamp(min_x, max_x), y.clamp(min_y, max_y));
     }
-    let position = PhysicalPosition::new(x, y);
+    let frame = FrameInWindow::of(f64::from(size.width), f64::from(size.height));
+    let position = PhysicalPosition::new(x - frame.left.round() as i32, y);
     if window.outer_position()? != position {
         window.set_position(position)?;
     }
@@ -282,7 +285,7 @@ pub(super) fn set_window(
     Ok(true)
 }
 
-/// `waist` 为桌宠腰部离窗口上缘的距离，以窗口高度为单位。
+/// `waist` 为桌宠腰部离窗口上缘的距离，以定位框高度为单位。
 pub(super) fn capture_placement(
     app: &tauri::AppHandle,
     waist: f64,
@@ -293,7 +296,8 @@ pub(super) fn capture_placement(
     let current = window.outer_position()?;
     let size = window.outer_size()?;
     let x = f64::from(current.x) + f64::from(size.width) / 2.;
-    let y = f64::from(current.y) + f64::from(size.height) * waist;
+    let frame = FrameInWindow::of(f64::from(size.width), f64::from(size.height));
+    let y = f64::from(current.y) + frame.height * waist;
     let on_screen = window.available_monitors()?.into_iter().find(|monitor| {
         let (origin, size) = (monitor.position(), monitor.size());
         (f64::from(origin.x)..f64::from(origin.x) + f64::from(size.width)).contains(&x)
@@ -308,7 +312,7 @@ pub(super) fn capture_placement(
     };
     let area = area(&monitor);
     let placement = area.capture(
-        f64::from(current.x),
+        f64::from(current.x) + frame.left.round(),
         f64::from(current.y),
         app.state::<PlacementState>().current().scale,
     );
@@ -322,7 +326,7 @@ pub(super) fn grab_position(app: &tauri::AppHandle) -> Option<f64> {
     (height > 0.).then(|| (f64::from(cursor.y) - f64::from(window.top)) / height)
 }
 
-/// 系统松手时可能把越过屏幕上缘的窗口拉回来，此时按鼠标位置补回这段距离（以窗口高度为单位）。
+/// 系统松手时可能把越过屏幕上缘的窗口拉回来，此时按鼠标位置补回这段距离（以定位框高度为单位）。
 pub(super) fn drag_overshoot(app: &tauri::AppHandle, grab: f64) -> Option<f64> {
     let (cursor, window) = cursor_and_window(app)?;
     let height = f64::from(window.bottom - window.top);
@@ -336,7 +340,8 @@ pub(super) fn drag_overshoot(app: &tauri::AppHandle, grab: f64) -> Option<f64> {
         (f64::from(cursor.y) - grab * height - work.y) / work.scale_factor,
         (f64::from(window.top) - work.y) / work.scale_factor,
     );
-    (height > 0.).then_some(distance * work.scale_factor / height)
+    let frame = FrameInWindow::of(f64::from(window.right - window.left), height);
+    (height > 0.).then_some(distance * work.scale_factor / frame.height)
 }
 
 fn cursor_and_window(app: &tauri::AppHandle) -> Option<(Point, Rect)> {

@@ -1,6 +1,13 @@
 import type { EdgeSide, FrameRect, IdleActionId } from '../types';
 import { PetRenderer, type AnimationSample } from '../animation/renderer';
 import { defaultPet } from '../assets/builtin-pets';
+import {
+  fullFrame,
+  PET_FRAME_HEIGHT,
+  PET_FRAME_WIDTH,
+  petFrame,
+  type FrameLocator,
+} from '../animation/pet-frame';
 
 import type { AlphaMask } from '../animation/hit-mask';
 import type { PetClickEvent } from './pet-interactions';
@@ -50,15 +57,13 @@ export class PetVisibility {
   }
 }
 
-export const PET_WINDOW_WIDTH = 240;
-export const PET_WINDOW_HEIGHT = 440;
 export const PET_STAGE_WIDTH = 160;
 export const PET_STAGE_HEIGHT = 180;
 
-/** 桌宠绘制区域固定位于窗口底部居中，上方保留给提示框避免遮挡。 */
+/** 桌宠舞台固定位于定位框底部居中，上方保留给提示框避免遮挡。 */
 export function petViewport(width: number, height: number): FrameRect {
-  const stageWidth = (width * PET_STAGE_WIDTH) / PET_WINDOW_WIDTH;
-  const stageHeight = (height * PET_STAGE_HEIGHT) / PET_WINDOW_HEIGHT;
+  const stageWidth = (width * PET_STAGE_WIDTH) / PET_FRAME_WIDTH;
+  const stageHeight = (height * PET_STAGE_HEIGHT) / PET_FRAME_HEIGHT;
   return {
     x: (width - stageWidth) / 2,
     y: height - stageHeight,
@@ -81,7 +86,13 @@ export function mountPet(
     onEdgeRecoil?: (side: EdgeSide, timestamp: number) => void;
     onRise?: (rise: number, rest: number) => void;
   },
-): { renderer: PetRenderer; ready: Promise<void>; mountDefault: () => Promise<void> } {
+): {
+  renderer: PetRenderer;
+  ready: Promise<void>;
+  mountDefault: () => Promise<void>;
+  /** 定位框在画布中的范围，缺省为整个画布 */
+  frame?: FrameLocator;
+} {
   const manifest = defaultPet.manifest;
   const modelUrl = defaultPet.modelUrl;
   canvas.width = Math.round(canvas.clientWidth * window.devicePixelRatio);
@@ -90,6 +101,7 @@ export function mountPet(
   const renderer = new PetRenderer({
     ...options,
     resolveModelUrl: () => modelUrl,
+    frame: petFrame,
     viewport: petViewport,
   });
   const mountDefault = () =>
@@ -103,7 +115,7 @@ export function mountPet(
   const ready = mountDefault();
   renderer.setFps(options.fps);
   if (options.state) renderer.setState(options.state, performance.now());
-  return { renderer, ready, mountDefault };
+  return { renderer, ready, mountDefault, frame: petFrame };
 }
 
 const WINDOWS_DRAG_THRESHOLD_PX = 4;
@@ -118,6 +130,7 @@ export function bindPetInput(
   os: string,
   invokeCommand: (command: string) => Promise<unknown>,
   onPetClick?: (event: PetClickEvent) => void,
+  frameIn: FrameLocator = fullFrame,
 ): () => void {
   let active:
     | {
@@ -213,10 +226,15 @@ export function bindPetInput(
       typeof (canvas as Partial<HTMLElement>).getBoundingClientRect === 'function'
         ? (canvas as HTMLElement).getBoundingClientRect()
         : undefined;
-    const x =
-      rect && rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0.5;
-    const y =
-      rect && rect.height > 0 ? Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)) : 0.72;
+    let x = 0.5;
+    let y = 0.72;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const frame = frameIn(rect.width, rect.height);
+      const left = Math.max(0, Math.min(rect.width, clientX - rect.left));
+      const top = Math.max(0, Math.min(rect.height, clientY - rect.top));
+      x = (left - frame.x) / frame.width;
+      y = (top - frame.y) / frame.height;
+    }
     onPetClick({
       x,
       y,

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PetManifest } from '../types';
+import { petFrame } from './pet-frame';
 import { PetRenderer } from './renderer';
 import type { LoadedVrmAsset } from './vrm/vrm-loader';
 
@@ -405,4 +406,35 @@ it('模型加载期间收到待回答任务时，首帧仍会从头招呼', asyn
   frames.shift()!(5000);
   expect(onDraw.mock.lastCall?.[2]).toMatchObject({ clipId: 'ask-call', frameIndex: 0 });
   renderer.dispose();
+});
+
+it('画布比定位框大时，舞台仍对齐定位框；贴边期间只裁掉朝向屏幕外的一侧', async () => {
+  const { frames, canvas } = setupRaf();
+  const style = { clipPath: '', transform: '' };
+  Object.assign(canvas, { width: 400, height: 472, clientWidth: 400, clientHeight: 472, style });
+  const onPose = vi.fn();
+  const renderer = new PetRenderer({
+    resolveModelUrl: () => 'model.vrm',
+    frame: petFrame,
+    // 舞台比定位框左右各宽 40，用来观察裁切。
+    viewport: (width, height) => ({ x: -40, y: height - 180, width: width + 80, height: 180 }),
+    onPose,
+  });
+  await renderer.mount(canvas, manifest, 'model.vrm');
+  renderer.setVisible(true, 0);
+  frames.shift()!(100);
+  const columns = () => onPose.mock.lastCall![0].runs[0].slice(1);
+  expect(onPose.mock.lastCall![1]).toEqual({ x: 40, y: 260, width: 320, height: 180 });
+  expect(columns()).toEqual([40, 360]);
+  expect(style.clipPath).toBe('');
+
+  renderer.setEdgePeek({ side: 'left', dragging: false }, 200);
+  frames.shift()!(400);
+  expect(style.clipPath).toBe('inset(0 0.000% 0 20.000%)');
+  expect(columns()).toEqual([80, 360]);
+
+  renderer.setEdgePeek({ side: null, dragging: false }, 1000);
+  frames.shift()!(5000);
+  expect(style.clipPath).toBe('');
+  expect(columns()).toEqual([40, 360]);
 });

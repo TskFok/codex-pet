@@ -6,7 +6,7 @@ export interface AlphaMask {
   runs: [number, number, number][];
 }
 
-/** 画面在窗口内整体上移后，把掩码换算到窗口坐标；`rise` 以窗口高度为单位。 */
+/** 画面在窗口内整体上移后，把掩码换算到窗口坐标；`rise` 以掩码高度为单位。 */
 export function raiseMask(mask: AlphaMask, rise: number): AlphaMask {
   const rows = Math.round(rise * mask.height);
   if (rows === 0) return mask;

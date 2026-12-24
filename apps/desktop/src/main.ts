@@ -145,6 +145,7 @@ async function start(): Promise<void> {
     runtime.os,
     (command) => invoke(command),
     (event) => reminder?.click(event),
+    pet.frame,
   );
   const resize = () =>
     pet.renderer.resize(

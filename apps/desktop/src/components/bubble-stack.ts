@@ -1,3 +1,4 @@
+import { fullFrame } from '../animation/pet-frame';
 import { api } from '../api';
 import { raiseMask, type AlphaMask } from '../animation/hit-mask';
 import type { FrameRect, PetActivityEvent, SessionKey } from '../types';
@@ -62,6 +63,7 @@ export type BubbleStack = ReturnType<typeof createBubbleStack>;
  */
 export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps) {
   const { canvas } = ctx;
+  const frameIn = ctx.pet.frame ?? fullFrame;
   const { reminders } = deps;
   const stackEl = document.createElement('div');
   stackEl.className = 'bubble-stack';
@@ -112,17 +114,25 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
 
   // ---- 窗口内的布局 ----
 
-  /** 窗口在页面中的范围。画布会随桌宠上移，需要还原。 */
+  /** 画布未随桌宠上移时在页面中的范围，即整个窗口。 */
   function windowBox() {
     const box = canvas.getBoundingClientRect();
     if (!box) return undefined;
     const { left, top, width, height } = box;
-    return { left, top: top + rise * height, width, height };
+    return { left, top: top + rise * frameIn(width, height).height, width, height };
+  }
+
+  /** 定位框在页面中的范围，气泡只在其中排布。 */
+  function frameBox() {
+    const box = windowBox();
+    if (!box) return undefined;
+    const frame = frameIn(box.width, box.height);
+    return { ...frame, left: box.left + frame.x, top: box.top + frame.y };
   }
 
   /** 气泡布局可用的高度，变大时可以多显示几个。 */
   function fitHeight(): number {
-    return (canvas.getBoundingClientRect()?.height ?? 0) * bubbleRoom(restRise, below);
+    return (frameBox()?.height ?? 0) * bubbleRoom(restRise, below);
   }
 
   /** 画面还在移向停下的位置，此时气泡跟着平移，不按越界处理。 */
@@ -137,8 +147,9 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     restRise = rest;
     below = placeBubblesBelow(rest, below);
     stackEl.classList.toggle('is-below', below);
-    stackEl.style.setProperty('--pet-rise', `${rest * 100}vh`);
-    stackEl.style.setProperty('--pet-transit', `${(rest - value) * 100}vh`);
+    const frameVh = 100 * frameIn(1, 1).height;
+    stackEl.style.setProperty('--pet-rise', `${rest * frameVh}vh`);
+    stackEl.style.setProperty('--pet-transit', `${(rest - value) * frameVh}vh`);
     merged = new WeakMap();
     raised = new WeakMap();
     if (wasInTransit && !inTransit()) renderStack(false, true);
@@ -494,7 +505,7 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
     const elements = ids
       .map((id) => views.get(id)?.element)
       .filter((el): el is HTMLElement => el !== undefined);
-    return doesStackOverflow(windowBox(), stackEl, elements);
+    return doesStackOverflow(frameBox(), stackEl, elements);
   }
 
   function renderStack(forceInvalidate = false, forceQueue = false) {
@@ -577,10 +588,11 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
 
   function queue() {
     if (!base) return;
-    const mask = raised.get(base.mask) ?? raiseMask(base.mask, rise);
+    const shift = rise * frameIn(1, 1).height;
+    const mask = raised.get(base.mask) ?? raiseMask(base.mask, shift);
     raised.set(base.mask, mask);
     const frame = rise
-      ? { ...base.frame, y: Math.max(0, base.frame.y - Math.round(rise * mask.height)) }
+      ? { ...base.frame, y: Math.max(0, base.frame.y - Math.round(shift * mask.height)) }
       : base.frame;
     if (rects.length === 0) {
       deps.sendPose({ mask, frame });
@@ -661,11 +673,12 @@ export function createBubbleStack(ctx: PetBindingContext, deps: BubbleStackDeps)
       if (!stackEl.hidden && sizeChanged) handleBubbleLayoutChange(true);
       else queue();
     },
-    /** Windows 的气泡底板会让 DOM 点击落到 Canvas，使用同一份原生底板区域过滤（x/y 为归一化窗口坐标）。 */
+    /** Windows 的气泡底板会让 DOM 点击落到 Canvas，使用同一份原生底板区域过滤（x/y 为归一化定位框坐标）。 */
     hitsBackdrop(x: number, y: number): boolean {
       if (!base || !input?.backdrops?.length) return false;
-      const px = x * base.mask.width;
-      const py = y * base.mask.height;
+      const frame = frameIn(base.mask.width, base.mask.height);
+      const px = frame.x + x * frame.width;
+      const py = frame.y + y * frame.height;
       return input.backdrops.some(
         (rect) =>
           px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height,

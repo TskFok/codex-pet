@@ -246,7 +246,10 @@ pub fn create_pet_window(app: &tauri::AppHandle) -> Result<(), PlatformError> {
     let builder = WebviewWindowBuilder::new(app, "pet", WebviewUrl::App("index.html".into()))
         .title(format!("{}桌宠", crate::settings::DEFAULT_PET_NAME))
         .visible(false)
-        .inner_size(crate::placement::WIDTH, crate::placement::HEIGHT)
+        .inner_size(
+            crate::placement::WINDOW_WIDTH,
+            crate::placement::WINDOW_HEIGHT,
+        )
         .resizable(false)
         .decorations(false)
         .shadow(false)

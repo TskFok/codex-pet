@@ -3,8 +3,36 @@ use pet_core::{AppPaths, StorageError, paths};
 use serde::{Deserialize, Serialize};
 use std::{fs::OpenOptions, io::Read};
 
+/// 桌宠的定位框（未缩放的逻辑像素）。位置、贴边、抬高量与归一化坐标都以它为准，
+/// 本模块所说的“窗口”均指定位框。
 pub const WIDTH: f64 = 240.;
 pub const HEIGHT: f64 = 440.;
+/// 实际窗口在定位框左右与下方多留的透明边，让伸出定位框的尾巴、裙摆完整显示。
+/// 上方不留：定位框上部本就空着，而且窗口上缘不能越过菜单栏。与前端 pet-frame.ts 一致。
+pub const SIDE_BLEED: f64 = 80.;
+pub const BOTTOM_BLEED: f64 = 32.;
+pub const WINDOW_WIDTH: f64 = WIDTH + 2. * SIDE_BLEED;
+pub const WINDOW_HEIGHT: f64 = HEIGHT + BOTTOM_BLEED;
+
+/// 定位框在实际窗口中的范围，单位与传入的窗口尺寸相同，原点为窗口左上角。
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FrameInWindow {
+    pub left: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+impl FrameInWindow {
+    pub fn of(window_width: f64, window_height: f64) -> Self {
+        Self {
+            left: window_width * SIDE_BLEED / WINDOW_WIDTH,
+            width: window_width * WIDTH / WINDOW_WIDTH,
+            height: window_height * HEIGHT / WINDOW_HEIGHT,
+        }
+    }
+}
 
 /// 贴边时桌宠最多在窗口内抬高多少（未缩放的逻辑像素）。桌宠平时只占窗口底部，抬到这里时
 /// 头顶刚好贴近窗口上缘。窗口本身不移出工作区：macOS 会把它压回菜单栏下方，上方有另一块
@@ -480,6 +508,16 @@ mod persistence_tests {
         let moved = repositioned_edge_placement(ctx.clone(), EdgeSide::Right, 450., 140.).unwrap();
         assert_eq!(moved.x, ctx.max_x);
         assert!(moved.y < 360.);
+    }
+
+    #[test]
+    fn the_frame_sits_inside_the_larger_window_at_any_scale() {
+        for scale in [0.75, 1., 2.] {
+            let frame = FrameInWindow::of(WINDOW_WIDTH * scale, WINDOW_HEIGHT * scale);
+            assert_eq!(frame.left, SIDE_BLEED * scale);
+            assert_eq!(frame.width, WIDTH * scale);
+            assert!((frame.height - HEIGHT * scale).abs() < 1e-9);
+        }
     }
 
     fn display(scale_factor: f64) -> WorkArea {

@@ -1,11 +1,10 @@
+import { PET_FRAME_HEIGHT, PET_FRAME_WIDTH } from '../animation/pet-frame';
 import { expect, it, vi } from 'vitest';
 import { SHARED_VRMA_CLIPS, VRM_CLIP_IDS } from '../assets/animations';
 import {
   bindPetInput,
   PET_STAGE_HEIGHT,
   PET_STAGE_WIDTH,
-  PET_WINDOW_HEIGHT,
-  PET_WINDOW_WIDTH,
   PetVisibility,
   petViewport,
   type PlaybackSignal,
@@ -72,9 +71,9 @@ it('拒绝晚到的旧可见状态，跨过休眠恢复事件也会重开动作�
 });
 
 it('桌宠视口始终位于窗口底部居中，上方为提示框预留无遮挡空间', () => {
-  expect(petViewport(PET_WINDOW_WIDTH, PET_WINDOW_HEIGHT)).toEqual({
+  expect(petViewport(PET_FRAME_WIDTH, PET_FRAME_HEIGHT)).toEqual({
     x: 40,
-    y: PET_WINDOW_HEIGHT - PET_STAGE_HEIGHT,
+    y: PET_FRAME_HEIGHT - PET_STAGE_HEIGHT,
     width: PET_STAGE_WIDTH,
     height: PET_STAGE_HEIGHT,
   });

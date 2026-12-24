@@ -174,7 +174,7 @@ export interface PetDragEndEvent {
 }
 
 export interface PetPointerEvent {
-  /** 以窗口左上角为原点，允许超出 [0, 1]。 */
+  /** 以定位框左上角为原点，允许超出 [0, 1]。 */
   x: number;
   y: number;
   /** 从桌宠视线锚点出发的逻辑像素位移，向右和向下为正。 */

@@ -1,5 +1,8 @@
 use super::PressStep;
-use crate::placement::{HEIGHT, WIDTH, WindowPlacement, WorkArea};
+use crate::placement::{
+    BOTTOM_BLEED, FrameInWindow, HEIGHT, SIDE_BLEED, WINDOW_HEIGHT, WINDOW_WIDTH, WindowPlacement,
+    WorkArea,
+};
 use crate::windows::{AlphaMask, BubbleHit, BubbleInput, PointerPosition, PointerSample};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
 use objc2_app_kit::{
@@ -112,9 +115,11 @@ define_class!(
                 }
                 let on_pet = !in_backdrop && bounds.width > 0.0 && bounds.height > 0.0;
                 self.ivars().click.replace(on_pet.then(|| {
+                    // 以定位框为准，点在框外的尾巴上时会超出 [0, 1]。
+                    let frame = FrameInWindow::of(bounds.width, bounds.height);
                     serde_json::json!({
-                        "x": (point.x / bounds.width).clamp(0.0, 1.0),
-                        "y": (point.y / bounds.height).clamp(0.0, 1.0),
+                        "x": (point.x - frame.left) / frame.width,
+                        "y": point.y / frame.height,
                         "clickCount": click_count,
                         "altKey": alt_key,
                         "shiftKey": shift_key,
@@ -146,7 +151,9 @@ define_class!(
                 if started {
                     super::preview_drag(app);
                 }
-                super::follow_overshoot(app, overshoot / self.bounds().size.height);
+                let bounds = self.bounds().size;
+                let frame = FrameInWindow::of(bounds.width, bounds.height);
+                super::follow_overshoot(app, overshoot / frame.height);
             }
             let step = step.map(|(step, ..)| step);
             match step {
@@ -422,7 +429,7 @@ pub(super) fn route_report(window: &tauri::WebviewWindow) -> Option<serde_json::
     PROXY.with(|state| {
         let state=state.borrow(); let pair=state.as_ref()?;
         let frame=pair.proxy.frame();
-        let body=NSPoint::new(frame.origin.x+frame.size.width*0.5,frame.origin.y+frame.size.height*(90.0/HEIGHT));
+        let body=NSPoint::new(frame.origin.x+frame.size.width*0.5,frame.origin.y+frame.size.height*((90.0+BOTTOM_BLEED)/WINDOW_HEIGHT));
         let corner=NSPoint::new(frame.origin.x+5.0,frame.origin.y+frame.size.height-5.0);
         let query=|point,below|NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point,below,mtm);
         let report=serde_json::json!({
@@ -553,9 +560,12 @@ pub(super) fn set_window(area: &WorkArea, window: &WindowPlacement) -> tauri::Re
         return Ok(false);
     };
     let (x, y) = area.position(window);
-    let size = NSSize::new(WIDTH * window.scale, HEIGHT * window.scale);
+    let size = NSSize::new(WINDOW_WIDTH * window.scale, WINDOW_HEIGHT * window.scale);
     let frame = NSRect::new(
-        NSPoint::new(x / area.scale_factor, -y / area.scale_factor - size.height),
+        NSPoint::new(
+            x / area.scale_factor - SIDE_BLEED * window.scale,
+            -y / area.scale_factor - size.height,
+        ),
         size,
     );
     if proxy.frame() != frame {
@@ -569,7 +579,7 @@ pub(super) fn set_window(area: &WorkArea, window: &WindowPlacement) -> tauri::Re
     Ok(true)
 }
 
-/// `waist` 为桌宠腰部离窗口上缘的距离，以窗口高度为单位。
+/// `waist` 为桌宠腰部离窗口上缘的距离，以定位框高度为单位。
 pub(super) fn capture_placement(waist: f64) -> tauri::Result<Option<(WindowPlacement, WorkArea)>> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| std::io::Error::other("查询桌面工作区必须在主线程"))?;
@@ -577,9 +587,11 @@ pub(super) fn capture_placement(waist: f64) -> tauri::Result<Option<(WindowPlace
         return Ok(None);
     };
     let current = proxy.frame();
+    let top = current.origin.y + current.size.height;
+    let scale = current.size.width / WINDOW_WIDTH;
     let (x, y) = (
         current.origin.x + current.size.width / 2.,
-        current.origin.y + current.size.height * (1. - waist),
+        top - HEIGHT * scale * waist,
     );
     let on_screen = NSScreen::screens(mtm).iter().find(|screen| {
         let frame = screen.frame();
@@ -591,9 +603,9 @@ pub(super) fn capture_placement(waist: f64) -> tauri::Result<Option<(WindowPlace
     };
     let current_area = area(&screen);
     let placement = current_area.capture(
-        current.origin.x * current_area.scale_factor,
-        -(current.origin.y + current.size.height) * current_area.scale_factor,
-        current.size.width / WIDTH,
+        (current.origin.x + SIDE_BLEED * scale) * current_area.scale_factor,
+        -top * current_area.scale_factor,
+        scale,
     );
     Ok(Some((placement, current_area)))
 }

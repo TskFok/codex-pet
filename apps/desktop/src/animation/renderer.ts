@@ -28,6 +28,7 @@ import {
   type DragLiftPose,
 } from './drag-lift';
 import { PetRise } from './pet-rise';
+import { clipMaskColumns, frameMask, fullFrame, type FrameLocator } from './pet-frame';
 import { EdgePeek, type EdgePeekPhase, type EdgePeekPose, type EdgePeekUrgency } from './edge-peek';
 import { PetEffects, type InteractionEffect } from './effects';
 import {
@@ -79,6 +80,9 @@ function isWorkExitState(state: string): state is WorkExitState {
 interface RendererOptions {
   onPose?: (mask: AlphaMask, frame: FrameRect) => void;
   resolveModelUrl?: (manifest: PetManifest) => string;
+  /** 定位框在画布中的范围，缺省为整个画布。 */
+  frame?: FrameLocator;
+  /** 桌宠舞台在定位框中的范围，缺省为整个定位框。 */
   viewport?: (width: number, height: number) => FrameRect;
   staticFrame?: boolean;
   onDraw?: (timestamp: number, state: string, sample: AnimationSample) => void;
@@ -86,7 +90,7 @@ interface RendererOptions {
   onIdleActionStart?: (actionId: IdleActionId, timestamp: number) => void;
   onIdleActionEnd?: (timestamp: number) => void;
   onEdgeRecoil?: (side: EdgeSide, timestamp: number) => void;
-  /** 画面在窗口内的抬高量及其将要停下的值变化，均以窗口高度为单位。 */
+  /** 画面在窗口内的抬高量及其将要停下的值变化，均以定位框高度为单位。 */
   onRise?: (rise: number, rest: number) => void;
   loadAsset?: (
     manifest: PetManifest,
@@ -121,7 +125,10 @@ interface Mount {
   asset?: LoadedVrmAsset;
   animator?: VrmAnimator;
   anchors?: ProjectedSkeletonAnchors;
+  /** 定位框坐标内的桌宠掩码 */
   poseMask?: AlphaMask;
+  /** 贴边时在这一侧沿定位框裁切，身体才像藏在屏幕外 */
+  clipSide?: EdgeSide;
   lastMaskSignature?: string;
 }
 
@@ -248,6 +255,7 @@ export class PetRenderer {
     this.expressions.clear();
 
     const existingRig = this.mounted?.canvas === canvas ? this.mounted.rig : undefined;
+    const clipSide = this.mounted?.canvas === canvas ? this.mounted.clipSide : undefined;
     if (this.mounted && this.mounted.canvas !== canvas) {
       this.disposeRig(this.mounted.rig);
     }
@@ -277,6 +285,7 @@ export class PetRenderer {
       ready: Promise.resolve(),
       loaded: false,
       rig: existingRig,
+      clipSide,
     };
 
     this.mounted = mount;
@@ -421,10 +430,78 @@ export class PetRenderer {
     const distance = BASE_CAMERA_DISTANCE * distScale;
     const targetY = BASE_CAMERA_Y + ((manifest.model.cameraTargetY || 0.52) - 0.52) * 0.6;
     rig.camera.fov = fov;
-    rig.camera.aspect = w / h;
+    // 相机按定位框取景，再把视野扩展到四周的透明边，桌宠的大小与位置不受透明边影响。
+    const frame = this.frameIn(w, h);
+    rig.camera.aspect = frame.width / frame.height;
+    if (frame.width === w && frame.height === h) rig.camera.clearViewOffset();
+    else rig.camera.setViewOffset(frame.width, frame.height, -frame.x, -frame.y, w, h);
     rig.camera.position.set(0, targetY, distance);
     rig.camera.lookAt(0, targetY - 0.12, 0);
     rig.camera.updateProjectionMatrix();
+  }
+
+  private frameIn(width: number, height: number): FrameRect {
+    return (this.options.frame ?? fullFrame)(width, height);
+  }
+
+  /** 相机投影得到的画布归一化坐标，换算为定位框归一化坐标。 */
+  private toFrame({ x, y }: { x: number; y: number }): { x: number; y: number } {
+    if (!this.options.frame) return { x, y };
+    const frame = this.options.frame(1, 1);
+    return { x: (x - frame.x) / frame.width, y: (y - frame.y) / frame.height };
+  }
+
+  private anchorsInFrame(
+    anchors: ProjectedSkeletonAnchors | undefined,
+  ): ProjectedSkeletonAnchors | undefined {
+    if (!anchors || !this.options.frame) return anchors;
+    const x = (value: number) => this.toFrame({ x: value, y: 0 }).x;
+    const y = (value: number) => this.toFrame({ x: 0, y: value }).y;
+    const point = (value?: { x: number; y: number }) => value && this.toFrame(value);
+    return {
+      headX: x(anchors.headX),
+      headY: y(anchors.headY),
+      chestY: y(anchors.chestY),
+      feetY: y(anchors.feetY),
+      leftX: x(anchors.leftX),
+      rightX: x(anchors.rightX),
+      rightHand: point(anchors.rightHand),
+      waist: point(anchors.waist),
+      hands: point(anchors.hands),
+      feet: point(anchors.feet),
+    };
+  }
+
+  /** 贴边时只裁掉朝向屏幕外的一侧，避免身体露到相邻屏幕或程序坞上。 */
+  private applyClip(mount: Mount, side: EdgeSide | undefined): void {
+    if (mount.clipSide === side) return;
+    mount.clipSide = side;
+    const frame = this.frameIn(1, 1);
+    const left = side === 'left' ? frame.x : 0;
+    const right = side === 'right' ? 1 - frame.x - frame.width : 0;
+    const clip =
+      left > 0 || right > 0
+        ? `inset(0 ${(right * 100).toFixed(3)}% 0 ${(left * 100).toFixed(3)}%)`
+        : '';
+    for (const layer of [mount.canvas, mount.fxCanvas]) {
+      if (layer?.style) layer.style.clipPath = clip;
+    }
+    this.forceMaskRefresh = true;
+  }
+
+  private publishPose(mount: Mount, mask: AlphaMask, frame: FrameRect, stage: FrameRect): void {
+    const visible = clipMaskColumns(
+      mask,
+      mount.clipSide === 'left' ? frame.x : 0,
+      mount.clipSide === 'right' ? frame.x + frame.width : mask.width,
+    );
+    mount.poseMask = frameMask(visible, frame);
+    this.options.onPose?.(visible, {
+      x: Math.round(frame.x + stage.x),
+      y: Math.round(frame.y + stage.y),
+      width: Math.round(stage.width),
+      height: Math.round(stage.height),
+    });
   }
 
   private syncCanvasDimensions(mount: Mount, width: number, height: number): void {
@@ -526,7 +603,7 @@ export class PetRenderer {
     }
   }
 
-  /** 记录鼠标按住桌宠的位置（以窗口左上角为原点归一化），提起时让腰部对准这里。 */
+  /** 记录鼠标按住桌宠的位置（以定位框左上角为原点归一化），提起时让腰部对准这里。 */
   setDragGrip(point: Pick<PetPointerEvent, 'x' | 'y'> | undefined): void {
     this.dragGrip = point;
   }
@@ -538,19 +615,22 @@ export class PetRenderer {
     const grip = this.dragGrip;
     if (!camera || !waist || !grip) return undefined;
     camera.updateMatrixWorld();
-    const ray = new THREE.Vector3(grip.x * 2 - 1, 1 - grip.y * 2, 0.5)
+    const frame = this.frameIn(1, 1);
+    const canvasX = frame.x + grip.x * frame.width;
+    const canvasY = frame.y + grip.y * frame.height;
+    const ray = new THREE.Vector3(canvasX * 2 - 1, 1 - canvasY * 2, 0.5)
       .unproject(camera)
       .sub(camera.position);
     const target = ray.multiplyScalar((waist.z - camera.position.z) / ray.z).add(camera.position);
     return { x: target.x - waist.x, y: target.y - waist.y };
   }
 
-  /** 提起动作把腰部抬高了多少（以窗口高度为单位）。原生端据此让落点与看到的高度一致。 */
+  /** 提起动作把腰部抬高了多少（以定位框高度为单位）。原生端据此让落点与看到的高度一致。 */
   getDragLift(): number | undefined {
     return this.dragLift.isDragging ? this.projectLift(this.dragLift.liftHeight) : undefined;
   }
 
-  /** 腰部上移 offsetY（模型世界单位）在画面上对应的高度，以窗口高度为单位。 */
+  /** 腰部上移 offsetY（模型世界单位）在画面上对应的高度，以定位框高度为单位。 */
   private projectLift(offsetY: number): number {
     const camera = this.mounted?.rig?.camera;
     const waist = this.mounted?.animator?.waistPivot;
@@ -558,22 +638,23 @@ export class PetRenderer {
     camera.updateMatrixWorld();
     const rest = waist.clone().project(camera).y;
     const lifted = waist.clone().setY(waist.y + offsetY);
-    return (lifted.project(camera).y - rest) / 2;
+    return (lifted.project(camera).y - rest) / 2 / this.frameIn(1, 1).height;
   }
 
-  /** 站立时头顶离窗口上缘的距离，以窗口高度为单位。 */
+  /** 站立时头顶离窗口上缘的距离，以定位框高度为单位。 */
   private projectPetTop(mount: Mount): number | undefined {
     const camera = mount.rig?.camera;
     const height = mount.asset?.normalizedHeight;
     if (!camera || !height) return undefined;
     camera.updateMatrixWorld();
-    return (1 - new THREE.Vector3(0, height, 0).project(camera).y) / 2;
+    const y = (1 - new THREE.Vector3(0, height, 0).project(camera).y) / 2;
+    return this.toFrame({ x: 0, y }).y;
   }
 
   /** 整体上移画布来抬高桌宠：三维画面、特效与掩码都不必重算，大小与透视也不变。 */
   private applyRise(mount: Mount): void {
     const { canvas, fxCanvas } = mount;
-    const height = canvas.clientHeight || canvas.height;
+    const { height } = this.frameIn(1, canvas.clientHeight || canvas.height);
     const density = canvas.clientHeight > 0 ? canvas.height / canvas.clientHeight : 1;
     // 对齐到物理像素，避免画面发虚。
     const offset = Math.round(this.rise.offset * height * density) / density;
@@ -933,8 +1014,10 @@ export class PetRenderer {
     if (!click) return;
     this.pendingPointerClick = undefined;
     if (timestamp - click.time > CLICK_HANDOFF_MS) return;
-    const width = canvas.clientWidth || canvas.width;
-    const height = canvas.clientHeight || canvas.height;
+    const { width, height } = this.frameIn(
+      canvas.clientWidth || canvas.width,
+      canvas.clientHeight || canvas.height,
+    );
     const stage = this.options.viewport?.(width, height) ?? { x: 0, y: 0, width, height };
     this.mouseReaction.petClick(
       click.x * width - (stage.x + stage.width / 2),
@@ -1262,9 +1345,12 @@ export class PetRenderer {
         };
       }
       if (work.effects.length > 0) {
-        const projected = mount.rig
-          ? mount.rig.workScene.getProjectedAnchors(mount.rig.camera)
-          : undefined;
+        const anchors = mount.rig?.workScene.getProjectedAnchors(mount.rig.camera);
+        const projected = anchors && {
+          screen: this.toFrame(anchors.screen),
+          thought: this.toFrame(anchors.thought),
+          keyboard: this.toFrame(anchors.keyboard),
+        };
         for (const effect of work.effects) {
           let x = effect.x;
           let y = effect.y;
@@ -1387,7 +1473,9 @@ export class PetRenderer {
     const rig = mount.rig;
     const width = mount.canvas.width || 240;
     const height = mount.canvas.height || 440;
-    const stageRect = this.options.viewport?.(width, height) ?? { x: 0, y: 0, width, height };
+    const frame = this.frameIn(width, height);
+    const stage = (this.options.viewport ?? fullFrame)(frame.width, frame.height);
+    this.applyClip(mount, edge?.dock ? (edge.dock < 0 ? 'left' : 'right') : undefined);
 
     if (rig && !rig.contextLost && mount.animator && mount.asset) {
       rig.workScene.update(work, timestamp);
@@ -1402,7 +1490,7 @@ export class PetRenderer {
       }
 
       rig.renderer.render(rig.scene, rig.camera);
-      mount.anchors = rig.hitMask.projectAnchors(mount.asset.vrm, rig.camera);
+      mount.anchors = this.anchorsInFrame(rig.hitMask.projectAnchors(mount.asset.vrm, rig.camera));
 
       if (this.options.onPose) {
         const mask = rig.hitMask.sample(
@@ -1415,23 +1503,20 @@ export class PetRenderer {
           this.forceMaskRefresh,
         );
         this.forceMaskRefresh = false;
-        if (mask) {
-          mount.poseMask = mask;
-          this.options.onPose(mask, stageRect);
-        }
+        if (mask) this.publishPose(mount, mask, frame, stage);
       }
     } else if (this.options.onPose && this.forceMaskRefresh) {
       // 无 WebGL 测试环境的确定性占位掩码
       this.forceMaskRefresh = false;
-      const x0 = Math.max(0, Math.floor(stageRect.x));
-      const x1 = Math.min(width, Math.ceil(stageRect.x + stageRect.width));
-      const y0 = Math.max(0, Math.floor(stageRect.y));
-      const y1 = Math.min(height, Math.ceil(stageRect.y + stageRect.height));
+      const stageX = frame.x + stage.x;
+      const stageY = frame.y + stage.y;
+      const x0 = Math.max(0, Math.floor(stageX));
+      const x1 = Math.min(width, Math.ceil(stageX + stage.width));
+      const y0 = Math.max(0, Math.floor(stageY));
+      const y1 = Math.min(height, Math.ceil(stageY + stage.height));
       const runs: [number, number, number][] = [];
       for (let y = y0; y < y1; y++) runs.push([y, x0, x1]);
-      const mask: AlphaMask = { width, height, runs };
-      mount.poseMask = mask;
-      this.options.onPose(mask, stageRect);
+      this.publishPose(mount, { width, height, runs }, frame, stage);
     }
 
     if (choreography?.effect) {
@@ -1450,7 +1535,7 @@ export class PetRenderer {
         );
       }
     }
-    this.drawFxOverlay(mount, timestamp, stageRect, activeExpression, drag, edge, staticFrame);
+    this.drawFxOverlay(mount, timestamp, frame, stage, activeExpression, drag, edge, staticFrame);
 
     const sample: AnimationSample = {
       clipId: targetClip,
@@ -1476,7 +1561,8 @@ export class PetRenderer {
   private drawFxOverlay(
     mount: Mount,
     timestamp: number,
-    stageRect: FrameRect,
+    frame: FrameRect,
+    stage: FrameRect,
     activeExpression: ExpressionSample | undefined,
     drag: DragLiftPose | undefined,
     edge: EdgePeekPose | undefined,
@@ -1486,16 +1572,23 @@ export class PetRenderer {
     const fxCanvas = mount.fxCanvas;
     if (!ctx || !fxCanvas) return;
     ctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    // 以下都在定位框坐标内绘制，粒子与符号可以飘到框外的透明边里。
+    const { width, height } = frame;
+    const inset = frame.x !== 0 || frame.y !== 0;
+    if (inset) {
+      ctx.save();
+      ctx.translate(frame.x, frame.y);
+    }
 
     // 将头顶表情符号锚定在 3D 头骨实时投影点上方
     const accentBounds: FrameRect = mount.anchors
       ? {
-          x: mount.anchors.headX * fxCanvas.width - stageRect.width * 0.5,
-          y: mount.anchors.headY * fxCanvas.height - stageRect.height * 0.24,
-          width: stageRect.width,
-          height: stageRect.height,
+          x: mount.anchors.headX * width - stage.width * 0.5,
+          y: mount.anchors.headY * height - stage.height * 0.24,
+          width: stage.width,
+          height: stage.height,
         }
-      : stageRect;
+      : stage;
 
     const identity: SpriteTransform = IDENTITY_TRANSFORM;
     if (activeExpression) {
@@ -1511,16 +1604,14 @@ export class PetRenderer {
       typeof ctx.stroke === 'function'
     ) {
       const fromLeft = edge.dock < 0;
-      const baseY = mount.anchors
-        ? mount.anchors.headY * fxCanvas.height
-        : stageRect.y + stageRect.height * 0.36;
-      const startX = fromLeft ? fxCanvas.width * 0.04 : fxCanvas.width * 0.96;
+      const baseY = mount.anchors ? mount.anchors.headY * height : stage.y + stage.height * 0.36;
+      const startX = fromLeft ? width * 0.04 : width * 0.96;
       const dir = fromLeft ? 1 : -1;
-      const len = fxCanvas.width * (0.14 + 0.06 * edge.recoilFlash);
+      const len = width * (0.14 + 0.06 * edge.recoilFlash);
       ctx.save();
       ctx.globalAlpha = 0.72 * edge.recoilFlash;
       ctx.strokeStyle = '#93c5fd';
-      ctx.lineWidth = Math.max(1.5, fxCanvas.width * 0.01);
+      ctx.lineWidth = Math.max(1.5, width * 0.01);
       ctx.lineCap = 'round';
       for (const offset of [-14, 10]) {
         ctx.beginPath();
@@ -1533,22 +1624,23 @@ export class PetRenderer {
     const { waist, hands, feet } = mount.anchors ?? {};
     if (drag && waist && hands && feet) {
       const toPixels = ({ x, y }: { x: number; y: number }) => ({
-        x: x * fxCanvas.width,
-        y: y * fxCanvas.height,
+        x: x * width,
+        y: y * height,
       });
       drawDragAccents(
         ctx,
         { waist: toPixels(waist), hands: toPixels(hands), feet: toPixels(feet) },
-        stageRect.width / 160,
+        stage.width / 160,
         drag,
       );
     }
     if (!staticFrame) {
-      this.effects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
-      this.idleEffects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
-      this.mouseEffects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
-      this.workEffects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
-      this.taskEffects.drawParticles(ctx, fxCanvas.width, fxCanvas.height, timestamp);
+      this.effects.drawParticles(ctx, width, height, timestamp);
+      this.idleEffects.drawParticles(ctx, width, height, timestamp);
+      this.mouseEffects.drawParticles(ctx, width, height, timestamp);
+      this.workEffects.drawParticles(ctx, width, height, timestamp);
+      this.taskEffects.drawParticles(ctx, width, height, timestamp);
     }
+    if (inset) ctx.restore();
   }
 }

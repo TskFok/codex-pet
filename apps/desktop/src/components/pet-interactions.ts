@@ -3,7 +3,8 @@ import { EXPRESSION_IDS, EXPRESSION_LABELS, EXPRESSION_QUIPS } from '../animatio
 import { IDLE_ACTIONS, petExclusiveIdleActions } from '../animation/idle-actions';
 import type { EdgeSide, IdleActionId, PetExpressionId, PetSnapshot, PetSoundCue } from '../types';
 import { IDLE_ACTION_MURMURS } from './idle-murmurs';
-import { PET_STAGE_HEIGHT, PET_STAGE_WIDTH, PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH } from './pet';
+import { PET_FRAME_HEIGHT, PET_FRAME_WIDTH } from '../animation/pet-frame';
+import { PET_STAGE_HEIGHT, PET_STAGE_WIDTH } from './pet';
 import { isSubagentSession } from './reminder';
 
 export interface PetClickEvent {
@@ -85,10 +86,10 @@ const DRAG_REACT_COOLDOWN_MS = 8000;
 const QUIP_DURATION_MS = 2800;
 const PANEL_DURATION_MS = 8500;
 
-const STAGE_LEFT = (PET_WINDOW_WIDTH - PET_STAGE_WIDTH) / 2 / PET_WINDOW_WIDTH;
-const STAGE_WIDTH = PET_STAGE_WIDTH / PET_WINDOW_WIDTH;
-const STAGE_TOP = (PET_WINDOW_HEIGHT - PET_STAGE_HEIGHT) / PET_WINDOW_HEIGHT;
-const STAGE_HEIGHT = PET_STAGE_HEIGHT / PET_WINDOW_HEIGHT;
+const STAGE_LEFT = (PET_FRAME_WIDTH - PET_STAGE_WIDTH) / 2 / PET_FRAME_WIDTH;
+const STAGE_WIDTH = PET_STAGE_WIDTH / PET_FRAME_WIDTH;
+const STAGE_TOP = (PET_FRAME_HEIGHT - PET_STAGE_HEIGHT) / PET_FRAME_HEIGHT;
+const STAGE_HEIGHT = PET_STAGE_HEIGHT / PET_FRAME_HEIGHT;
 
 const HEAD_LINES = [
   '被摸头了，好开心~',
