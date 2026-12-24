@@ -13,6 +13,7 @@ import type {
   EdgeSide,
   FrameRect,
   IdleActionId,
+  Locomotion,
   PetDragMoveEvent,
   PetExpressionId,
   PetManifest,
@@ -46,6 +47,7 @@ import {
   type IdleChoreographyFrame,
   type SpriteTransform,
 } from './idle-actions';
+import { sampleLocomotion } from './locomotion';
 import { MouseReaction } from './mouse-reaction';
 import { FAILED_HOLD_MS, isTaskFeedbackState, TaskFeedback } from './task-feedback';
 import { HitMask3D, type ProjectedSkeletonAnchors } from './vrm/hit-mask-3d';
@@ -61,6 +63,10 @@ export interface AnimationSample {
   finished: boolean;
 }
 
+/** 自主移动起步转身、停下转回的过渡时长。 */
+const LOCOMOTION_FADE_SEC = 0.28;
+/** 量不到步幅时的估计值（逻辑像素）。 */
+const DEFAULT_STRIDE_PX = 48;
 const CLICK_HANDOFF_MS = 1250;
 const BASE_CAMERA_DISTANCE = 6.1;
 const BASE_CAMERA_Y = 1.38;
@@ -210,6 +216,9 @@ export class PetRenderer {
   private dragInertiaX = 0;
   private dragInertiaY = 0;
   private edgeInertiaX = 0;
+  private locomotion?: Locomotion;
+  /** 平滑后的移动转向（弧度），停下后逐渐归零 */
+  private strideYaw = 0;
   private lastEdgePosX?: number;
   private lastEdgePhase?: EdgePeekPhase;
 
@@ -438,6 +447,16 @@ export class PetRenderer {
     rig.camera.position.set(0, targetY, distance);
     rig.camera.lookAt(0, targetY - 0.12, 0);
     rig.camera.updateProjectionMatrix();
+  }
+
+  /** 移动动作循环一圈的步幅，换算为屏幕上的逻辑像素。 */
+  private stridePx(mount: Mount, clipId: VrmClipId): number {
+    const stride = mount.asset?.strides?.[clipId];
+    const camera = mount.rig?.camera;
+    if (!stride || !camera) return DEFAULT_STRIDE_PX;
+    camera.updateMatrixWorld();
+    const x = (value: number) => new THREE.Vector3(value, 0, 0).project(camera).x;
+    return ((x(stride) - x(0)) / 2) * (mount.canvas.clientWidth || mount.canvas.width);
   }
 
   private frameIn(width: number, height: number): FrameRect {
@@ -808,7 +827,7 @@ export class PetRenderer {
     state: string,
     nowMs: number,
     restart = false,
-    options?: { taskFeedback?: boolean },
+    options?: { taskFeedback?: boolean; locomotion?: Locomotion },
   ): boolean {
     if (!this.hasAnimation(state)) {
       if (state !== 'idle') this.interruptIdleAction(nowMs);
@@ -822,6 +841,9 @@ export class PetRenderer {
     if (changed && state !== 'idle') this.clearMouseReaction();
     if (state !== 'idle' || (changed && !this.explicitIdleAction)) this.interruptIdleAction(nowMs);
     if (!changed && !restart) return true;
+    // 走完后已在淡回站姿，不必再从头播放待机动作。
+    const settling = this.locomotion !== undefined && state === 'idle';
+    this.locomotion = options?.locomotion;
 
     const covered = this.edgePeek.isActive(nowMs) || this.dragLift.isActive(nowMs);
     const canTransition = this.visible && !this.options.staticFrame && !covered;
@@ -849,7 +871,11 @@ export class PetRenderer {
     this.animationStartedAt = nowMs;
     this.animationEnded = false;
     this.forceClipRestart =
-      (changed || restart) && !gracefulExit && (recoveryAt === undefined || recoveryAt === nowMs);
+      (changed || restart) &&
+      !gracefulExit &&
+      !settling &&
+      !this.locomotion &&
+      (recoveryAt === undefined || recoveryAt === nowMs);
     this.forceMaskRefresh = true;
     if (this.options.staticFrame) {
       this.scheduleFrame();
@@ -1191,6 +1217,10 @@ export class PetRenderer {
     let scaleY = 1;
     let choreography: IdleChoreographyFrame | undefined;
     let explicitIdleActionEnded = false;
+    const stride =
+      this.locomotion && !staticFrame && !edge && !drag && !work && !recovering
+        ? sampleLocomotion(this.locomotion, state, elapsedMs, this.stridePx(mount, baseClip))
+        : undefined;
 
     if (edge) {
       targetClip = this.resolveEdgeClip(edge);
@@ -1375,6 +1405,14 @@ export class PetRenderer {
       }
     } else if (!edge && recovering) {
       targetClip = 'failed-recover';
+    } else if (!edge && this.locomotion) {
+      if (stride?.clipProgress === undefined) targetClip = 'idle';
+      if (stride) {
+        lookActive = true;
+        lookX = stride.lookX;
+        lookY = stride.lookY;
+        rotation.z += stride.lean;
+      }
     } else if (!edge && task) {
       targetClip = task.clipId;
       activeExpression = task.expression;
@@ -1451,6 +1489,10 @@ export class PetRenderer {
       activeExpression = explicitExpression;
     }
 
+    if (edge || drag || work) this.strideYaw = 0;
+    else this.strideYaw += ((stride?.yaw ?? 0) - this.strideYaw) * (1 - Math.exp(-9 * dtSec));
+    rotation.y += this.strideYaw;
+
     const bounce =
       staticFrame || edge || work || drag?.active ? undefined : this.effects.bounceAt(timestamp);
     if (bounce) {
@@ -1464,7 +1506,8 @@ export class PetRenderer {
       clipProgress:
         choreography?.activeAction && IDLE_ACTIONS[choreography.activeAction].onlyPets
           ? choreography.progress
-          : undefined,
+          : stride?.clipProgress,
+      clipFadeSec: this.locomotion ? LOCOMOTION_FADE_SEC : undefined,
       expression: activeExpression?.id,
       expressionWeight: activeExpression?.alpha ?? 1,
       lookActive,
@@ -1474,7 +1517,9 @@ export class PetRenderer {
       rotation,
       waistPivotAngle,
       dizzy: drag?.dizzyMs !== undefined,
-      inertiaX: edge ? this.edgeInertiaX : this.dragInertiaX + (choreography?.inertiaX ?? 0),
+      inertiaX: edge
+        ? this.edgeInertiaX
+        : this.dragInertiaX + (choreography?.inertiaX ?? stride?.inertiaX ?? 0),
       inertiaY: this.dragInertiaY + (choreography?.inertiaY ?? 0),
       scaleX,
       scaleY,

@@ -4,12 +4,11 @@ use super::{
     AutonomyRuntime, DeepSeekActivityStatus,
     actions::ActivityAction,
     client::{ActivityPromptInput, DeepSeekClient},
-    events::{PetActivityEvent, effect_payload, emit_activity, thought_duration_ms},
-    is_current_activity,
-    motion::{
-        compute_hop_duration_ms, compute_walk_duration_ms, ease_in_out_cubic, resolve_hop_target,
-        resolve_walk_target,
+    events::{
+        PetActivityEvent, effect_payload, emit_activity, emit_activity_end, thought_duration_ms,
     },
+    is_current_activity,
+    motion::{SETTLE_MS, Stroll, compute_hop_duration_ms, resolve_hop_target, resolve_walk_target},
     plan::{PetActivityPlan, enrich_plan_thoughts, pause_thought_delays_ms},
 };
 use crate::{
@@ -116,6 +115,13 @@ async fn wait_for_wake(
     }
 }
 
+/// 路线弯曲的方向与幅度，至少弯出一半，避免偶尔又走成直线。
+fn random_bend() -> f64 {
+    let seed = wall_clock_ms().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+    let amount = 0.5 + (seed >> 1) as f64 / f64::from(u32::MAX);
+    if seed & 1 == 0 { amount } else { -amount }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn execute_plan(
     app: &tauri::AppHandle,
@@ -137,16 +143,8 @@ async fn execute_plan(
 
     match plan.action {
         ActivityAction::Walk | ActivityAction::Patrol => {
-            let start_x = ctx.placement.x;
-            let start_y = ctx.placement.y;
-            let (end_x, end_y) = resolve_walk_target(ctx, range, plan.target_x, plan.target_y);
-            let dist = (end_x - start_x).hypot(end_y - start_y);
-            let run_state = if end_x >= start_x {
-                "running-right"
-            } else {
-                "running-left"
-            };
-            let walk_ms = compute_walk_duration_ms(dist, speed_multiplier);
+            let target = resolve_walk_target(ctx, range, plan.target_x, plan.target_y);
+            let stroll = Stroll::plan(ctx, range, target, speed_multiplier, random_bend());
             let has_follow_up = !plan.follow_up_thoughts.is_empty();
             let start_thought = if has_follow_up {
                 plan.thought.clone()
@@ -164,7 +162,7 @@ async fn execute_plan(
                 &PetActivityEvent {
                     id: activity_id.to_owned(),
                     phase: "start",
-                    state: Some(run_state),
+                    state: Some(stroll.state()),
                     idle_action: None,
                     idle_action_duration_ms: None,
                     expression: None,
@@ -172,40 +170,28 @@ async fn execute_plan(
                     effect: None,
                     thought_duration_ms: thought_duration_ms(start_thought.as_deref(), 3_400),
                     thought: start_thought,
+                    locomotion: Some(stroll.locomotion.clone()),
                 },
             );
 
             let started = Instant::now();
             loop {
                 if interrupted(exit_rx) {
-                    emit_activity(
-                        app,
-                        &PetActivityEvent {
-                            id: activity_id.to_owned(),
-                            phase: "end",
-                            state: None,
-                            idle_action: None,
-                            idle_action_duration_ms: None,
-                            expression: None,
-                            expression_duration_ms: None,
-                            effect: None,
-                            thought: None,
-                            thought_duration_ms: None,
-                        },
-                    );
+                    emit_activity_end(app, activity_id);
                     return Vec::new();
                 }
-                let elapsed_ms = started.elapsed().as_millis() as u64;
-                let progress = (elapsed_ms as f64 / walk_ms as f64).min(1.0);
-                let eased = ease_in_out_cubic(progress);
-                let next_pos = WindowPlacement {
-                    x: start_x + (end_x - start_x) * eased,
-                    y: start_y + (end_y - start_y) * eased,
-                    scale: ctx.placement.scale,
-                    monitor_id: ctx.placement.monitor_id.clone(),
-                };
-                let done = progress >= 1.0;
-                let _ = platform::step_placement(app, next_pos, done, start_gen).await;
+                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let done = stroll.is_finished(elapsed_ms);
+                if stroll.has_departed(elapsed_ms) {
+                    let (x, y) = stroll.position_at(elapsed_ms);
+                    let next_pos = WindowPlacement {
+                        x,
+                        y,
+                        scale: ctx.placement.scale,
+                        monitor_id: ctx.placement.monitor_id.clone(),
+                    };
+                    let _ = platform::step_placement(app, next_pos, done, start_gen).await;
+                }
                 if done {
                     break;
                 }
@@ -216,22 +202,14 @@ async fn execute_plan(
                 }
             }
 
+            // 先收步、转回正面，再开口或招手。
+            tokio::select! {
+                biased;
+                _ = exit_rx.wait_for(|stopped| *stopped) => {}
+                _ = tokio::time::sleep(Duration::from_millis(SETTLE_MS)) => {}
+            }
             if interrupted(exit_rx) {
-                emit_activity(
-                    app,
-                    &PetActivityEvent {
-                        id: activity_id.to_owned(),
-                        phase: "end",
-                        state: None,
-                        idle_action: None,
-                        idle_action_duration_ms: None,
-                        expression: None,
-                        expression_duration_ms: None,
-                        effect: None,
-                        thought: None,
-                        thought_duration_ms: None,
-                    },
-                );
+                emit_activity_end(app, activity_id);
                 return Vec::new();
             }
 
@@ -253,6 +231,7 @@ async fn execute_plan(
                     effect: effect_payload(plan.effect.as_deref(), 0.85),
                     thought_duration_ms: thought_duration_ms(arrival_thought.as_deref(), 3_800),
                     thought: arrival_thought,
+                    locomotion: None,
                 },
             );
             if plan.action == ActivityAction::Patrol {
@@ -262,21 +241,7 @@ async fn execute_plan(
                     _ = tokio::time::sleep(Duration::from_millis(900)) => {}
                 }
             }
-            emit_activity(
-                app,
-                &PetActivityEvent {
-                    id: activity_id.to_owned(),
-                    phase: "end",
-                    state: None,
-                    idle_action: None,
-                    idle_action_duration_ms: None,
-                    expression: None,
-                    expression_duration_ms: None,
-                    effect: None,
-                    thought: None,
-                    thought_duration_ms: None,
-                },
-            );
+            emit_activity_end(app, activity_id);
             if has_follow_up && !interrupted(exit_rx) {
                 plan.follow_up_thoughts[1..].to_vec()
             } else {
@@ -302,6 +267,7 @@ async fn execute_plan(
                     effect: effect_payload(plan.effect.as_deref().or(Some("star")), 1.05),
                     thought: plan.thought.clone(),
                     thought_duration_ms: thought_duration_ms(plan.thought.as_deref(), 3_400),
+                    locomotion: None,
                 },
             );
 
@@ -330,21 +296,7 @@ async fn execute_plan(
                     _ = tokio::time::sleep(Duration::from_millis(MOVE_STEP_MS)) => {}
                 }
             }
-            emit_activity(
-                app,
-                &PetActivityEvent {
-                    id: activity_id.to_owned(),
-                    phase: "end",
-                    state: None,
-                    idle_action: None,
-                    idle_action_duration_ms: None,
-                    expression: None,
-                    expression_duration_ms: None,
-                    effect: None,
-                    thought: None,
-                    thought_duration_ms: None,
-                },
-            );
+            emit_activity_end(app, activity_id);
             if interrupted(exit_rx) {
                 Vec::new()
             } else {
@@ -398,6 +350,7 @@ async fn execute_plan(
                     effect: effect_payload(plan.effect.as_deref().or(default_effect), bounce),
                     thought: plan.thought.clone(),
                     thought_duration_ms: thought_duration_ms(plan.thought.as_deref(), 3_600),
+                    locomotion: None,
                 },
             );
             let started = Instant::now();
@@ -411,21 +364,7 @@ async fn execute_plan(
                     _ = tokio::time::sleep(Duration::from_millis(120)) => {}
                 }
             }
-            emit_activity(
-                app,
-                &PetActivityEvent {
-                    id: activity_id.to_owned(),
-                    phase: "end",
-                    state: None,
-                    idle_action: None,
-                    idle_action_duration_ms: None,
-                    expression: None,
-                    expression_duration_ms: None,
-                    effect: None,
-                    thought: None,
-                    thought_duration_ms: None,
-                },
-            );
+            emit_activity_end(app, activity_id);
             if interrupted(exit_rx) {
                 Vec::new()
             } else {
@@ -489,6 +428,7 @@ async fn deliver_pause_thoughts(
                 effect: None,
                 thought: Some(line.clone()),
                 thought_duration_ms: thought_duration_ms(Some(line), 3_800),
+                locomotion: None,
             },
         );
         push_recent_thought(recent_thoughts, line.clone());

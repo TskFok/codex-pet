@@ -22,6 +22,7 @@ import {
 import type { PetManifest } from '../../types';
 import { MioHandPoses } from './mio-hand-poses';
 import { MioProps } from './mio-props';
+import { measureStrides, type StrideLengths } from './stride';
 
 export interface WorkRigMetrics {
   /** 站立归一化髋部 Y */
@@ -71,6 +72,8 @@ export interface LoadedVrmAsset {
   normalizedHeight: number;
   /** 归一化后的站立关键骨骼度量，用于工位道具零遮挡动态标定 */
   metrics?: WorkRigMetrics;
+  /** 各移动动作循环一圈的步幅（世界单位），用于让步频跟上位移 */
+  strides?: StrideLengths;
   mioHands?: MioHandPoses;
   mioProps?: MioProps;
   dispose: () => void;
@@ -406,6 +409,7 @@ export async function loadVrmAsset(
     loadClipLibrary(vrm, overrideUrls, manifest.id),
     manifest.id === 'mio-3d' ? MioProps.load(vrm, root, loader) : Promise.resolve(undefined),
   ]);
+  const strides = measureStrides(vrm, clips);
   const mioHands = manifest.id === 'mio-3d' ? MioHandPoses.attach(vrm) : undefined;
 
   return {
@@ -414,6 +418,7 @@ export async function loadVrmAsset(
     clips,
     normalizedHeight: manifest.model.scale,
     metrics,
+    strides,
     mioHands,
     mioProps,
     dispose: () => {

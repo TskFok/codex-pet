@@ -19,11 +19,14 @@ const CALM: SwayProfile = { hz: 0.32, yaw: 4.2, pitch: 1.8 };
 const SEATED: SwayProfile = { hz: 0.28, yaw: 3.2, pitch: 1.2 };
 const SLEEPY: SwayProfile = { hz: 0.18, yaw: 2.2, pitch: 1 };
 const EDGE: SwayProfile = { hz: 0.36, yaw: 2.6, pitch: 1.4 };
+const WALK: SwayProfile = { hz: 0.62, yaw: 4.4, pitch: 1.8 };
 const RUN: SwayProfile = { hz: 1, yaw: 3.8, pitch: 2 };
 /** 已编排尾部节奏的专属动作，不叠加日常摆动。 */
 const CHOREOGRAPHED: SwayProfile = { hz: 0.32, yaw: 0, pitch: 0 };
 
 const PROFILES: Partial<Record<VrmClipId, SwayProfile>> = {
+  'walking-left': WALK,
+  'walking-right': WALK,
   running: RUN,
   'running-left': RUN,
   'running-right': RUN,

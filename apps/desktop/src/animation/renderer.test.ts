@@ -461,3 +461,37 @@ it('画布比定位框大时，舞台仍对齐定位框；贴边期间只裁掉�
   expect(style.clipPath).toBe('');
   expect(columns()).toEqual([40, 360]);
 });
+
+it('自主移动先张望再迈步，到达后回到站姿，后续状态不残留移动参数', async () => {
+  const { frames, canvas } = setupRaf();
+  const onDraw = vi.fn();
+  const renderer = new PetRenderer({ resolveModelUrl: () => 'model.vrm', onDraw });
+  await renderer.mount(canvas, manifest, 'model.vrm');
+  renderer.setVisible(true, 0);
+  const clipAt = (ms: number) => {
+    frames.shift()!(ms);
+    return onDraw.mock.lastCall?.[2].clipId;
+  };
+  renderer.setState('walking-left', 1000, true, {
+    locomotion: {
+      distancePx: 200,
+      leadMs: 320,
+      rampMs: 320,
+      durationMs: 2320,
+      from: [-1, 0],
+      to: [-1, 0],
+    },
+  });
+  expect(clipAt(1100)).toBe('idle');
+  expect(clipAt(1300)).toBe('walking-left');
+  // 任务状态刷新不会打断行走。
+  renderer.setState('walking-left', 1400);
+  expect(clipAt(3600)).toBe('walking-left');
+  expect(clipAt(3700)).toBe('idle');
+
+  // 没有移动参数的同名动作照常循环播放。
+  renderer.setState('running-left', 4000, true);
+  expect(clipAt(4100)).toBe('running-left');
+  expect(clipAt(9000)).toBe('running-left');
+  renderer.dispose();
+});

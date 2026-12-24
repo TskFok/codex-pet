@@ -6,6 +6,7 @@ import type {
   EdgePeekState,
   EdgeSide,
   IdleActionId,
+  Locomotion,
   PetActivityEvent,
   PetPointerEvent,
   PetSoundCue,
@@ -158,10 +159,11 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
     bubbles.pushActivity(event, nowMs);
   }
 
-  function playActivityClip(state: string, nowMs: number): boolean {
+  function playActivityClip(state: string, nowMs: number, locomotion?: Locomotion): boolean {
     if (isTaskFeedbackState(state)) {
       return pet.renderer.setState(state, nowMs, true, { taskFeedback: false });
     }
+    if (locomotion) return pet.renderer.setState(state, nowMs, true, { locomotion });
     return pet.renderer.setState(state, nowMs, true);
   }
 
@@ -369,7 +371,7 @@ export function createActivityScheduler(ctx: PetBindingContext, deps: ActivitySc
     } else if (event.state) {
       if (autonomousActivity.idleAction) pet.renderer.interruptIdleAction?.(now);
       autonomousActivity.idleAction = false;
-      playActivityClip(event.state, now);
+      playActivityClip(event.state, now, event.locomotion);
     }
     if (event.expression && isPetExpressionId(event.expression)) {
       pet.renderer.setExpression?.(event.expression, now, {

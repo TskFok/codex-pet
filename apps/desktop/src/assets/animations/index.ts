@@ -36,6 +36,8 @@ import sitIdleUrl from './sit-idle.vrma?url';
 import sleepCurlUrl from './sleep-curl.vrma?url';
 import stretchUrl from './stretch.vrma?url';
 import waitingUrl from './waiting.vrma?url';
+import walkingLeftUrl from './walking-left.vrma?url';
+import walkingRightUrl from './walking-right.vrma?url';
 import wavingUrl from './waving.vrma?url';
 import workConfirmUrl from './work-confirm.vrma?url';
 import workEnterUrl from './work-enter.vrma?url';
@@ -48,6 +50,8 @@ export type VrmClipId =
   | 'idle'
   | 'running-right'
   | 'running-left'
+  | 'walking-right'
+  | 'walking-left'
   | 'running'
   | 'waving'
   | 'jumping'
@@ -103,6 +107,8 @@ export const SHARED_VRMA_CLIPS: Readonly<Record<VrmClipId, VrmClipSpec>> = {
   idle: { url: idleUrl, loop: true, fadeSec: 0.28, durationMs: 2800 },
   'running-right': { url: runningRightUrl, loop: true, fadeSec: 0.16, durationMs: 720 },
   'running-left': { url: runningLeftUrl, loop: true, fadeSec: 0.16, durationMs: 720 },
+  'walking-right': { url: walkingRightUrl, loop: true, fadeSec: 0.26, durationMs: 960 },
+  'walking-left': { url: walkingLeftUrl, loop: true, fadeSec: 0.26, durationMs: 960 },
   running: { url: runningUrl, loop: true, fadeSec: 0.18, durationMs: 840 },
   waving: { url: wavingUrl, loop: false, fadeSec: 0.18, durationMs: 1500 },
   jumping: { url: jumpingUrl, loop: false, fadeSec: 0.14, durationMs: 1050 },

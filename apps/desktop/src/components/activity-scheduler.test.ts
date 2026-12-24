@@ -230,10 +230,22 @@ it('响应 DeepSeek 自主活动事件，用户点击可打断，紧急待审批
     expect(renderer.setState).toHaveBeenLastCalledWith('idle', expect.any(Number));
 
     // 3. 自主活动进行中被用户点击，应立即通知后端打断自主移动
+    const locomotion = {
+      distancePx: 200,
+      leadMs: 320,
+      rampMs: 320,
+      durationMs: 2500,
+      from: [-1, 0],
+      to: [-1, 0],
+    };
     deliverEvent('pet:activity', {
       id: 'deepseek-activity:2',
       phase: 'start',
-      state: 'running-left',
+      state: 'walking-left',
+      locomotion,
+    });
+    expect(renderer.setState).toHaveBeenLastCalledWith('walking-left', expect.any(Number), true, {
+      locomotion,
     });
     handle.click({ x: 0.5, y: 0.68, clickCount: 1 });
     expect(interrupt).toHaveBeenCalledTimes(1);

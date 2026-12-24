@@ -263,6 +263,19 @@ export type IdleActionId =
   | 'mio-ear-twitch'
   | 'mio-diary-jot';
 
+/** 自主移动的路程与速度曲线，由原生端随活动开始事件给出。 */
+export interface Locomotion {
+  distancePx: number;
+  /** 迈步前看向目标的时长，不计入 durationMs。 */
+  leadMs: number;
+  /** 起步加速与停下减速各自的时长。 */
+  rampMs: number;
+  durationMs: number;
+  /** 起点与终点处的行进方向（屏幕坐标，向右、向下为正）。 */
+  from: [number, number];
+  to: [number, number];
+}
+
 export interface PetActivityEvent {
   id: string;
   phase: 'start' | 'update' | 'end';
@@ -274,6 +287,7 @@ export interface PetActivityEvent {
   effect?: InteractionEffect;
   thought?: string;
   thoughtDurationMs?: number;
+  locomotion?: Locomotion;
 }
 export interface Settings {
   revision: number;

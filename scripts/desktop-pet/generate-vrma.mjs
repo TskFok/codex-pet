@@ -456,6 +456,79 @@ function makeRunCycle(facingYawDeg) {
   };
 }
 
+const LEG_SEGMENT = 0.44;
+const HIP_JOINT_DROP = 0.05;
+const ANKLE_HEIGHT = 0.07;
+/** 每条腿着地的时间占比；两腿错开半圈，因此前后各有一小段双脚着地。 */
+const WALK_STANCE = 0.6;
+const WALK_HALF_STEP = 0.32;
+
+/** 脚踝在一圈步伐中的位置：着地时匀速后移，离地后抬起并摆回身前。 */
+function walkAnkle(phase) {
+  const p = phase - Math.floor(phase);
+  if (p < WALK_STANCE) {
+    const t = p / WALK_STANCE;
+    // 着地末段脚跟先抬起。
+    const heel = smoothstep((t - 0.62) / 0.38);
+    return {
+      z: lerp(WALK_HALF_STEP, -WALK_HALF_STEP, t),
+      y: ANKLE_HEIGHT + 0.05 * heel,
+      pitch: lerp(-12, 0, smoothstep(t / 0.18)) + 22 * heel,
+    };
+  }
+  const t = (p - WALK_STANCE) / (1 - WALK_STANCE);
+  return {
+    z: lerp(-WALK_HALF_STEP, WALK_HALF_STEP, smoothstep(t)),
+    y: ANKLE_HEIGHT + 0.05 * (1 - smoothstep(t)) + 0.1 * Math.sin(Math.PI * t),
+    pitch: lerp(22, -12, smoothstep(t)),
+  };
+}
+
+/** 由脚踝位置反解大腿、小腿与脚掌的俯仰角。lean 为髋部前倾角，由大腿抵消。 */
+function walkLeg(phase, hipsY, lean) {
+  const ankle = walkAnkle(phase);
+  const down = hipsY - HIP_JOINT_DROP - ankle.y;
+  const reach = Math.min(LEG_SEGMENT * 2 - 1e-4, Math.hypot(down, ankle.z));
+  const half = Math.acos(reach / (LEG_SEGMENT * 2)) / DEG;
+  // 负 rx 将大腿带向 +Z（身前），正 rx 使小腿向后弯。
+  const upper = -Math.atan2(ankle.z, down) / DEG - half;
+  const lower = half * 2;
+  return { upper: upper - lean, lower, foot: ankle.pitch - upper - lower };
+}
+
+/** 走路循环：首尾与正中都是双腿交错并拢的瞬间，从站姿起步、停回站姿都不突兀。 */
+function makeWalkCycle(facingYawDeg) {
+  const lean = 3;
+  return (u) => {
+    const phase = u + WALK_STANCE / 2;
+    // 左腿在前时 stride 为正，手臂与之反向摆动。
+    const stride = Math.cos((phase - 0.04) * 2 * Math.PI);
+    const rise = Math.cos(u * 4 * Math.PI);
+    const hipsY = 0.948 + 0.016 * rise;
+    const left = walkLeg(phase, hipsY, lean);
+    const right = walkLeg(phase + 0.5, hipsY, lean);
+    return {
+      hipsPos: [0, hipsY, 0],
+      bones: standBase({
+        hips: [lean, facingYawDeg, 0],
+        spine: [2, 5 * stride, -1.5 * stride],
+        chest: [1, 5 * stride, 0],
+        head: [-4 + 1.2 * rise, -facingYawDeg * 0.2 - 6 * stride, 1.5 * stride],
+        leftUpperArm: [-4 + 22 * stride, -8 - 8 * stride, -60],
+        leftLowerArm: [0, -24 + 8 * stride, -4],
+        rightUpperArm: [-4 - 22 * stride, 8 - 8 * stride, 60],
+        rightLowerArm: [0, 24 + 8 * stride, 4],
+        leftUpperLeg: [left.upper, 0, 2],
+        leftLowerLeg: [left.lower, 0, 0],
+        leftFoot: [left.foot, 0, 0],
+        rightUpperLeg: [right.upper, 0, -2],
+        rightLowerLeg: [right.lower, 0, 0],
+        rightFoot: [right.foot, 0, 0],
+      }),
+    };
+  };
+}
+
 /**
  * 深海全息工位专用坐姿基准（无靠背高脚凳，hipsPos.y = 0.62，双脚自然悬空可俏皮轻晃）。
  * 躯干微向左前方（-X, +Z）偏转，保持约 80% 正脸朝向用户，同时触发 Q 版裙摆防穿模形态键。
@@ -1317,6 +1390,18 @@ const ANIMATIONS = {
     duration: 0.72,
     steps: 18,
     sample: makeRunCycle(-74),
+  },
+
+  'walking-right': {
+    duration: 0.96,
+    steps: 32,
+    sample: makeWalkCycle(68),
+  },
+
+  'walking-left': {
+    duration: 0.96,
+    steps: 32,
+    sample: makeWalkCycle(-68),
   },
 
   running: {

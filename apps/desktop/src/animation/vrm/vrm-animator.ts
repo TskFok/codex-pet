@@ -44,6 +44,8 @@ const BELLY_LAUGH_CLIPS = new Set<VrmClipId>([
   'idle',
   'jumping',
   'waving',
+  'walking-left',
+  'walking-right',
   'running',
   'running-left',
   'running-right',
@@ -89,8 +91,10 @@ export interface VrmPoseCommand {
   expression?: PetExpressionId;
   /** 表情叠加强度 [0, 1] */
   expressionWeight?: number;
-  /** 由编排器同步的一次性动作进度，保持骨骼、表情和粒子同拍 */
+  /** 由编排器同步的动作进度：专属动作据此与表情、粒子同拍，走路与跑步据此跟上位移 */
   clipProgress?: number;
+  /** 切换到该动作的淡入时长（秒），缺省用动作自身的设置 */
+  clipFadeSec?: number;
   /** 连续视线瞄准点（归一化 [-1, 1]，向右/向下为正） */
   lookX?: number;
   lookY?: number;
@@ -296,7 +300,7 @@ export class VrmAnimator {
     this.helmetFx?.reset();
   }
 
-  playClip(clipId: VrmClipId, forceRestart = false): void {
+  playClip(clipId: VrmClipId, forceRestart = false, fadeSec?: number): void {
     if (this.currentClip === clipId && !forceRestart) return;
     const next = this.actions.get(clipId) ?? this.actions.get('idle');
     if (!next) return;
@@ -313,7 +317,7 @@ export class VrmAnimator {
     next.play();
 
     if (prev && prev !== next) {
-      prev.crossFadeTo(next, spec.fadeSec, false);
+      prev.crossFadeTo(next, fadeSec ?? spec.fadeSec, false);
     }
     this.currentAction = next;
   }
@@ -686,7 +690,7 @@ export class VrmAnimator {
     this.neroWorkRig?.clearArms();
     this.armClearance?.clear();
     this.clearAppliedPoseOverlays();
-    this.playClip(command.clipId, forceRestart);
+    this.playClip(command.clipId, forceRestart, command.clipFadeSec);
     if (this.currentAction && command.clipProgress !== undefined) {
       this.currentAction.time =
         THREE.MathUtils.clamp(command.clipProgress, 0, 1) * this.currentAction.getClip().duration;

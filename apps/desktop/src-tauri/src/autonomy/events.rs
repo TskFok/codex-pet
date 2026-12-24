@@ -1,6 +1,6 @@
 //! 发往前端的 pet:activity 事件，以及托盘菜单触发的表情与专属动作。
 
-use super::{interrupt_user_activity, runner::edge_blocks_activity};
+use super::{interrupt_user_activity, motion::Locomotion, runner::edge_blocks_activity};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::Emitter;
@@ -38,10 +38,31 @@ pub struct PetActivityEvent {
     pub thought: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought_duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locomotion: Option<Locomotion>,
 }
 
 pub(super) fn emit_activity(app: &tauri::AppHandle, event: &PetActivityEvent) {
     let _ = app.emit_to("pet", "pet:activity", event);
+}
+
+pub(super) fn emit_activity_end(app: &tauri::AppHandle, id: &str) {
+    emit_activity(
+        app,
+        &PetActivityEvent {
+            id: id.to_owned(),
+            phase: "end",
+            state: None,
+            idle_action: None,
+            idle_action_duration_ms: None,
+            expression: None,
+            expression_duration_ms: None,
+            effect: None,
+            thought: None,
+            thought_duration_ms: None,
+            locomotion: None,
+        },
+    );
 }
 
 pub(crate) fn emit_menu_expression(
@@ -67,6 +88,7 @@ pub(crate) fn emit_menu_expression(
             effect: None,
             thought: Some(thought.into()),
             thought_duration_ms: Some(2_800),
+            locomotion: None,
         },
     );
 }
@@ -95,6 +117,7 @@ pub(crate) fn emit_menu_idle_action(
             effect: None,
             thought: Some(thought.into()),
             thought_duration_ms: thought_duration_ms(Some(thought), 3_600),
+            locomotion: None,
         },
     );
 }
@@ -135,6 +158,7 @@ mod tests {
             effect: None,
             thought: None,
             thought_duration_ms: None,
+            locomotion: None,
         };
         let rich = serde_json::to_value(&event).unwrap();
         assert_eq!(rich["state"], "waiting");

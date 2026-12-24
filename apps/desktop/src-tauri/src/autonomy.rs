@@ -27,8 +27,8 @@ pub use client::{
 pub use events::{ActivityEffectPayload, PetActivityEvent};
 pub(crate) use events::{emit_menu_expression, emit_menu_idle_action};
 pub use motion::{
-    WALK_SPEED_PX_PER_SEC, compute_hop_duration_ms, compute_walk_duration_ms, range_bounds_px,
-    resolve_hop_target, resolve_walk_target,
+    Gait, Locomotion, Stroll, compute_hop_duration_ms, range_bounds_px, resolve_hop_target,
+    resolve_walk_target,
 };
 pub use plan::{
     PetActivityPlan, enrich_plan_thoughts, parse_activity_plan, pause_thought_delays_ms,

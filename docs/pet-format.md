@@ -76,7 +76,7 @@
 
 应用内置一套标准 `VRMC_vrm_animation` v1.0 共享动作，所有 VRM 角色自动复用，无需逐模型重制动画。常用动作名如下，可在 `animationOverrides` 中按名称覆盖：
 
-- **基础与任务**：`idle`、`running-right`、`running-left`、`running`、`waving`、`jumping`、`waiting`、`review`、`failed`、`stretch`
+- **基础与任务**：`idle`、`walking-right`、`walking-left`、`running-right`、`running-left`、`running`、`waving`、`jumping`、`waiting`、`review`、`failed`、`stretch`
 - **坐姿与休息**：`sit-enter`、`sit-idle`（坐姿晃脚）、`sit-doze`（坐姿打盹）、`sit-exit`、`sleep-curl`（蜷缩打盹）
 - **全 3D 工位办公**：`work-typing`、`work-sprint`、`work-think`、`work-confirm`
 - **桌宠交互**：`drag-dangle`（被拎悬空扑腾挣扎）、`edge-peek-left`、`edge-peek-right`
