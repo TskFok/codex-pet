@@ -1,3 +1,8 @@
 packages:
   - apps/*
   - integrations/*
+
+# linkedom 最新版仍依赖 htmlparser2 10.x，其 domutils 3.x 存在多条拒绝服务公告且没有 3.x 修复版；
+# 等 linkedom 升级 htmlparser2 后即可移除。
+overrides:
+  htmlparser2@10>domutils: ^4.1.2

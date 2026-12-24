@@ -9,10 +9,10 @@ name = "pet_desktop"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
-tauri-build = { version = "=2.7.4", features = [] }
+tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "=2.12.4", features = ["tray-icon"] }
+tauri = { version = "=2.13.1", features = ["tray-icon"] }
 serde.workspace = true
 serde_json.workspace = true
 pet-core = { path = "../../../crates/pet-core" }

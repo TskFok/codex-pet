@@ -13,11 +13,11 @@
   "dependencies": {
     "@pixiv/three-vrm": "^3.6.1",
     "@pixiv/three-vrm-animation": "^3.6.1",
-    "@tauri-apps/api": "2.12.4",
+    "@tauri-apps/api": "2.13.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.4",
+    "@tauri-apps/cli": "2.13.1",
     "@types/three": "^0.187.0",
     "linkedom": "0.18.15",
     "typescript": "5.9.3",
